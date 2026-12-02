@@ -29,6 +29,7 @@ import json
 import math
 from pathlib import Path
 import re
+import sys
 from typing import Any, Iterable, Mapping, MutableMapping, Sequence
 
 import numpy as np
@@ -119,6 +120,9 @@ _SAFE_TYPE_MODULES = (
 _TABLE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 _MODEL_FINGERPRINT_CACHE: "OrderedDict[tuple[Any, ...], FileFingerprint]" = OrderedDict()
 _MODEL_FINGERPRINT_CACHE_MAX = 16
+#: Whether the operating system is Windows. A module constant, not ``sys.platform`` at each
+#: use, so a test on any machine can drive the Windows branch of ``_change_token``.
+_WINDOWS: bool = sys.platform == "win32"
 
 
 @dataclass(frozen=True)
@@ -227,6 +231,27 @@ def file_fingerprint(path: str | Path, *, chunk_size: int = 1024 * 1024) -> File
     return FileFingerprint(int(after.st_size), int(after.st_mtime_ns), digest.hexdigest())
 
 
+def _change_token(source: Path, stat: Any) -> int | None:
+    """The number that moves whenever ``source`` is changed in any way, and that a rewrite
+    cannot put back — or ``None`` where no such number is to be had.
+
+    On macOS and Linux it is ``st_ctime_ns``. ON WINDOWS ``st_ctime`` IS THE TIME THE FILE
+    WAS CREATED: it stays put when the file is rewritten, so a cache key built on it called
+    a model rewritten at the same size, with its modified time put back, "unchanged" and
+    handed back the previous file's SHA. There the file system's own change time is read
+    instead (:func:`nanoscope.core._win32.file_change_time`). A volume that keeps none
+    gives ``None``, and :func:`capture_model_reference` then hashes the file every time
+    rather than trust a key that cannot see a rewrite.
+    """
+    if not _WINDOWS:
+        return int(stat.st_ctime_ns)
+    try:
+        from ._win32 import file_change_time
+        return file_change_time(source)
+    except Exception:
+        return None
+
+
 def capture_model_reference(path: str | Path | None) -> dict[str, Any] | None:
     """Return a path plus content fingerprint; retain an unavailable path with a reason."""
 
@@ -237,19 +262,24 @@ def capture_model_reference(path: str | Path | None) -> dict[str, Any] | None:
         source = Path(text).expanduser()
         stat = source.stat()
         resolved = source.resolve(strict=True)
-        # ctime closes the same-size rewrite + restored-mtime hole.  A model manager may
-        # preserve mtime intentionally, but replacing bytes still advances the inode change
-        # token on the filesystems NanoScope supports.  The persisted identity remains the
-        # full SHA; this key only avoids repeating that SHA while a file is unchanged.
-        key = (str(resolved), int(stat.st_dev), int(stat.st_ino), int(stat.st_size),
-               int(stat.st_mtime_ns), int(stat.st_ctime_ns))
-        fingerprint = _MODEL_FINGERPRINT_CACHE.get(key)
+        # The change token closes the same-size rewrite + restored-mtime hole.  A model
+        # manager may preserve mtime intentionally, but replacing bytes still advances the
+        # change token on the filesystems NanoScope supports (see ``_change_token`` for
+        # which field that is).  The persisted identity remains the full SHA; this key only
+        # avoids repeating that SHA while a file is unchanged, and without a token there is
+        # no key: the SHA is repeated.
+        token = _change_token(source, stat)
+        key = None if token is None else (
+            str(resolved), int(stat.st_dev), int(stat.st_ino), int(stat.st_size),
+            int(stat.st_mtime_ns), token)
+        fingerprint = None if key is None else _MODEL_FINGERPRINT_CACHE.get(key)
         if fingerprint is None:
             fingerprint = file_fingerprint(source)
-            _MODEL_FINGERPRINT_CACHE[key] = fingerprint
-            _MODEL_FINGERPRINT_CACHE.move_to_end(key)
-            while len(_MODEL_FINGERPRINT_CACHE) > _MODEL_FINGERPRINT_CACHE_MAX:
-                _MODEL_FINGERPRINT_CACHE.popitem(last=False)
+            if key is not None:
+                _MODEL_FINGERPRINT_CACHE[key] = fingerprint
+                _MODEL_FINGERPRINT_CACHE.move_to_end(key)
+                while len(_MODEL_FINGERPRINT_CACHE) > _MODEL_FINGERPRINT_CACHE_MAX:
+                    _MODEL_FINGERPRINT_CACHE.popitem(last=False)
         else:
             _MODEL_FINGERPRINT_CACHE.move_to_end(key)
     except FileNotFoundError:

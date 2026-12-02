@@ -190,14 +190,33 @@ _ORPHAN_RE = re.compile(
     r"\A\..*\.(?:saving|replacing)-(\d+)-[0-9a-f]{8}\.[^.]+\Z")
 
 
+#: Whether the operating system is Windows. A module constant, not ``sys.platform`` at each
+#: use, so a test on any machine can drive the Windows branch of :func:`_pid_alive`.
+_WINDOWS: bool = sys.platform == "win32"
+
+
 def _pid_alive(pid: int) -> bool:
     """Is a process with this pid still running? Errs on the side of ALIVE: a temp we are
     not sure about is left alone, because deleting an in-flight staging file would break
-    the very write it belongs to."""
+    the very write it belongs to.
+
+    ON WINDOWS THE QUESTION IS NEVER PUT TO ``os.kill``. Signal 0 is the POSIX existence
+    probe; on Windows 0 is ``CTRL_C_EVENT``, and CPython's ``os.kill(pid, 0)`` raises a
+    console Ctrl+C and, when the console refuses, opens the process and TERMINATES it. It
+    answered "alive" for every dead pid, so nothing was ever swept there; and for a live
+    one it could end the other NanoScope in the middle of the very write this probe exists
+    to protect. ``_win32.process_is_running`` asks without touching the process.
+    """
     if pid <= 0:                      # 0 would signal our whole process group; never probe it
         return True
     if pid == os.getpid():
         return True
+    if _WINDOWS:
+        try:
+            from ._win32 import process_is_running
+            return process_is_running(pid)
+        except Exception:             # the probe itself failed — unknowable, keep it
+            return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -771,7 +790,80 @@ def write_staged(target: str | Path, writer, /, *args, **kwargs):
         return writer(staged, *args, **kwargs)
 
 
+#: What Windows answers when asked to delete a file that something still has OPEN:
+#: ERROR_SHARING_VIOLATION (32) for an open handle, and ERROR_ACCESS_DENIED (5), its
+#: catch-all, which a file that is still mapped can give. ``OSError.winerror`` is set on
+#: Windows only, so on macOS and Linux — where an open file is deleted like any other —
+#: :func:`_discard` ends at its first ``unlink``.
+_WINDOWS_STILL_OPEN = frozenset({5, 32})
+
+
+def _release_failed_writer(failure: BaseException | None) -> None:
+    """Drop the local variables of every frame ``failure`` has already left.
+
+    A traceback keeps each frame its exception passed through, and with the frame
+    everything that function had in hand when it failed — including a file it opened and
+    never got to close. Those functions are over: nothing runs in them again, and their
+    locals are of use only to a debugger. Clearing them is what closes the file.
+
+    Left alone are the frames still running — this module's own and every caller's, which
+    ``frame.clear`` refuses — and the frames of generators and coroutines, which ``clear``
+    would close even when they are only paused. A chained exception is followed, because a
+    library that wraps its own failure leaves the open file in the ORIGINAL's frames.
+    """
+    from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR
+
+    resumable = CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+    pending: list[BaseException | None] = [failure]
+    seen: set[int] = set()
+    while pending:
+        exc = pending.pop()
+        if exc is None or id(exc) in seen:
+            continue
+        seen.add(id(exc))
+        tb = exc.__traceback__
+        while tb is not None:
+            frame = tb.tb_frame
+            if not frame.f_code.co_flags & resumable:
+                try:
+                    frame.clear()
+                except RuntimeError:        # still running
+                    pass
+            tb = tb.tb_next
+        pending.append(exc.__cause__)
+        pending.append(exc.__context__)
+
+
 def _discard(tmp: Path) -> None:
+    """Remove a staging file that is not going to land. Never raises.
+
+    ON WINDOWS A FILE THAT IS STILL OPEN CANNOT BE DELETED, and a writer that failed is
+    exactly the writer that did not get to close it. Measured: ``np.savez_compressed``
+    opens a ``ZipFile`` and closes it on its last line, with no ``finally``; when a member
+    fails to write, the archive stays open for as long as the exception's traceback keeps
+    numpy's frame alive — which is the whole time the failure is being handled here. On
+    macOS the unlink succeeds all the same. On Windows it was refused, the refusal was
+    swallowed, and the half-written ``.arrays.npz.saving-*`` stayed beside the user's file
+    after a write that had just reported that nothing was changed.
+
+    A refusal of that kind is therefore answered by letting go of what the failed writer
+    held (:func:`_release_failed_writer`) and asking once more. If the file still cannot
+    be removed, something this module cannot reach holds it open — a caller that is still
+    running, another program. It stays, as it did before, and the sweep of a later
+    NanoScope removes it and says so (:func:`_sweep_stale_temps`).
+
+    No ``gc.collect()`` here, deliberately: it would free a handle held in a reference
+    cycle, but a collection that destroys a Qt wrapper is the PySide deadlock the test
+    suite switches the collector off to avoid, and this runs wherever a write fails.
+    """
+    failure = sys.exc_info()[1]       # the write's own failure, when this is its cleanup
+    try:
+        os.unlink(tmp)
+        return
+    except OSError as refusal:
+        if getattr(refusal, "winerror", None) not in _WINDOWS_STILL_OPEN:
+            return
+    _release_failed_writer(failure)
     try:
         os.unlink(tmp)
     except OSError:
