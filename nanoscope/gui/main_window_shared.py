@@ -101,8 +101,9 @@ _CLOSE_PARENT_ONLY = "parent_only"
 # and the moment the user settles on her own widths the saved windowState takes over.
 # Left column: a little above the file manager's natural 293 px, so the tree's name column
 # starts with room to grow rather than at its minimum. (It cannot start much wider without
-# taking from the viewer; the tree's Δt column claims a fixed ~148 px whatever the dock's
-# width, which is what really caps how much of a recording name is visible.)
+# taking from the viewer. The tree's Δt column used to claim 148-179 px whatever the dock's
+# width, the spin box's own hint for its ±1e6 s range, which left the name column 44 px; it now
+# asks for the width of a typical offset, ~105 px: see ``file_dock._OffsetSpinBox``.)
 _FILE_DOCK_DEFAULT_WIDTH = 320
 # Right column: the Inspector's own children are all scroll areas now, so their combined
 # sizeHint is an accident of whichever control stack happens to be widest rather than a

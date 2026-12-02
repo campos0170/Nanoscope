@@ -203,6 +203,7 @@ def test_the_off_canvas_defect_is_real_without_the_pre_paint(window, tmp_path):
     pyqtgraph upgrade ever makes this pass, the refresh has become unnecessary and this
     announces it here rather than leaving a workaround nobody can justify.
     """
+    window.set_log_x(False)         # the sequence the defect was measured on: a LINEAR histogram, then KDE
     window.set_plot_type("KDE (density)")
     window.set_kde_columns("dwell_s", "amplitude")
     out = tmp_path / "kde_raw.svg"

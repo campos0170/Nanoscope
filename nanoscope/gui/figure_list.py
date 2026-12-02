@@ -66,8 +66,20 @@ class FigureList(QtWidgets.QWidget):
         self.tree.setColumnCount(2)
         self.tree.setHeaderLabels(["Figure", "State"])
         self.tree.setItemDelegateForColumn(0, _FigureNameDelegate(self.tree))
-        self.tree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self.tree.header().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header = self.tree.header()
+        # A tree's header stretches its LAST section by default, whatever mode that section was
+        # given: State was "ResizeToContents" here and still took half the row, so "Distributions 1"
+        # was painted "Distri...ions 1" beside a badge that said "Current". Off, as in file_dock.
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Fixed)   # _fit_state_column
+        # A scrollbar appearing narrows the viewport without the list being resized: refit once
+        # the layout has settled (the scrollbar is shown by a queued call of Qt's own). Opening or
+        # closing a group changes which names are on screen, so it refits too.
+        self.tree.verticalScrollBar().rangeChanged.connect(
+            lambda *_: QtCore.QTimer.singleShot(0, self, self._fit_state_column))
+        self.tree.itemExpanded.connect(lambda _item: self._fit_state_column())
+        self.tree.itemCollapsed.connect(lambda _item: self._fit_state_column())
         self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tree.setAccessibleName("Live figures, snapshots and compositions")
@@ -98,6 +110,40 @@ class FigureList(QtWidgets.QWidget):
         library.clicked.connect(self.libraryRequested.emit)
         column.addWidget(library)
         self.set_records((), ())
+
+    def _fit_state_column(self) -> None:
+        """Names first, then badges, and a badge's status word always.
+
+        The name says which figure a row is, and the whole badge is in the row's tooltip, so
+        the State column gets what the widest name leaves of the row: all of its own width
+        when the names are short, and only the room its status word ("Stale", "Saved result")
+        needs when they are not. A name is then elided only when the row cannot hold it even
+        with the State column at that floor, and the badge is cut on the right instead of the
+        name in the middle. The badge never takes more than half the row, which is all the
+        name had before: in the narrowest list the status word may be cut too (the tooltip has
+        it), but the name is never worse off than it was."""
+        tree = self.tree
+        room = tree.viewport().width()
+        if room <= 0:
+            return
+        # The status word and the ellipsis that follows it when the rest is cut (Qt elides the
+        # whole text, so without room for the "…" the word itself loses letters), the cell's text
+        # margins, and two pixels over.
+        pad = 2 * (tree.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_FocusFrameHMargin) + 1) + 2
+        metrics = tree.fontMetrics()
+        word = max((metrics.horizontalAdvance(item.text(1).split(" · ")[0] + "…") + pad
+                    for item in self._items.values()), default=0)
+        wanted = tree.sizeHintForColumn(1)
+        spare = room - tree.sizeHintForColumn(0)
+        tree.header().resizeSection(1, min(max(min(wanted, spare), min(word, wanted)), room // 2))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._fit_state_column()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._fit_state_column()
 
     def set_toolbar_commands_available(self, available: bool) -> None:
         """Keep one visible New/Duplicate pair when the Explorer supplies its toolbar.
@@ -223,6 +269,7 @@ class FigureList(QtWidgets.QWidget):
             for key in (*selected, *old_saved):
                 if key in self._items:
                     self._items[key].setSelected(True)
+        self._fit_state_column()
         self._sync_actions()
 
     def _current_changed(self, item, _old) -> None:

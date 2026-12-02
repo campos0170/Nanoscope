@@ -75,6 +75,28 @@ class _HintLabel(QtWidgets.QLabel):
         self._elide()
 
 
+class _OffsetSpinBox(SecondsSpinBox):
+    """The Δt box of a layer row: it asks for the width of a TYPICAL offset, not its widest value.
+
+    A spin box's ``sizeHint`` is sized for the widest number its range allows, and this one's is
+    ±1e6 s: "-1,000,000,000.000 ms", 179 px at 13 px text, for a box that reads "0.000 ms" (59 px).
+    The tree sizes its Δt column from item widgets' hints (``ResizeToContents``), so that one column
+    took 179 of the 310 px a default 320 px dock has and left the Channel column 44 px: not one
+    recording or channel name had any room. The hint below is the width of "-99.999 ms"; an offset
+    with more digits scrolls inside the box, and the range, the value and the display are unchanged.
+    """
+
+    _TYPICAL = "-99.999"
+
+    def sizeHint(self) -> QtCore.QSize:  # noqa: N802 (Qt override)
+        hint = super().sizeHint()
+        metrics = self.fontMetrics()
+        tail = self.suffix() + " "
+        widest = metrics.horizontalAdvance(self.textFromValue(self.minimum()) + tail)
+        typical = metrics.horizontalAdvance(self._TYPICAL + tail)
+        return QtCore.QSize(hint.width() - max(0, widest - typical), hint.height())
+
+
 class _ColorSwatch(QtWidgets.QFrame):
     """A small clickable colour chip showing (and letting the user change) a Layer's colour —
     essential for telling overlaid comparison traces apart."""
@@ -191,6 +213,13 @@ class FileDock(QtWidgets.QDockWidget):
         self._tree.setColumnCount(4)
         self._tree.setHeaderLabels(["Channel", "Units", "Colour", "Δt (ms)"])
         self._tree.setRootIsDecorated(True)
+        # Three levels nest here (voltage group > recording > channel), and the default 20 px
+        # per level spent 60 px of the 310 a default dock has before a channel's check box and name
+        # began. 14 keeps the arrows and gives the Channel column 18 px back. A recording's name is
+        # told apart by its END (its run, its extension), so it elides in the middle; the tooltip
+        # carries the whole path.
+        self._tree.setIndentation(14)
+        self._tree.setTextElideMode(QtCore.Qt.ElideMiddle)
         self._tree.setUniformRowHeights(False)
         self._tree.setAlternatingRowColors(True)
         self._tree.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
@@ -212,7 +241,10 @@ class FileDock(QtWidgets.QDockWidget):
         self._hint = _HintLabel(
             "Click a recording to show it · tick channels to draw them together")
         self._hint.setStyleSheet("color:#7a828b; font-size:10px;")
+        # The sentence is 333 px at 10 px text and a default dock holds 312, so the label elides its
+        # last word: the tooltip leads with all of it, then the longer explanation.
         self._hint.setToolTip(
+            self._hint._full + "\n\n"
             "Opening or clicking a recording displays it on its own; the others stay open.\n"
             "To compare recordings, tick the channel of each one you want drawn — or right-click "
             "a recording and choose “Add to view”.\nOverlay/Stacked then decide whether the "
@@ -322,13 +354,15 @@ class FileDock(QtWidgets.QDockWidget):
 
             for gv in ordered:
                 group_item = QtWidgets.QTreeWidgetItem([self._group_label(gv)])
-                group_item.setFirstColumnSpanned(True)
                 group_item.setData(_COL_NAME, _ROLE, ("group",))
                 font = group_item.font(_COL_NAME)
                 font.setBold(True)
                 group_item.setFont(_COL_NAME, font)
                 group_item.setFlags(QtCore.Qt.ItemIsEnabled)
                 self._tree.addTopLevelItem(group_item)
+                # AFTER the item is in the tree: a QTreeWidgetItem that is not yet in one ignores
+                # this, so the label was held to the Channel column ("..." in 44 px).
+                group_item.setFirstColumnSpanned(True)
                 for doc in groups[gv]:
                     self._add_document(group_item, doc)
                 group_item.setExpanded(True)
@@ -389,7 +423,8 @@ class FileDock(QtWidgets.QDockWidget):
                       | QtCore.Qt.ItemIsUserCheckable)
         item.setCheckState(_COL_NAME, QtCore.Qt.Checked
                            if self._is_shown(doc.doc_id, info.index) else QtCore.Qt.Unchecked)
-        item.setToolTip(_COL_NAME, _CHANNEL_TIP)
+        # The name first: the Channel column is narrow, and a name it cannot hold is read here.
+        item.setToolTip(_COL_NAME, f"{info.name}\n\n{_CHANNEL_TIP}")
 
         if info.is_dead:
             grey = QtGui.QBrush(QtGui.QColor("#7a828b"))
@@ -409,7 +444,7 @@ class FileDock(QtWidgets.QDockWidget):
         self._install_row_widget(item, _COL_COLOR, wrap)   # the WRAPPER is what the item holds
         self._swatches[layer_id] = swatch
 
-        spin = SecondsSpinBox()
+        spin = _OffsetSpinBox()
         spin.setDecimals(6)
         spin.setRange(-1e6, 1e6)
         spin.setSingleStep(0.001)

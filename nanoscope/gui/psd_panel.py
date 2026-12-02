@@ -129,6 +129,7 @@ from .combos import choose_combo_item
 from .export_paths import ask_export_path
 from .figure_text import SHARED_LABELS_REASON, appearance_text_host, figure_text_for
 from .fit_label import FitLabelItem, FitReadout
+from .inspector_widgets import ElidingComboBox
 from .font_picker import figure_qfont, html_font_family
 from .figure_series import tag_pg_series, prepare_pg_series_items, pg_series_descriptors
 from .plot_appearance import (PlotAppearance, PlotAppearanceWidget, apply_plot_appearance,
@@ -1095,10 +1096,13 @@ class PSDWindow(QtWidgets.QMainWindow):
         pending until Update; Format continues to describe the committed picture."""
         if getattr(self, "_inspector_adapter", None) is None:
             # The View selector's labels are long (35 characters): the combo may shrink (its
-            # text elides) and its label wraps above it, instead of widening the 290 px column.
+            # text elides) instead of widening the 290 px column, and its label sits ABOVE it
+            # so the text has the whole row: beside "Show" it had 226 px of the 239 it needs
+            # at the default 360 px inspector (cut at "spectru"). Wrapping only the rows that
+            # "need" it never wrapped this one, because an Ignored combo needs nothing.
             self._view_combo.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored,
                                            QtWidgets.QSizePolicy.Policy.Fixed)
-            self._view_form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+            self._view_form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapAllRows)
             colours = form_rows([("Colormap", self._spec_cmap_combo),
                                  ("Colour limits", self._spec_levels_combo),
                                  ("", self._spec_levels_row),
@@ -1330,7 +1334,9 @@ class PSDWindow(QtWidgets.QMainWindow):
     def _build_recording_group(self) -> QtWidgets.QGroupBox:
         box = QtWidgets.QGroupBox("Recording")
         form = QtWidgets.QFormLayout(box)
-        self._rec_combo = QtWidgets.QComboBox()
+        # A recording's name is a file name: long, and told apart by its END. The face elides in
+        # the middle and the whole name is in the tooltip (Fusion would cut it mid-letter).
+        self._rec_combo = ElidingComboBox()
         self._rec_combo.setToolTip(
             "The PRIMARY recording: it sets the segment window, the RMS band range "
             "and the y units of the plot.")
@@ -1338,6 +1344,10 @@ class PSDWindow(QtWidgets.QMainWindow):
 
         self._compare_list = QtWidgets.QListWidget()
         self._compare_list.setMaximumHeight(110)
+        # Long file names elide in the middle (each row's tooltip carries the whole name) rather
+        # than giving this list a sideways scrollbar of its own inside the inspector.
+        self._compare_list.setTextElideMode(Qt.ElideMiddle)
+        self._compare_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._compare_list.setToolTip(
             "Tick other open recordings to overlay their spectra on the same axes — the "
             "two-pore noise comparison. Every curve uses the same Welch settings, and the "
@@ -1380,7 +1390,7 @@ class PSDWindow(QtWidgets.QMainWindow):
         lay = QtWidgets.QVBoxLayout(box)
         form = self._view_form = QtWidgets.QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-        self._view_combo = QtWidgets.QComboBox()
+        self._view_combo = ElidingComboBox(elide=Qt.ElideRight)
         for key, label in VIEWS:
             self._view_combo.addItem(label, key)
         self._view_combo.setToolTip(
@@ -1765,6 +1775,7 @@ class PSDWindow(QtWidgets.QMainWindow):
             if primary is not None and (rec["doc_id"], rec["channel"]) == primary:
                 continue
             item = QtWidgets.QListWidgetItem(rec["label"])
+            item.setToolTip(f'{rec["label"]}\n\n{self._compare_list.toolTip()}')
             item.setData(Qt.UserRole, rec["key"])
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked if rec["key"] in keep else Qt.Unchecked)

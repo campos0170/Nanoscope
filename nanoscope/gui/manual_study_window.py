@@ -7,6 +7,7 @@ from dataclasses import asdict, replace
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -385,6 +386,41 @@ def _prep_defaults():
                               baseline_decim=10, normalize=False).to_dict()
 
 
+_PREP_SETTINGS = frozenset(asdict(MLPreprocessConfig()))
+
+
+def _same_preparation(current, saved):
+    """Whether two preparation settings agree on every setting, leaving out the baseline-policy stamps to_dict() adds.
+
+    A workspace saved before 2026-11-07 holds no stamp, and a missing stamp has always meant the policy a stamp now
+    names (MLPreprocessConfig.from_dict reads it so): a stamp cannot tell an edited setting from an unedited one."""
+    return ({k: v for k, v in current.items() if k in _PREP_SETTINGS} ==
+            {k: v for k, v in saved.items() if k in _PREP_SETTINGS})
+
+
+def _exclusion_pairs(text):
+    """The (start, stop) pairs of an exclusion text as Prepare reads them, or None when it holds no intervals it can read."""
+    try: return signal.SourceOptions(exclude_s=text).exclusions()
+    except (ValueError, TypeError): return None
+
+
+def _same_exclusions(saved, draft):
+    """Whether two exclusion texts hold the same intervals: compared as numbers, in the order written.
+
+    The text is not the setting. The same intervals read '0.5:0.7' as typed and '0.5:0.70000000000000007' as the builds from
+    2026-11-07 on left them (their ms/s round trip added rounding digits). Text that holds no intervals Prepare can read (a
+    blank or half-typed draft) equals only the same text. The relative tolerance 1e-12 is about 5000 times the rounding of a
+    pass and about 200 times below one sample at 50 kHz over 30 hours, so no edit that moves a sample hides in it."""
+    a, b = _exclusion_pairs(saved), _exclusion_pairs(draft)
+    if a is None or b is None: return saved == draft
+    return len(a) == len(b) and all(math.isclose(x, y, rel_tol=1e-12, abs_tol=0.) for p, q in zip(a, b) for x, y in zip(p, q))
+
+
+def _source_differs(row, key, value):
+    """Whether recording detail ``key`` of ``row`` is not ``value``: the exclusion list by its intervals, the rest as they are."""
+    return not _same_exclusions(row.get(key), value) if key == 'exclude_s' else row.get(key) != value
+
+
 def _export_event_tables(catalog, tag, folder, *, cancel=None):
     """Publish both reviewed tables together; never leave half an export on failure."""
     folder=Path(folder)
@@ -658,7 +694,7 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         source=dict(draft.get('source', {}))
         if source:
             source['channel']-=1
-            if any(row.get(k)!=v for k,v in source.items()): pending.append('recording details')
+            if any(_source_differs(row,k,v) for k,v in source.items()): pending.append('recording details')
         for name, cls, completed in [('preparation', MLPreprocessConfig, 'prepared'),
                                      ('inference', detect.InferenceSettings, 'inference'),
                                      ('decode', detect.DecodeSettings, 'candidates'),
@@ -670,9 +706,9 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
                 values=dict(draft[name])
                 if name=='preparation':
                     values['notch_freqs']=_numbers(values['notch_freqs'])
-                    current=cls(**values, normalize=False).to_dict()
-                else: current=asdict(cls(**values))
-                if current!=row[name+'_settings']: pending.append(name)
+                    changed=not _same_preparation(cls(**values, normalize=False).to_dict(), row['preparation_settings'])
+                else: changed=asdict(cls(**values))!=row[name+'_settings']
+                if changed: pending.append(name)
             except (ValueError, TypeError): pending.append(name)
         if row.get('measurement_method',row.get('event_input')) == 'schmitt' and 'schmitt' in draft:
             try:
@@ -705,7 +741,7 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
 
     def _check_source(self, row):
         values=self._source_form.values(); values['channel']-=1
-        if any(row.get(k)!=v for k,v in values.items()): raise ValueError('Recording details changed. Apply recording details before preparing or analysing this recording.')
+        if any(_source_differs(row,k,v) for k,v in values.items()): raise ValueError('Recording details changed. Apply recording details before preparing or analysing this recording.')
 
     def _check_inference(self,row):
         if 'inference' not in row: raise ValueError('Run model inference first.')
@@ -883,6 +919,7 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         def action():
             index,record=self._record(); values=self._source_form.values(); values['channel']-=1
             signal.SourceOptions(**{k:values[k] for k in asdict(signal.SourceOptions())})
+            if not _source_differs(record,'exclude_s',values['exclude_s']): values['exclude_s']=record['exclude_s']   # same intervals, same text: the review hashes it
             tag=values['tag']
             if not tag or any(ch not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for ch in tag): raise ValueError('Use a nonempty tag containing only letters, digits, underscore or hyphen.')
             if any(r['tag']==tag for i,r in enumerate(self.state['records']) if i!=index): raise ValueError('Recording tags must be unique.')
@@ -923,7 +960,7 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         index,row=self._record()
         self._check_source(row)
         if 'prepared' not in row: raise ValueError('Prepare the selected recording first.')
-        if self.preparation_config().to_dict()!=row['preparation_settings']: raise ValueError('Preparation settings have changed. Run Prepare selected recording first, or choose Restore completed settings.')
+        if not _same_preparation(self.preparation_config().to_dict(),row['preparation_settings']): raise ValueError('Preparation settings have changed. Run Prepare selected recording first, or choose Restore completed settings.')
         return index,row
 
     def run_inference(self):

@@ -367,6 +367,8 @@ class _FiguresMixin:
         if kind == PAGE_EVENT_WAVEFORMS:
             result, reason = resolve_result_recipe(self, source)
             if result is None:
+                result = self._detection_pinned_by_run(source)
+            if result is None:
                 self._figure_workspace._fail(record.spec.figure_id, reason or "The pinned detection is unavailable; the saved figure is retained.")
                 return False
             page.set_source(result.doc_id, result.channel, result.payload, defer_analysis=not compute)
@@ -384,6 +386,29 @@ class _FiguresMixin:
         if compute and not page.has_data():
             return False
         return True
+
+    def _detection_pinned_by_run(self, recipe):
+        """The stored table of the detection RUN a pin names, with its content edited since, or
+        ``None``.
+
+        A figure pinned to a detection (Event waveforms, Follow selection off) is pinned to
+        that RUN, not to the bytes of its table. Accepting, rejecting, flagging or labelling
+        events changes the table, so ``resolve_result_recipe`` says it "no longer has the same
+        event-table content"; it does not make it another detection. Whether the stored table
+        of that recording, channel and detector is still the pinned run is
+        ``result_run_matches``: a re-detection is another run and is never taken.
+        A pin saved by an earlier build is the same recipe and is answered the same way."""
+        from ..core.analysis_workspace import _resolve_source, result_run_matches
+
+        doc_id, channel, _note = _resolve_source(self, recipe)
+        if doc_id is None or channel is None:
+            return None
+        try:
+            candidate = self._session.results.get(doc_id, channel, recipe.get("module_id"))
+            matches = candidate is not None and result_run_matches(self, candidate, recipe)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+        return candidate if matches else None
 
     def _initialize_figure_surface(self, page, record, recipe, binding):
         from .plot_appearance import PlotAppearance

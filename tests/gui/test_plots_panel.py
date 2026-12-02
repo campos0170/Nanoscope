@@ -558,6 +558,7 @@ def test_dwell_axis_defaults_to_milliseconds(loaded):
     """Seconds is the storage unit; ms is the unit a dwell is read in."""
     loaded.set_plot_type("Histogram")
     loaded.set_histogram_column("dwell_s")
+    loaded.set_log_x(False)         # a dwell histogram opens on log x; this is the linear axis's scale
     assert loaded.time_unit() == "ms"
     assert _axis(loaded, "bottom").scale == pytest.approx(1e3)
     assert _axis(loaded, "bottom").labelText == "dwell (ms)"
@@ -567,6 +568,7 @@ def test_dwell_axis_defaults_to_milliseconds(loaded):
 def test_every_time_unit_sets_its_axis_scale(loaded, unit, factor):
     loaded.set_plot_type("Histogram")
     loaded.set_histogram_column("dwell_s")
+    loaded.set_log_x(False)         # a dwell histogram opens on log x; setScale is the linear axis's
     if unit != "ms":
         with pytest.raises(ValueError, match="unknown time unit"):
             loaded.set_time_unit(unit)
@@ -595,6 +597,7 @@ def test_a_non_time_column_resets_the_scale(loaded):
     """A stale x1000 left on a pA axis would be a silent factor-of-1000 lie."""
     loaded.set_plot_type("Histogram")
     loaded.set_histogram_column("dwell_s")
+    loaded.set_log_x(False)         # a dwell histogram opens on log x; setScale is the linear axis's
     assert _axis(loaded, "bottom").scale == pytest.approx(1e3)
     loaded.set_histogram_column("amplitude")
     assert _axis(loaded, "bottom").scale == pytest.approx(1.0)
@@ -1035,6 +1038,7 @@ def test_show_legend_unticked_draws_no_legend_entries(loaded):
 def test_axis_label_overrides_replace_text_but_keep_tick_scaling(loaded):
     loaded.set_plot_type("Histogram")
     loaded.set_histogram_column("dwell_s")
+    loaded.set_log_x(False)         # a dwell histogram opens on log x; setScale is the linear axis's
     loaded.set_time_unit("ms")
     axis = loaded.plot_item().getAxis("bottom")
     assert "ms" in axis.labelText and axis.scale == pytest.approx(1e3)

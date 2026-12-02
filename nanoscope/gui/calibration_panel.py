@@ -196,6 +196,11 @@ class CalibrationPanel(QtWidgets.QWidget):
         # ``baseline_panel._check_html``.
         self._title.setTextFormat(QtCore.Qt.PlainText)
         self._title.setStyleSheet("font-weight:600; font-size:13px;")
+        # WRAPPED, like the labels under it: a plain QLabel asks for its whole text as the page's
+        # minimum width, and this text is the FILE's. A channel called "Dev1/ai0 Axopatch 200B
+        # current monitor (output gain 100 mV/pA)" took the page from 424 px to 560, the 488 px
+        # Inspector grew a horizontal scrollbar, and Apply sat behind it.
+        self._title.setWordWrap(True)
         root.addWidget(self._title)
 
         self._badge = QtWidgets.QLabel()
@@ -310,6 +315,8 @@ class CalibrationPanel(QtWidgets.QWidget):
         # typed. Neither is markup this app authored (see the title above).
         self._units_row.setTextFormat(QtCore.Qt.PlainText)
         self._units_row.setStyleSheet("color:#8b9199;")
+        # Wrapped for the same reason as the title: the target units are whatever the user types.
+        self._units_row.setWordWrap(True)
         grid.addWidget(self._units_row, 5, 0, 1, 3)
         # WHAT WAS READ, in numbers: the stride and the sample count behind the median, and
         # the whole-channel count behind the extremes. Filled per selection.
@@ -334,6 +341,9 @@ class CalibrationPanel(QtWidgets.QWidget):
         for lbl in (self._recon_measured, self._recon_gain,
                     self._recon_effective, self._recon_nominal):
             lbl.setTextFormat(QtCore.Qt.PlainText)
+            # Wrapped: a value carries the units the FILE declared, and a label that does not
+            # wrap asks for all of its text as the page's minimum width (see ``_title``).
+            lbl.setWordWrap(True)
         rlay.addRow("Measured median (raw)", self._recon_measured)
         rlay.addRow("× gain + offset", self._recon_gain)
         rlay.addRow("= effective", self._recon_effective)
@@ -354,8 +364,10 @@ class CalibrationPanel(QtWidgets.QWidget):
         for lbl in (self._cond_iopen, self._cond_voltage, self._cond_g):
             lbl.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
             # PLAIN TEXT: I₀ and V are printed WITH their units, and those unit strings come
-            # off the file header (or "(units unknown)" when it declared none).
+            # off the file header (or "(units unknown)" when it declared none). Wrapped, as
+            # the Command-voltage values above are, and for the same reason.
             lbl.setTextFormat(QtCore.Qt.PlainText)
+            lbl.setWordWrap(True)
         clay.addRow("Open-pore current I₀", self._cond_iopen)
         clay.addRow("Applied voltage V", self._cond_voltage)
         clay.addRow("G = I₀ / V", self._cond_g)

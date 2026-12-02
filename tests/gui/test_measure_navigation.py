@@ -1060,7 +1060,11 @@ _ADAPTER_PANEL_SYMBOLS = {
 _OVERLAY_ADAPTER_SYMBOLS = {
     "plots_panel": {"figure_adapter_plots": {
         "PlotsFigureAdapter", "plotted_staleness_columns", "restore_sampled_contours"}},
-    "psd_panel": {"figure_adapter_pages": {"configure_source_binding"}},
+    "psd_panel": {"figure_adapter_pages": {"configure_source_binding"},
+                  # 2026-11-30 (layout round 3): the Source and View combos elide with an ellipsis.
+                  # One reusable CONTROL, imported by name, as the other adapter edges are: it
+                  # locates, drives and draws no page.
+                  "inspector_widgets": {"ElidingComboBox"}},
     "subpop_window": {},
 }
 
@@ -1387,7 +1391,11 @@ def test_the_overlay_windows_import_no_sibling_gui_panel():
         # whole recording, so it shows busy feedback through the one wait-cursor helper
         # (never ``QApplication.setOverrideCursor`` directly: the macOS guard lives there).
         # On the allowlist above, proven widgetless and gui-free by the guard.
-        "busy_cursor"}
+        "busy_cursor",
+        # 2026-11-30 (layout round 3): ElidingComboBox, the closed combo that ends in an ellipsis
+        # and tips its whole text (Fusion cuts a combo's text mid-letter). Not on the allowlist (it
+        # defines controls): an adapter edge, pinned by name in _OVERLAY_ADAPTER_SYMBOLS above.
+        "inspector_widgets"}
     # The report window is the third standalone window and is held to the same rule.
     # It has its own allow-list guard in ``test_subpop_gui``; this one is stronger,
     # because ``_gui_modules_reached`` catches every spelling of the import and that

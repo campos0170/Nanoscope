@@ -1647,8 +1647,8 @@ UNPROBED_DEFAULT_WARNING = (
     "recording, not of the app -- on the owner's own four files it ranges from "
     "0.03 s (a gating pore) to 2.0 s (a 521 ms partial clog), and on the gating "
     "pore the default is 3.3x worse than the estimator it replaced with every "
-    "health check reading ok. Open the Preprocess tab and press \u201cMeasure this "
-    "recording\u201d before trusting a depth from this table."
+    "health check reading ok. Open the Preprocess tab and press \u201cEstimate window "
+    "settings\u201d before trusting a depth from this table."
 )
 
 #: NOT a default: the study review export's baseline, a constant median of the prepared
@@ -4649,7 +4649,7 @@ def batch_copied_warning(config: "BaselineConfig") -> str:
         "The correct window is a property of the recording, not of the run -- on the "
         "owner's own four files it ranges from 0.03 s (a gating pore) to 2.0 s (a "
         "521 ms partial clog). Select this recording, open the Preprocess tab and "
-        "press “Measure this recording” before trusting a depth from this table."
+        "press “Estimate window settings” before trusting a depth from this table."
     )
 
 #: Fewest samples the clamped two-pass estimator will run on: below this even the
@@ -5731,6 +5731,11 @@ def baseline_wander_result(
     alone cannot distinguish an event from an intended conductance-level change;
     they reach both this result and the application's thread-local warning sink.
     Invalid numeric inputs still raise before any corrected result is returned.
+
+    ``polarity`` is the user's Direction, or ``None`` for Auto. The estimator is handed it
+    (Auto: ``derive_polarity`` of the input, as it always was). The health block is read in
+    the same direction when it is explicit, and on Auto in the direction measured on the
+    DETRENDED trace; ``result.health.polarity`` is the frame it was read in.
     """
     x = require_finite(signal)
     if x.ndim != 1:
@@ -5750,8 +5755,25 @@ def baseline_wander_result(
                    ("rough_s", "base_s", "decim", "mask_sigma", "dilate_ms")
                    if k in method_kwargs},
             )
+            # THE HEALTH BLOCK'S FRAME. It reads the trace with the events DOWN, and `pol` is
+            # `derive_polarity` of the RAW trace when Direction is Auto. That function centres
+            # on the global median and sets its 5-sigma bar from the trace's own MAD, so drift
+            # about as big as the events (measured: a 20-25 pA span against 30 pA events and
+            # 2 pA noise) widens the MAD until nothing crosses the bar, and it takes its
+            # no-evidence exit, +1: events that run DOWN were then read as samples above +4
+            # sigma, and a detrend that had worked was reported as an overshoot (40 random-walk
+            # baselines: events down read the wrong way 37 times, events up 2; read off the
+            # detrended trace, 0 and 0). So Auto asks the DETRENDED trace, the frame
+            # `derive_polarity` assumes. (Events too shallow to cross its bar there, about 3
+            # sigma of the detrended noise, still get its +1 default.) An explicit Direction
+            # is the user's and is never second-guessed. The estimator keeps `pol`: block
+            # median does not read it, and moving it for percentile / asls / masked median
+            # would change the trace a stored project replays.
+            health_pol = pol
+            if polarity is None and np.isfinite(out).all():
+                health_pol = derive_polarity(out)
             health = _detrend_health(
-                np.asarray(x, dtype=np.float64), base, float(fs), cfg, pol)
+                np.asarray(x, dtype=np.float64), base, float(fs), cfg, health_pol)
             for check in health.checks:
                 if not check.ok:
                     category = (DetrendAttenuationWarning

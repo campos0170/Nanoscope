@@ -165,6 +165,7 @@ def test_each_source_gets_its_own_kde_and_details_names_its_bandwidth(two):
     """One curve per drawn source, each normalised to itself as its bars are, and the
     bandwidth said per source in the axis's own time unit (ms by default) or, on log x,
     in decades -- the number a reader needs to judge the smoothing."""
+    two.set_log_x(False)            # a dwell histogram opens on log x; the ms half is the linear axis's
     two.set_normalization("density")
     two.set_kde_overlay(True)
     items = _kde_items(two)

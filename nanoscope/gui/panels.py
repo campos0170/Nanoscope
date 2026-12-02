@@ -102,9 +102,11 @@ from PySide6.QtWidgets import (
 import pyqtgraph as pg
 
 from .advisory_text import advisory_headline
+from .axes import ReadableLogAxis
 from .column_checklist import ColumnChecklist, ColumnChooserPopup
 from .inspector_widgets import (
-    PENDING_MARK, Disclosure, InspectorScrollArea, PinnedActions, host_layout, install_run_key)
+    PENDING_MARK, Disclosure, ElidingComboBox, InspectorScrollArea, PinnedActions, host_layout,
+    install_run_key)
 from .numeric_text import parse_strict_number
 from .time_controls import SecondsSpinBox
 
@@ -331,11 +333,14 @@ def _narrow_combo(minimum_chars: int = 18) -> QComboBox:
     pair immediately below it stopped being clickable.
 
     Nothing is lost by capping: the POPUP still sizes itself to the longest item, so the
-    full text is there to read when it matters, and the closed combo elides. The policy has
-    to be set BEFORE ``addItem`` — ``QComboBox`` caches ``minimumSizeHint`` on first show,
-    and lowering the policy afterwards does not lower the cached floor.
+    full text is there to read when it matters, and the closed combo elides. (A plain
+    ``QComboBox`` does not: Fusion cuts its text at the field's edge, mid-letter and with no
+    ellipsis, which is why this is an :class:`ElidingComboBox` that also puts the whole text
+    in its tooltip.) The policy has to be set BEFORE ``addItem`` — ``QComboBox`` caches
+    ``minimumSizeHint`` on first show, and lowering the policy afterwards does not lower the
+    cached floor.
     """
-    combo = QComboBox()
+    combo = ElidingComboBox(elide=Qt.ElideRight)
     combo.setSizeAdjustPolicy(
         QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
     )
@@ -1568,7 +1573,15 @@ class DetectionPanel(QWidget):
         # as it is really applied (squared for the two-pass IIR kinds), with the nominal
         # cutoff marked so the gap between the label and the reality is on the plot.
         # The curve comes from filters.response(); this widget only draws it.
-        self.response_plot = pg.PlotWidget()
+        #
+        # THE SHARED LOG AXIS, like the Phase and Group delay views beside it in the Response
+        # tab, the Noise spectrum and every other plot window. pyqtgraph's own log axis labels
+        # every minor tick it has room for by a rule that looks at a whole level, not at two
+        # neighbours, so on a plot wider than about 450 px (a workspace dragged wider than its
+        # 760 px default) it printed 0.02 0.03 0.04 ... touching; ReadableLogAxis drops any
+        # label whose rectangle meets one it keeps, in ONE notation, in the unit the label
+        # names (Hz, not a kHz multiplier from the automatic SI prefix).
+        self.response_plot = pg.PlotWidget(axisItems={"bottom": ReadableLogAxis("bottom")})
         self.response_plot.setMinimumHeight(150)
         self.response_plot.setMaximumHeight(190)
         self.response_plot.setLogMode(x=True, y=False)

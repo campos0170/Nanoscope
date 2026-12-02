@@ -1,6 +1,7 @@
 """Independent manual-stage controls, truthful drafts and owned worker lifetimes."""
 from copy import deepcopy
 from dataclasses import asdict
+from decimal import Decimal
 from pathlib import Path
 import threading
 
@@ -13,6 +14,7 @@ from pytestqt.exceptions import TimeoutError as SignalTimeout
 from nanoscope.analysis import incubation_study
 from nanoscope.analysis import manual_workspace as checkpoint
 from nanoscope.analysis import manual_detection as detection
+from nanoscope.analysis import study_review
 from nanoscope.analysis.cancel import check_cancelled
 from nanoscope.analysis.incubation_detection import RecordingAnalysis
 from nanoscope.analysis.manual_preparation import RawPreparedRecording
@@ -163,6 +165,344 @@ def test_a_bare_typeerror_out_of_the_preparation_reader_is_still_said_as_a_refus
     monkeypatch.setattr(MLPreprocessConfig,'from_dict',classmethod(unreadable))
     with pytest.raises(ValueError,match=r'^Invalid saved preparation settings: cannot read these settings\.$'):
         gui._validated_workspace_state(deepcopy(window.state))
+
+
+def saved_workspace(window,tmp_path,monkeypatch,qtbot,*,stamped,baseline='none',exclude='',details=None,preparation=None):
+    # One measured recording with its review confirmed, saved to a folder of its own the way a build wrote it. Builds from
+    # 2026-11-07 on (8661d35) stamp the baseline policies into the preparation settings; the builds before wrote asdict() with
+    # notch_freqs as floats and nothing more. Every checkpoint of both also saved the form values as drafts. `exclude` is the
+    # exclusion text (seconds) the recording was saved with, in its drafts too, exactly as that build wrote it; `details` and
+    # `preparation` set recording details and preparation settings other than the defaults.
+    add_sources(window,tmp_path,monkeypatch,qtbot);row=measured(window)
+    config=MLPreprocessConfig(notch_enabled=False,notch_freqs=(),baseline_method=baseline,baseline_decim=10,normalize=False,**(preparation or {}))
+    saved=config.to_dict()
+    if not stamped:
+        saved=asdict(config);saved['notch_freqs']=[float(f) for f in config.notch_freqs]
+        assert saved=={k:v for k,v in config.to_dict().items() if not k.endswith('_policy')}
+    row['preparation_settings']=saved;row['prepared'].provenance['preparation_config']=deepcopy(saved)
+    row.update(details or {})
+    if exclude:row['exclude_s']=exclude;row['prepared'].metadata['exclude_s']=gui.signal.SourceOptions(exclude_s=exclude).exclusions()
+    row[study_review.REVIEW_KEY]=study_review.confirm_review(row)
+    window.refresh();window._store_drafts()
+    if exclude:row['drafts']['source']['exclude_s']=exclude
+    folder=tmp_path/'saved-by-a-build';checkpoint.save_workspace(window.state,folder)
+    return folder,saved,deepcopy(row[study_review.REVIEW_KEY])
+
+
+def read_box(box):
+    if isinstance(box,QtWidgets.QLineEdit):return box.text()
+    if isinstance(box,QtWidgets.QComboBox):return box.currentData()
+    return box.value()
+
+
+def write_box(box,value):
+    if isinstance(box,QtWidgets.QLineEdit):box.setText(value)
+    elif isinstance(box,QtWidgets.QComboBox):box.setCurrentIndex(box.findData(value))
+    else:box.setValue(value)
+
+
+def test_preparation_settings_are_compared_without_their_policy_stamps():
+    config=MLPreprocessConfig(notch_enabled=False,notch_freqs=(),baseline_method='masked_median',normalize=False)
+    stamped=config.to_dict();bare=asdict(config);bare['notch_freqs']=list(bare['notch_freqs'])
+    assert {'baseline_sample_count_policy','baseline_mask_noise_policy'}<=stamped.keys()-bare.keys()
+    assert gui._same_preparation(stamped,bare) and gui._same_preparation(bare,stamped) and gui._same_preparation(stamped,stamped)
+    assert not gui._same_preparation(stamped,{**bare,'masked_base_s':.3})
+    assert not gui._same_preparation({**stamped,'despike_size':3},bare)
+    assert not gui._same_preparation(stamped,{k:v for k,v in bare.items() if k!='notch_q'})   # a missing setting is not a missing stamp
+
+
+@pytest.mark.parametrize('baseline',['none','masked_median'])
+def test_old_workspace_opens_clean_and_its_review_stays_valid(window,tmp_path,monkeypatch,qtbot,baseline):
+    # Found 2026-11-11: since 8661d35 (2026-11-07) to_dict() stamps the baseline policies into the preparation settings, so the
+    # form's settings never equalled the unstamped ones an older build saved. That workspace opened with "Parameter drafts -
+    # preparation" though nothing was edited, and Prepare, the only way out, drops the recording's inference, candidates and review.
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False,baseline=baseline)
+    before=(folder/'workspace.json').read_bytes()
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    row=window.state['records'][0]
+    assert 'Parameter drafts' not in window._pending.text(),window._pending.text()
+    assert gui.ManualStudyWindow._record_pending(row)==[]
+    assert (folder/'workspace.json').read_bytes()==before and row['preparation_settings']==saved   # read, never migrated
+    assert row[study_review.REVIEW_KEY]==receipt and study_review.review_is_current(row) and window._review_is_current(row)
+    assert 'Review confirmed for these events.' in window._review_status.text()
+    assert {'inference','candidates','analysis'}<=row.keys()
+
+
+def test_old_workspace_is_not_refused_downstream_for_a_setting_nobody_edited(window,tmp_path,monkeypatch,qtbot):
+    # The same comparison guards every stage after Prepare: the stage runs ask _prepared(), which said "Preparation settings have
+    # changed", and the committed-records check refused features, clustering, mixture, comparisons and figures.
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    index,row=window._prepared()
+    assert index==0 and row['preparation_settings']==saved
+    complete(qtbot,window,window.extract_features)
+    assert window.state['features'].event_id.tolist()==[row['tag']+':0']
+    row=window.state['records'][0]
+    assert row['preparation_settings']==saved and study_review.review_is_current(row)
+
+
+@pytest.mark.parametrize('stamped',[False,True],ids=['saved before 2026-11-07','saved since'])
+@pytest.mark.parametrize('baseline',['none','masked_median'])
+def test_a_real_preparation_edit_still_raises_the_note(window,tmp_path,monkeypatch,qtbot,stamped,baseline):
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=stamped,baseline=baseline)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    assert 'Parameter drafts' not in window._pending.text()
+    controls=window._prep_form.controls
+    for key,value in (('masked_base_s',.321),('baseline_decim',25),('despike_size',3),('notch_q',20.),('notch_freqs','50, 100'),
+                      ('baseline_method','robust_median' if baseline=='none' else 'none')):
+        original=read_box(controls[key]);write_box(controls[key],value)
+        assert 'Parameter drafts — recording_1: preparation.' in window._pending.text(),key
+        assert gui.ManualStudyWindow._record_pending(window.state['records'][0])==['preparation'],key
+        with pytest.raises(ValueError,match='Preparation settings have changed'):window._prepared()
+        assert window.extract_features() is False and 'recording_1: preparation' in window._status.text(),key
+        write_box(controls[key],original)
+        assert 'Parameter drafts' not in window._pending.text(),key   # put back: nothing is edited
+        window._prepared()
+    window.restore_settings()
+    assert 'Parameter drafts' not in window._pending.text()
+
+
+def test_saving_an_old_workspace_again_neither_migrates_it_nor_brings_the_note_back(window,tmp_path,monkeypatch,qtbot):
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    complete(qtbot,window,window.save)
+    on_disk=checkpoint.load_workspace(folder)['records'][0]
+    assert on_disk['preparation_settings']==saved and on_disk[study_review.REVIEW_KEY]==receipt   # a save writes what was read
+    assert on_disk['drafts']['preparation']['masked_base_s']==saved['masked_base_s']
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    row=window.state['records'][0]
+    assert 'Parameter drafts' not in window._pending.text() and row['preparation_settings']==saved
+    assert study_review.review_is_current(row) and window._review_is_current(row)
+
+
+def test_an_edit_to_another_stage_of_an_old_workspace_names_that_stage_alone(window,tmp_path,monkeypatch,qtbot):
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    tag=window.state['records'][0]['tag']
+    comparison=gui.compare.ComparisonResult(pd.DataFrame({'tag':[tag]}),pd.DataFrame({'n':[1]}),{},{})
+    features=pd.DataFrame({'tag':[tag],'depth_pA':[20.]})
+    window.state.update(comparison=comparison,features=features,clustering=(features,{}),mixture=(features,None,{}),mixture_tag=tag)
+    window.refresh()
+    assert 'Parameter drafts' not in window._pending.text()
+    for named,box,value in (
+            (tag+': recording details',window._source_form.controls['pore_diameter_nm'],2.),
+            (tag+': inference',window._inference_form.controls['clip_sigma'],31.),
+            (tag+': decode',window._decode_form.controls['enter'],.5),
+            (tag+': measurement',window._measure_form.controls['min_depth_sigma'],9.),
+            (tag+': model',window._model,'other-model.keras'),
+            ('study details',window._study_details_form.controls['name'],'Another study'),
+            ('comparisons',window._comparison_form.controls['n_blocks'],21),
+            ('pooled clustering',window._cluster_form.controls['kmeans_k'],4),
+            ('mixture',window._mixture_form.controls['cv_folds'],6)):
+        original=read_box(box);write_box(box,value)
+        assert f'Parameter drafts — {named}.' in window._pending.text(),(named,window._pending.text())
+        write_box(box,original)
+        assert 'Parameter drafts' not in window._pending.text(),named
+    # the signal-detection route skips the model stages but not preparation, and names its own detector
+    window.state['records'][0].update(event_input='schmitt',measurement_method='schmitt',schmitt_settings=asdict(gui.signal.SchmittSettings()))
+    window.refresh()
+    assert 'Parameter drafts' not in window._pending.text()
+    box=window._schmitt_form.controls['enter_sigma'];original=box.value();box.setValue(original+1)
+    assert f'Parameter drafts — {tag}: signal detection.' in window._pending.text()
+    box.setValue(original)
+    assert 'Parameter drafts' not in window._pending.text()
+
+
+# The exclusion list is saved as seconds text and shown as ms text. Left: what a person typed in seconds, as builds before
+# 2026-11-07 saved it; right: what the box shows for it.
+EXCLUSIONS=(('0.5:0.7','500:700'),('12.345:12.9','12345:12900'),('0.1:0.2; 0.3:0.4','100:200; 300:400'),('0.0003:0.0007','0.3:0.7'))
+# Left: what builds since saved for the same intervals typed in ms (right): x * .001 printed with 17 digits.
+DRIFTED=(('0.5:0.70000000000000007','500:700'),('0.5:0.70000000000000018','500:700'),('12.345000000000001:12.9','12345:12900'),
+         ('0.10000000000000001:0.20000000000000001; 0.29999999999999999:0.40000000000000002','100:200; 300:400'),
+         ('0.00029999999999999997:0.00069999999999999999','0.3:0.7'))
+
+
+def test_exclusion_texts_are_compared_as_numbers_in_the_order_written():
+    same=gui._same_exclusions
+    for saved,draft in (('0.5:0.7','0.5:0.70000000000000007'),('0.5:0.7',' 0.50 : 7e-1 '),('0.1:0.2; 0.3:0.4','0.1:0.2;0.3:0.4;'),('',' '),
+                        ('0.5:0.7','0.5:0.7000000000001')):   # 1.4e-13 apart in relative terms: the rounding digits of a few passes
+        assert same(saved,draft) and same(draft,saved),(saved,draft)
+    for saved,draft in (('0.5:0.7','0.5:0.700000000001'),   # 1.4e-12 apart: past the tolerance
+                        ('0.5:0.7','0.5:0.7000001'),('0.5:0.7','0.51:0.7'),('0.5:0.7','0.5:0.7; 0.8:0.9'),('0.1:0.2; 0.3:0.4','0.1:0.2'),
+                        ('0.5:0.7',''),('','0.5:0.7'),('0.1:0.2; 0.3:0.4','0.3:0.4; 0.1:0.2'),('0.1:0.2; 0.3:0.4','0.1:0.3; 0.2:0.4'),
+                        ('0.5:0.7','0.7:0.5'),('0.5:0.7','0.5:abc'),('0.5:0.7','0.5:'),(None,'0.5:0.7')):
+        assert not same(saved,draft),(saved,draft)
+    assert same('0.5:abc','0.5:abc') and not same('0.5:abc','0.5:abd')   # text that holds no intervals: the same text, or nothing
+
+
+@pytest.mark.parametrize('text,shown',EXCLUSIONS)
+def test_old_workspace_with_exclusions_opens_clean_and_saves_them_unchanged(window,tmp_path,monkeypatch,qtbot,text,shown):
+    # 8661d35 showed the exclusion text in ms and gave it back as x * .001 printed with 17 digits, so '0.5:0.7' came back as
+    # '0.5:0.70000000000000007' and the form never equalled the saved text: the note named "recording details", the check in
+    # front of every stage run refused, and each Save wrote the next drift into the drafts.
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False,exclude=text)
+    before=(folder/'workspace.json').read_bytes()
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    row=window.state['records'][0]
+    assert 'Parameter drafts' not in window._pending.text(),window._pending.text()
+    assert gui.ManualStudyWindow._record_pending(row)==[]
+    assert window._prepared()[0]==0 and window._check_committed_records() is None
+    assert (folder/'workspace.json').read_bytes()==before and row['exclude_s']==text   # read, never migrated
+    assert window._source_form.controls['exclude_s'].text()==shown   # what the box shows is what a person would have typed
+    assert study_review.review_is_current(row) and window._review_is_current(row)
+    for _ in range(10):   # a fixed point: the box gives back the text it was given
+        window._store_drafts();assert window.state['records'][0]['drafts']['source']['exclude_s']==text
+    for _ in range(10):   # and so does every Save: the tenth writes what the first did
+        complete(qtbot,window,window.save)
+        on_disk=checkpoint.load_workspace(folder)['records'][0]
+        assert on_disk['exclude_s']==text and on_disk['drafts']['source']['exclude_s']==text
+        assert on_disk[study_review.REVIEW_KEY]==receipt and 'Parameter drafts' not in window._pending.text(),window._pending.text()
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    row=window.state['records'][0]
+    assert 'Parameter drafts' not in window._pending.text() and row['exclude_s']==text
+    assert study_review.review_is_current(row) and window._review_is_current(row)
+
+
+@pytest.mark.parametrize('text,shown',EXCLUSIONS)
+def test_applying_an_old_workspaces_untouched_exclusions_drops_nothing(window,tmp_path,monkeypatch,qtbot,text,shown):
+    # Apply compares the form's exclusion text with the saved text to decide whether the source changed. Text that did not survive
+    # the ms round trip made an Apply of an untouched form a "change": it dropped the prepared recording, its detections and its review.
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False,exclude=text)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    analysis=window.state['records'][0]['analysis']
+    complete(qtbot,window,window.apply_recording_details)
+    row=window.state['records'][0]
+    assert row['analysis'] is analysis and row['exclude_s']==text and row[study_review.REVIEW_KEY]==receipt
+    assert study_review.review_is_current(row) and 'Parameter drafts' not in window._pending.text()
+
+
+@pytest.mark.parametrize('drifted,shown',DRIFTED)
+def test_exclusions_drifted_by_builds_since_2026_11_07_open_clean_and_apply_changes_nothing(window,tmp_path,monkeypatch,qtbot,drifted,shown):
+    # Builds since 2026-11-07 already saved the drifted text of intervals typed in ms, so the comparison is of the intervals,
+    # not of text. The review fingerprint hashes the text: the saved text must never be rewritten for the same intervals.
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=True,exclude=drifted)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    row=window.state['records'][0];analysis=row['analysis']
+    assert 'Parameter drafts' not in window._pending.text(),window._pending.text()
+    assert window._prepared()[0]==0 and window._check_committed_records() is None
+    assert row['exclude_s']==drifted and window._source_form.controls['exclude_s'].text()==shown   # no rounding digits in the box
+    assert study_review.review_is_current(row) and window._review_is_current(row)
+    complete(qtbot,window,window.apply_recording_details)   # nothing edited: nothing changes
+    row=window.state['records'][0]
+    assert row['analysis'] is analysis and row['exclude_s']==drifted and study_review.review_is_current(row)
+    window._source_form.controls['comparison_only'].setChecked(True)   # a detail that is no part of the review's evidence
+    complete(qtbot,window,window.apply_recording_details)
+    row=window.state['records'][0]
+    assert row['comparison_only'] is True and row['analysis'] is analysis
+    assert row['exclude_s']==drifted and study_review.review_is_current(row)   # same intervals: the saved text is kept
+    complete(qtbot,window,window.save)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    row=window.state['records'][0]
+    assert 'Parameter drafts' not in window._pending.text() and row['exclude_s']==drifted
+    assert study_review.review_is_current(row) and window._review_is_current(row)
+
+
+def test_the_review_fingerprint_hashes_the_exclusion_text_so_saved_text_is_never_rewritten(window,tmp_path,monkeypatch,qtbot):
+    add_sources(window,tmp_path,monkeypatch,qtbot);row=measured(window)
+    row['exclude_s']='0.5:0.7';clean=study_review.review_fingerprint(row)
+    row['exclude_s']='0.5:0.70000000000000007';drifted=study_review.review_fingerprint(row)
+    assert clean!=drifted   # the same intervals to one ulp, yet a different receipt
+
+
+@pytest.mark.parametrize('text,edits,retyped',[
+    ('0.1:0.2; 0.3:0.4',('100:201; 300:400','101:200; 300:400','100:200; 300:400; 500:600','100:200','100:300; 200:400','200:100; 300:400',
+                         '300:400; 100:200','','100:abc; 300:400','100:200; 300:'),('100.0:200.00; 3e2:400',' 100 : 200 ;300:400;')),
+    ('0.5:0.70000000000000007',('500:701','501:700','500:700; 800:900','','700:500'),('500.0:700.000','5e2:7e2')),
+    ('',('100:200','100:abc','1:2;3:'),('   ',))],ids=['two intervals','drifted','none'])
+def test_a_real_edit_of_the_exclusion_list_still_raises_the_note(window,tmp_path,monkeypatch,qtbot,text,edits,retyped):
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False,exclude=text)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    box=window._source_form.controls['exclude_s'];shown=box.text()
+    assert 'Parameter drafts' not in window._pending.text()
+    for typed in edits:   # a bound, an interval more or fewer, bounds swapped, the list cleared, a blank or half-typed token
+        box.setText(typed)
+        assert 'Parameter drafts — recording_1: recording details.' in window._pending.text(),typed
+        assert gui.ManualStudyWindow._record_pending(window.state['records'][0])==['recording details'],typed
+        with pytest.raises(ValueError,match='Recording details changed'):window._prepared()
+        box.setText(shown)
+        assert 'Parameter drafts' not in window._pending.text(),typed
+    for typed in retyped:   # the same numbers in another notation are no edit
+        box.setText(typed)
+        assert 'Parameter drafts' not in window._pending.text(),typed
+        assert window._prepared()[0]==0
+        box.setText(shown)
+
+
+@pytest.mark.parametrize('text,floats',[('0.5:0.7',[(0.5,0.7)]),('0.5:0.70000000000000007',[(0.5,0.7000000000000001)])],ids=['typed','drifted'])
+def test_the_exclusions_that_reach_prepare_are_the_saved_text_read_as_floats(window,tmp_path,monkeypatch,qtbot,text,floats):
+    # Prepare is handed the recording's saved text, never the box's: the floats an unchanged workspace has always given it.
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False,exclude=text)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    handed=[]
+    def prepare(path,channel,tag,config,**kwargs):handed.append(kwargs['source_options']);return prepared(tag)
+    monkeypatch.setattr(gui.prep,'prepare_raw',prepare)
+    complete(qtbot,window,window.prepare_selected)
+    assert [options.exclusions() for options in handed]==[floats]
+    assert window.state['records'][0]['exclude_s']==text
+
+
+def test_applying_a_real_exclusion_edit_still_drops_the_results_and_retyping_the_same_numbers_keeps_them(window,tmp_path,monkeypatch,qtbot):
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False,exclude='0.5:0.7')
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    analysis=window.state['records'][0]['analysis'];box=window._source_form.controls['exclude_s']
+    box.setText('500.0:700.000')   # the same numbers: no edit, so nothing is dropped and the saved text stays
+    complete(qtbot,window,window.apply_recording_details)
+    row=window.state['records'][0]
+    assert row['analysis'] is analysis and row['exclude_s']=='0.5:0.7' and study_review.review_is_current(row)
+    box.setText('500:701')   # a bound moved: the prepared recording, its detections and its review no longer describe the source
+    complete(qtbot,window,window.apply_recording_details)
+    row=window.state['records'][0]
+    assert row['exclude_s']=='0.5:0.701' and not {'prepared','inference','candidates','analysis',study_review.REVIEW_KEY}&row.keys()
+
+
+@pytest.mark.parametrize('typed,seconds',[('700:900','0.7:0.9'),('500:700','0.5:0.7'),('0.3:0.7','0.0003:0.0007'),('12345:12900','12.345:12.9'),
+                                          ('100:200; 300:400','0.1:0.2; 0.3:0.4')])
+def test_a_typed_exclusion_is_saved_as_the_decimal_typed_and_survives_save_and_reopen(window,tmp_path,monkeypatch,qtbot,typed,seconds):
+    # What reaches Prepare is the saved text read as floats: for typed text it is now the nearest double to what was typed (the
+    # text used to parse up to one ulp above it, which for a start bound on a sample time left that sample out).
+    add_sources(window,tmp_path,monkeypatch,qtbot)
+    box=window._source_form.controls['exclude_s'];box.setText(typed)
+    complete(qtbot,window,window.apply_recording_details)
+    row=window.state['records'][0]
+    assert row['exclude_s']==seconds and box.text()==typed
+    assert (gui.signal.SourceOptions(exclude_s=row['exclude_s']).exclusions()
+            ==[tuple(float(Decimal(x)/1000) for x in part.split(':')) for part in typed.split(';')])
+    for _ in range(3):
+        complete(qtbot,window,window.save)
+        complete(qtbot,window,lambda:window.open_workspace(window.folder))
+        assert window.state['records'][0]['exclude_s']==seconds and window._source_form.controls['exclude_s'].text()==typed
+        assert 'Parameter drafts' not in window._pending.text()
+
+
+def test_numeric_seconds_fields_of_an_old_workspace_open_clean(window,tmp_path,monkeypatch,qtbot):
+    # keep_start_s, keep_stop_s and the preparation and measurement windows are spin boxes that hold the number itself, not
+    # text converted back and forth: they never had the exclusion list's problem. Ordinary decimals, as old builds saved them.
+    details=dict(keep_start_s=.000123,keep_stop_s=.0187,measurement_settings=asdict(detection.MeasurementSettings(i0_block_s=.125,i0_window_s=7.5)))
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=False,baseline='masked_median',details=details,
+        preparation=dict(masked_rough_s=.25,masked_base_s=.125,baseline_window_s=.75))
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    assert 'Parameter drafts' not in window._pending.text(),window._pending.text()
+    assert window._prepared()[0]==0 and window._check_committed_records() is None
+    for form,key,value in ((window._source_form,'keep_start_s',.000123),(window._source_form,'keep_stop_s',.0187),
+                           (window._prep_form,'masked_rough_s',.25),(window._prep_form,'masked_base_s',.125),(window._prep_form,'baseline_window_s',.75),
+                           (window._measure_form,'i0_block_s',.125),(window._measure_form,'i0_window_s',7.5)):
+        for _ in range(3):assert form.values()[key]==value,key   # the box gives back the number it was given
+    for _ in range(3):complete(qtbot,window,window.save)
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    row=window.state['records'][0]
+    assert 'Parameter drafts' not in window._pending.text() and study_review.review_is_current(row)
+    assert (row['keep_start_s'],row['keep_stop_s'])==(.000123,.0187)
+
+
+@pytest.mark.parametrize('seconds,shown,back',[('0.0003','0.3','0.0003'),('0.5','500','0.5'),('12.345','12345','12.345'),
+                                               ('0.00029999999999999997','0.3','0.0003')])
+def test_a_seconds_text_field_shows_and_gives_back_the_digits_it_was_given(qtbot,seconds,shown,back):
+    # The single-number side of the same conversion. No form declares a text field for seconds today (the manual forms' are spin
+    # boxes, and the four seconds settings of the Acid forms are floats), so this pins the path for the first one that does.
+    form=gui._Form([('masked_base_s','Mask: baseline window (s)',str,'')]);qtbot.addWidget(form)
+    form.set_value('masked_base_s',seconds)
+    assert form.controls['masked_base_s'].text()==shown
+    assert form.values()['masked_base_s']==back
 
 
 def test_pending_source_and_upstream_inference_cannot_run_downstream(window,tmp_path,monkeypatch,qtbot):

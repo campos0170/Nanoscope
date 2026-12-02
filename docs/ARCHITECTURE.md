@@ -277,8 +277,8 @@ changed is where a method is defined: its `__module__` and `__qualname__` name t
 (`_ProjectMixin._open_project`), `inspect.getsource` finds it through the MRO, and the MRO lists the
 mixins.
 
-`MainWindow` has 579 callables (methods, static and class methods, properties): 316 stay in the
-class, 263 are in the seven parts.
+`MainWindow` has 585 callables (methods, static and class methods, properties): 317 stay in the
+class, 268 are in the seven parts.
 
 - `main_window.py` — `__init__`, the menus and `_wire`; loading, detection and batch detection;
   selection, hand-made events and segments; the curation hosts and Signal Conditioning; the refusal
@@ -304,7 +304,7 @@ class, 263 are in the seven parts.
 - `main_window_seams.py` (32) — call-time forwarders for `ask_export_path`, `locked_project_read`
   and `_on_screen`.
 
-`PlotsWindow` has 428 callables: 186 stay in the class, 242 are in the six parts.
+`PlotsWindow` has 430 callables: 188 stay in the class, 242 are in the six parts.
 
 - `plots_panel.py` — `__init__` and the construction of the widgets, the seven signals and the one
   `@Slot` (`_on_notes_ready`), `closeEvent` and `style`, the public setters and getters, the five

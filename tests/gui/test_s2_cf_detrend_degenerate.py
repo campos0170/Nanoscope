@@ -177,11 +177,9 @@ def test_detection_with_working_detrend_stays_clean(window, qtbot, tmp_path):
     """A many-block detrend keeps effective=True and adds no drift warning — the
     honest-provenance stamp must not cry wolf on a stage that worked.
 
-    2026-11-11: the Direction is set to Blockade, which is what this fixture's events are.
-    8661d35 added measured QC to the detrend stage (``Detrend health: ...`` warnings, judged in
-    the frame the polarity sets); on Direction = Auto the polarity is derived from the RAW
-    trace, where this fixture's 25 pA of drift hides the blockades from the probe and it falls
-    back to +1 (see the next test)."""
+    The Direction is set to Blockade, which is what this fixture's events are: the stage's
+    measured QC (``Detrend health: ...`` warnings, 8661d35) is judged in the frame the polarity
+    sets. The next test is the same detection with Direction on Auto."""
     _install(window, _synth_doc(tmp_path))
     det = window._analysis_panel._detection
     det.detrend_enabled.setChecked(True)
@@ -202,18 +200,16 @@ def test_detection_with_working_detrend_stays_clean(window, qtbot, tmp_path):
     assert prov["detrend_amplified"] is False
 
 
-def test_a_working_detrend_on_auto_direction_carries_the_health_overshoot_note(
-        window, qtbot, tmp_path):
-    """The same detection with Direction on Auto, pinned as the app's current behaviour.
+def test_a_working_detrend_on_auto_direction_stays_clean(window, qtbot, tmp_path):
+    """The same detection with Direction on Auto.
 
-    2026-11-11: the detrend did its job (``detrend_effective``), and the stage's measured QC
-    nevertheless reports "Detrend health: overshoot" -- one warning, in the Stats warnings and
-    in ``detrend_warnings`` -- because Auto derives the polarity from the raw trace, the drift
-    outweighs the blockades there, and the probe falls back to +1, in which frame the 950 event
-    samples read as "above +4 sigma". The check's own message says its counts are only
-    meaningful in the right frame. OWNER QUESTION: should the health check take its direction
-    from the detrended trace instead (``baseline_wander_result``, ``derive_polarity(out)``)?
-    Recordings whose blockades point up (negative bias) are not affected."""
+    Found 2026-11-11, fixed 2026-11-30: the detrend did its job (``detrend_effective``) and the
+    stage's measured QC nevertheless reported "Detrend health: overshoot" -- one warning, in the
+    Stats warnings and in ``detrend_warnings``. Auto took the QC's direction from the RAW trace,
+    where this fixture's 25 pA of drift widens the MAD until nothing crosses the polarity
+    probe's 5-sigma bar, so the probe answered its no-evidence default, +1, and the 950 event
+    samples read as "above +4 sigma". Auto now reads the direction off the DETRENDED trace
+    (``baseline_wander_result``), which is what the explicit-Blockade test above always had."""
     _install(window, _synth_doc(tmp_path))
     det = window._analysis_panel._detection
     det.detrend_enabled.setChecked(True)
@@ -228,6 +224,6 @@ def test_a_working_detrend_on_auto_direction_carries_the_health_overshoot_note(
     prov = res.payload.provenance
     assert prov["detrend_effective"] is True
     assert not any("cannot track drift" in w for w in res.warnings)
-    assert len(prov["detrend_warnings"]) == 1
-    assert prov["detrend_warnings"][0].startswith("Detrend health: overshoot")
-    assert any(w.startswith("Detrend health: overshoot") for w in res.warnings)
+    assert prov["detrend_warnings"] == ()
+    assert not any(w.startswith("Detrend health") for w in res.warnings)
+    assert prov["detrend_amplified"] is False

@@ -769,6 +769,10 @@ class _PlotsStyleMixin:
         """
         if self._updating:
             return   # `_repopulate_columns` rebases once, after the whole refill
+        if widget is self._hist_col:
+            # BEFORE the rebase, which may install the corrected configuration: that install
+            # reads Log x back off the box, and it must already say what the new column wants.
+            self._follow_hist_log_default()
         # THE ONE RULE. An axis column IS the analysis, so this one call unpins that
         # axis's range, drops a fit window typed against the old column, and blanks the
         # caption (owner note Q6, second half: "Dwell time (ms)" over a frac_depth axis

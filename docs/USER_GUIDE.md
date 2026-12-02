@@ -140,7 +140,10 @@ opens in the Explorer canvas with live Update/Undo/Style actions disabled; its e
 The header reports the figure's sources and result state. Noise and Event waveforms keep their own
 Sources choices. With **Follow selection** on, changing the main selection stages the new source
 and preserves the displayed result and analytical drafts until **Update plot**. Turning it off pins
-that staged source. A never-plotted figure stays **No data** on reopening.
+that staged source. A pinned Event waveforms figure stays pinned to its detection run through accept,
+reject, flag and label: **Update plot** draws the curated table. A new detection run is refused;
+tick **Follow selection** and press **Update plot** to move the figure to it. A never-plotted
+figure stays **No data** on reopening.
 
 **New ▾ > From recipe…** carries the saved analytical settings and look, without sources or
 computed results. Its **Include typed title, axis labels, fit wording and captions** option starts
@@ -2771,7 +2774,8 @@ Three behaviors help organize the comparison; none establishes scientific compar
 
 ### Plot types
 
-- **Histogram** — any numeric column, adjustable bins, linear/log x, linear/log y, a **Normalize**
+- **Histogram** — any numeric column, adjustable bins, linear/log x (a dwell column opens on log x,
+  every other column linear, until **Log x** is set by hand), linear/log y, a **Normalize**
   choice (`count` / `density` / `probability per bin`), a **Colour by** choice
   (`None` / `Cluster`), and an optional **fit overlay**. Five families: **exponential** (the classic
   escape model — monotonic linear-time density, with no interior mode), **gamma (peaked)** and **inverse-gaussian (first

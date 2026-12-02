@@ -417,6 +417,56 @@ def test_result_recipe_rejects_every_stale_lineage_dimension(tmp_path):
         assert expected_warning in warning
 
 
+def test_result_run_matches_follows_the_run_and_not_the_table(tmp_path):
+    from dataclasses import replace
+
+    from nanoscope.core.analysis import AnalysisResult
+
+    path = str(tmp_path / "source.abf")
+    info = ChannelInfo(0, "current", "pA", ChannelKind.CURRENT)
+    document = _document(path, "live-id", (info,))
+    frame = pd.DataFrame({"event_id": [0, 1, 2], "accepted": [True, True, True],
+                          "flag": ["", "", ""]})
+    provenance = {"recording": "source.abf", "detected_at": "2026-11-30T10:00:00+00:00"}
+    result = AnalysisResult(
+        module_id="detect.schmitt", module_version="3.0", doc_id=document.doc_id,
+        channel=0, params={"threshold": 5.0}, calibration_fingerprint=(1.0, 0.0),
+        baseline_fingerprint="sha256:aaaa",
+        payload=SimpleNamespace(df=frame, provenance=dict(provenance)),
+    )
+    owner = SimpleNamespace(_session=_Session([document], [result]))
+    recipe = workspace.result_recipe(owner, result)
+    assert workspace.result_run_matches(owner, result, recipe)
+
+    # Curation moves the content of the table and nothing of the run: the exact check refuses
+    # the table, the run check still names it.
+    curated = frame.copy()
+    curated.loc[1, "accepted"] = False
+    curated.loc[2, "flag"] = "flagged"
+    edited = replace(result, payload=SimpleNamespace(df=curated, provenance=dict(provenance)))
+    edited_owner = SimpleNamespace(_session=_Session([document], [edited]))
+    assert workspace.resolve_result_recipe(edited_owner, recipe)[0] is None
+    assert workspace.result_run_matches(edited_owner, edited, recipe)
+    assert workspace.result_recipe(edited_owner, edited) != recipe
+
+    # Another run is another run, whatever its table holds: each piece of the lineage on its own.
+    again = {**provenance, "detected_at": "2026-11-30T10:05:00+00:00"}
+    for other in (
+            replace(result, params={"threshold": 6.0}),
+            replace(result, payload=SimpleNamespace(df=frame, provenance=again)),
+            replace(result, payload=SimpleNamespace(df=curated, provenance=again)),
+            replace(result, calibration_fingerprint=(2.0, 0.0)),
+            replace(result, baseline_fingerprint="sha256:bbbb"),
+            replace(result, module_version="3.1")):
+        assert not workspace.result_run_matches(owner, other, recipe), other
+
+    # A recipe without both fingerprints names no run.
+    for name in ("event_frame_fingerprint", "result_fingerprint"):
+        assert not workspace.result_run_matches(owner, result, {**recipe, name: None})
+        assert not workspace.result_run_matches(
+            owner, result, {k: v for k, v in recipe.items() if k != name})
+
+
 def test_model_fingerprint_cache_hits_once_and_detects_same_size_rewrite_with_restored_mtime(
         tmp_path, monkeypatch):
     model = tmp_path / "detector.keras"

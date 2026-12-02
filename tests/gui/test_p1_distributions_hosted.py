@@ -672,6 +672,7 @@ def test_a_collapsed_plot_group_does_not_take_the_log_boxes_away_from_the_axis_p
 def test_the_axis_panels_door_writes_the_range_boxes_as_one_step_and_a_column_change_obeys_the_reset_rule(
         qtbot):
     explorer, page = _host(qtbot)
+    page._hist_logx.setChecked(False)           # a dwell histogram opens on log x; this pins a linear axis
     controller = figure_text_for(page._plot)
     base = page._history.depth()[0]
     state = controller.host.axis_state("bottom")
@@ -684,6 +685,7 @@ def test_the_axis_panels_door_writes_the_range_boxes_as_one_step_and_a_column_ch
     # the same pin on a standalone window and the same column change: the same result
     alone = _page()
     alone.show()
+    alone._hist_logx.setChecked(False)
     figure_text_for(alone._plot).host.apply_axis(
         "bottom", replace(figure_text_for(alone._plot).host.axis_state("bottom"), range=(1.0, 4.0)))
     other = next(c for c in ("amplitude", "frac_depth") if c != page._hist_col.currentText())

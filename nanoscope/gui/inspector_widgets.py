@@ -127,6 +127,85 @@ def install_run_key(scope: QtWidgets.QWidget,
     return shortcuts
 
 
+class ElidingComboBox(QtWidgets.QComboBox):
+    """A combo whose closed face ELIDES its current text, and whose tooltip carries all of it.
+
+    Qt's Fusion combo does neither. Its face paints the current text clipped at the edge of the
+    field: mid-letter, with no ellipsis, so "2025-07-18_Acid_30h_-100" reads as a whole recording
+    and "Welch PSD (averaged noise spectru" as a whole choice. Code elsewhere in this app says
+    "the closed combo elides" and gives such a combo a small minimum width on that promise; this
+    is the class that keeps it.
+
+    The face ends in "…" and cuts the middle by default (the end of a file name, its run and its
+    extension, is the part that tells two recordings apart; pass ``Qt.ElideRight`` for a phrase),
+    and while it is cut the tooltip leads with the whole text, then the caller's own. The popup is
+    untouched: it lists every item whole. ``currentText()`` and the items are the base class's,
+    and so is the sizing: a call site that wants the combo to give way still sets a size policy or
+    ``setMinimumContentsLength``. An editable combo is painted as Qt paints it.
+    """
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None, *,
+                 elide: QtCore.Qt.TextElideMode = QtCore.Qt.TextElideMode.ElideMiddle) -> None:
+        super().__init__(parent)
+        self._elide = elide
+        self._own_tip = ""
+        self.currentIndexChanged.connect(self._sync_tip)
+
+    def setToolTip(self, tip: str) -> None:  # noqa: N802 (Qt override)
+        """The caller's tooltip; the whole current text is put in front of it while the face is cut."""
+        self._own_tip = tip
+        self._sync_tip()
+
+    def shown_text(self) -> str:
+        """What the closed face paints."""
+        option = QtWidgets.QStyleOptionComboBox()
+        self.initStyleOption(option)
+        return self._face(option)
+
+    def _face(self, option: QtWidgets.QStyleOptionComboBox) -> str:
+        text = option.currentText
+        if self.isEditable() or not text:
+            return text
+        field = self.style().subControlRect(
+            QtWidgets.QStyle.ComplexControl.CC_ComboBox, option,
+            QtWidgets.QStyle.SubControl.SC_ComboBoxEditField, self)
+        room = field.width() - 4 - (0 if option.currentIcon.isNull() else option.iconSize.width() + 4)
+        return self.fontMetrics().elidedText(text, self._elide, max(0, room))
+
+    def _sync_tip(self, *_args) -> None:
+        text = self.currentText()
+        cut = bool(text) and self.shown_text() != text
+        super().setToolTip("\n\n".join(part for part in (text if cut else "", self._own_tip) if part))
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:  # noqa: N802 (Qt override)
+        if self.isEditable():
+            super().paintEvent(event)
+            return
+        painter = QtWidgets.QStylePainter(self)
+        painter.setPen(self.palette().color(QtGui.QPalette.ColorRole.Text))
+        option = QtWidgets.QStyleOptionComboBox()
+        self.initStyleOption(option)
+        painter.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ComboBox, option)
+        option.currentText = self._face(option)
+        painter.drawControl(QtWidgets.QStyle.ControlElement.CE_ComboBoxLabel, option)
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(event)
+        self._sync_tip()
+
+    def event(self, event: QtCore.QEvent) -> bool:
+        # Items can be replaced with signals blocked (a preset list reloaded in place), which
+        # tells this class nothing: read the face again when the tooltip is about to be shown.
+        if event.type() == QtCore.QEvent.Type.ToolTip:
+            self._sync_tip()
+        return super().event(event)
+
+    def changeEvent(self, event: QtCore.QEvent) -> None:  # noqa: N802 (Qt override)
+        super().changeEvent(event)
+        if event.type() in (QtCore.QEvent.Type.FontChange, QtCore.QEvent.Type.StyleChange):
+            self._sync_tip()
+
+
 class InspectorScrollArea(QtWidgets.QScrollArea):
     """A bounded viewport: another page's content cannot dictate its height."""
 

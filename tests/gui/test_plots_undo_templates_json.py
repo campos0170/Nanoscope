@@ -245,7 +245,7 @@ def test_undo_restores_the_config_and_the_widgets(win):
     before = win.config()
     win.set_bins(77)
     win.set_normalization("density")
-    win.set_log_x(True)
+    win.set_log_x(False)            # a dwell histogram opens on log x, so unticking is the change
 
     assert win.undo_config() and win.undo_config() and win.undo_config()
 

@@ -73,6 +73,75 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Fixed
 
+- **A pinned Event waveforms figure can be updated after you accept, reject, flag or label events.**
+  A figure opened from the Analysis menu (**Follow selection** off) went Stale after any of those,
+  and **Update plot** and **Refresh from recordings** were both refused with *saved result … no
+  longer has the same event-table content*; the way back was to tick **Follow selection** and
+  update, again after every edit, or to make a new figure. Both now draw the curated table and clear
+  the Stale mark, as often as the table is curated and after the project is saved and reopened, and
+  the figure stays pinned. This holds for figures saved by earlier builds too, with nothing to
+  re-pin, and the project file is written as before. A new detection run is still refused with the
+  sentences it had (an ML run repeated with the same model and settings is the same run and is
+  taken, as before), and **Edit ▸ Undo** of the run gives the figure its table back. Moving an
+  event's edges in the Event inspector, adding an event by hand, merging events and **Re-measure
+  depths** are still refused for a pinned figure; Undo of a moved edge, a hand-made event or a merge
+  makes it updatable again.
+- **A Manual Study workspace saved before 2026-11-07 no longer opens with a false *Parameter drafts
+  — … preparation* note.** Nothing had been edited: later builds store one or two extra policy
+  entries with the preparation settings (two with the masked-median baseline), and the old settings
+  were compared with them. The same comparison refused the recording's later stage runs with
+  *Preparation settings have changed* and the study-level stages with *Apply or run changed
+  recording stages before downstream analysis*. Such a workspace now opens
+  clean, its saved inference, candidates and review stay valid, and the file is not rewritten. A
+  real edit to a preparation setting still raises the note and still blocks the stages.
+- **A Manual Study recording with excluded intervals no longer reads as edited.** The exclusion box
+  shows milliseconds and stores seconds, and the conversion added rounding digits (`0.5:0.7` came
+  back as `0.5:0.70000000000000007`). Stage runs were refused with *Recording details changed*, the
+  *Parameter drafts — … recording details* note appeared, and **Apply recording details** on an
+  untouched form dropped the prepared recording, its detections and its review. Exclusion lists are
+  now compared as intervals, so text saved by any build opens clean, and an unchanged list drops
+  nothing and keeps its saved text exactly (only an edited list is written anew). The box shows
+  `500:700` instead of trailing rounding digits. A changed bound, an interval more or fewer, or a
+  reordered list is still an edit; the same numbers typed in another notation are not.
+- **Detrend health no longer reports a false overshoot with Polarity ▸ Override on *auto
+  (measure)*.** With **Baseline drift** on and drift about as large as the events, the health check
+  read the event direction from the drifting trace, where nothing can be measured and the answer
+  falls back to "up", so a detrend that had worked on downward events carried *Detrend health:
+  overshoot is …*. On auto the check now reads the direction from the detrended trace, for upward
+  and downward events alike; events too shallow to be measured there still read as upward. The rest
+  of Detrend health is read in the same direction, so on a recording whose drift is several times
+  its events auto now also shows the event/state attenuation note that a polarity override always
+  showed. A polarity override is used as given, a real overshoot is still reported in both
+  directions, and the detrended signal and the detection results are unchanged.
+- **The "never measured" advisories name the button as it is labelled.** They said *press “Measure
+  this recording”*; the button has been **Estimate window settings** since 2026-11-07. The README
+  names it too. A saved result keeps the sentence it was stored with.
+- **File Manager: recording and channel names have room at the default dock width.** The Δt box
+  asked for the width of its largest possible value and left the Channel column almost no room; it
+  now asks for the width of an ordinary offset (its range and value are unchanged). The tree nests a
+  little tighter, a long recording or channel name is cut in the middle, the voltage-group label
+  spans the row, a channel's tooltip begins with its name, and the tooltip of the hint line under
+  the tree begins with the whole hint.
+- **Noise page inspector: the View choice, a long recording name and the Compare-with list are no
+  longer cut off.** In the View group the **Show** label sits above its selector, which ends in an
+  ellipsis (whole text in the tooltip) when the inspector is narrower than its default; a long name
+  in **Source** and in **Compare with** is cut in the middle with an ellipsis and is whole in the
+  tooltip; the Compare-with list has no sideways scrollbar of its own.
+- **Calibration tab: a long channel name or long units wrap** instead of widening the tab and
+  putting **Apply** behind a sideways scrollbar.
+- **Narrow selectors end in an ellipsis instead of being cut mid-letter**, with the whole text in the
+  tooltip: the ML preset, Normalize mode, noise-threshold and ML normalization selectors, and the
+  Comparison figures' **X**, **Y** and **Measurement** pickers.
+- **Figures list: a figure's name gets the room before its State badge does.** The State column was
+  stretched as the last column and took about half the row, so a default name such as
+  *Distributions 1* was cut in the middle although the row had room. A name is now elided only when
+  the row cannot hold it; the badge is cut on the right instead, keeps its status word except in the
+  narrowest list, and its status is in the tooltip.
+- **Preprocess workspace ▸ Response ▸ Magnitude: frequency labels no longer run into each other on a
+  wide plot.** The plot used a different log axis from Phase and Group delay beside it; it now uses
+  the same one, reads *frequency (Hz)* with powers of ten, and drops a label that would touch its
+  neighbour.
+
 - **Noise ▸ Export data writes the spectrum's real values.** With **Log-log axes** ticked, which is
   the default, the file held the base-10 logarithms of the frequency, the PSD or ASD value, the 1/f
   fit line and (FFT view) the peak amplitude under their usual column names. It now holds the real
@@ -311,6 +380,20 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Changed
 
+- **A new dwell-time histogram opens on a log x axis.** In Distributions, a histogram of a dwell
+  column starts with **Log x** ticked (log axis, log-spaced bins), because dwell times span decades
+  and linear bins put nearly every event in the first two bars. Depth and every other column open
+  linear as before. Until **Log x** is ticked or unticked by hand it follows the column picked, as
+  one Undo step with the pick; after that a column pick no longer moves it. Undo, Redo and reopening
+  a project read the box as stored, so one that sits at its column's own default follows the column
+  again; this includes a figure from an older project when its histogram is switched to a dwell
+  column. Saved projects and JSON configurations reopen as stored, and **Reset figure** leaves
+  **Log x** alone.
+- **A Manual Study exclusion typed in milliseconds is stored as the decimal typed.** `700:900` is
+  stored as `0.7:0.9`, where it used to be stored with rounding digits a hair above. A start bound
+  that falls exactly on a sample now always excludes that sample (both bounds of an excluded
+  interval are inclusive); it used to be missed when the stored text landed a rounding step above
+  it. Text saved earlier is used as saved.
 - **Incubation time is shown and typed in hours.** Study figure axes and labels, the signal-study
   summary, and the Incubation Study table and its entry form showed incubation as milliseconds (2 h
   read 7.2e+06 ms on an axis labelled *Incubation (ms)*, and typing 18 in the table meant 18 ms).

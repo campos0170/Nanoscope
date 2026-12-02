@@ -1195,7 +1195,7 @@ def test_the_default_is_worse_than_the_estimator_it_replaced_on_the_gating_pore(
 
     # The only thing that speaks is the advisory, and it is on the result.
     assert B.UNPROBED_DEFAULT_WARNING in res.warnings
-    assert "Measure this recording" in B.UNPROBED_DEFAULT_WARNING
+    assert "Estimate window settings" in B.UNPROBED_DEFAULT_WARNING
 
     # A user who has confirmed a window does not get told to go and confirm one.
     confirmed = B.characterisation_baseline(raw, FS, config=_CORPUS_CASES["ferritin_data3"],

@@ -714,7 +714,7 @@ def test_the_legend_font_size_is_a_control_with_the_old_rule_as_its_default(two_
 # ================================================================================================
 
 @pytest.mark.parametrize("kind, setup", [
-    ("Histogram", lambda w: w.set_histogram_column("dwell_s")),
+    ("Histogram", lambda w: (w.set_histogram_column("dwell_s"), w.set_log_x(False))),
     ("Scatter", lambda w: w.set_scatter_columns("dwell_s", "depth_pA")),
     ("KDE (density)", lambda w: (w.set_kde_columns("dwell_s", "depth_pA"),
                                  w.set_kde_log(False, False))),

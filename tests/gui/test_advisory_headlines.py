@@ -239,7 +239,7 @@ def test_a_headline_is_never_cut_inside_a_bracket_or_quotation():
     kept = head[:-1]
     assert head.endswith(ELLIPSIS) and len(text) > 150, "premise: this one is cut"
     assert kept.count("(") <= kept.count(")"), f"cut inside the parenthesis: {head!r}"
-    quoted = ("Open the Preprocess tab and press “Measure this recording, then confirm "
+    quoted = ("Open the Preprocess tab and press “Estimate window settings, then confirm "
               "the windows it proposes, one by one” before trusting a depth from this table.")
     head = advisory_headline(quoted, 80)
     assert head.endswith(ELLIPSIS) and head[:-1].count("“") <= head[:-1].count("”"), head

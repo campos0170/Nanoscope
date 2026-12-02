@@ -991,7 +991,7 @@
         "label": "Channel",
         "kind": "checkbox",
         "group": "File Manager — channel tree",
-        "what_it_does": "The tick box on every channel row means \"this channel is drawn on the trace\". Tooltip: \"Tick to draw this channel on the trace.\\nTicking channels from more than one recording draws them together — that is how you compare two runs.\\nUntick to take the channel off the trace.\"",
+        "what_it_does": "The tick box on every channel row means \"this channel is drawn on the trace\". Tooltip (it begins with the channel's own name, then a blank line): \"Tick to draw this channel on the trace.\\nTicking channels from more than one recording draws them together — that is how you compare two runs.\\nUntick to take the channel off the trace.\"",
         "notes": "This is the ONLY way to put two recordings on the same axes — clicking a recording switches to it rather than adding it. Ticking a channel of a recording that is not on screen draws it alongside, it does not switch to it. Unticking keeps the layer's colour and Δt alignment, so re-ticking restores exactly what was there. Ticking, unticking, recolouring and Δt edits all count as unsaved work and will make the app prompt you on quit.",
         "correction": "\"Channel\" is the tree's first COLUMN HEADER (setHeaderLabels([\"Channel\", \"Units\", \"Colour\", \"Δt (s)\"])), not the label on a checkbox. The tick box sits on each channel row and its visible text is that channel's own name from the file. Its tooltip is the user-facing wording: \"Tick to draw this channel on the trace. Ticking channels from more than one recording draws them together — that is how you compare two runs. Untick to take the channel off the trace.\""
       },

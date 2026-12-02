@@ -28,6 +28,7 @@ from ..core.source_style import validate_source_appearance
 from .analysis_catalog import ANALYSIS_LABELS
 from .column_checklist import ColumnChecklist
 from .export_paths import ask_export_path
+from .inspector_widgets import ElidingComboBox
 from .plot_appearance import PlotAppearance, PlotAppearanceWidget
 from .plot_export import DATA_FILTERS, IMAGE_FORMATS, choose_live_plot_export, write_live_plot_image, write_plot_csv
 from .plot_templates import WindowTemplateControls
@@ -559,7 +560,9 @@ class ComparisonFiguresWindow(QtWidgets.QMainWindow):
 
     @staticmethod
     def _metric_combo(name, default):
-        combo = QtWidgets.QComboBox()
+        # Given a small minimum on the promise that its closed face elides; a plain QComboBox cuts
+        # "Median depth (recorded units)" mid-letter at the narrowest inspector (189 px of a 186 px face).
+        combo = ElidingComboBox(elide=QtCore.Qt.ElideRight)
         combo.setAccessibleName(name)
         combo.setMinimumContentsLength(14)
         combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)

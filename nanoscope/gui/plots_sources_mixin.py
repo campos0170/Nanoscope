@@ -663,6 +663,7 @@ class _PlotsSourcesMixin:
 
             self._hist_col.setCurrentText(h_prev if h_prev in cols
                                           else (_prefer(cols, _PREFER_DWELL) or cols[0]))
+            self._follow_hist_log_default()   # a column nobody typed brings its own default
             self._scatter_x.setCurrentText(x_prev if x_prev in cols
                                            else (_prefer(cols, _PREFER_DWELL) or cols[0]))
             self._scatter_y.setCurrentText(y_prev if y_prev in cols

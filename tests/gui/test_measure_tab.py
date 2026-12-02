@@ -761,8 +761,12 @@ def test_panels_module_still_imports_no_sibling_gui_panel():
     # asks of it (plain Python over a QSettings: no widget, nothing imported from gui). It took the
     # place of ``first_analysis_guide``, a window module, which panels.py reached for the same
     # key; the guard still bars that one. It is on the same list too.
+    # axes (2026-11-30): the shared log axis (ReadableLogAxis) for the filter Response
+    # Magnitude plot, which was the one log plot still on pyqtgraph's stock axis. An axis
+    # item, no panel, nothing imported from gui; it is on the same list too.
     assert reached <= {'inspector_widgets', 'numeric_text', 'column_checklist',
-                       'widget_transfer', 'time_controls', 'advisory_text', 'first_run_state'}, (
+                       'widget_transfer', 'time_controls', 'advisory_text', 'first_run_state',
+                       'axes'}, (
         f"panels.py imported a sibling panel: {reached}")
     # ...and the checker above really would catch the import it is standing guard over.
     guarded = ast.parse("from .measure_panel import MeasurePanel")

@@ -1273,6 +1273,10 @@ class HistogramConfig:
     bins: int = 30
     normalization: str = _NORM_COUNT
     colour_by: str = _COLOUR_NONE
+    #: FALSE HERE, AND IT MUST STAY FALSE: it is what a stored configuration that never said
+    #: reads as, so a saved or imported linear histogram that omits the key reopens linear. The
+    #: window's own start is another thing -- a dwell column opens on log x until the box is
+    #: decided (:meth:`PlotsWindow._follow_hist_log_default`).
     log_x: bool = False
     log_y: bool = False
     include_filter_limited: bool = False
@@ -1364,12 +1368,14 @@ class KdeConfig:
     #: KEPT ON rather than unified to the other pages' False, deliberately. A KDE is
     #: read as a SHAPE -- the contour set is the whole output -- and a dwell axis drawn
     #: linearly puts 90% of a log-normal population into the leftmost 10% of the picture,
-    #: where the contours merge into one blob and the plot says nothing. The histogram
-    #: and scatter pages default to linear because they are also used for depth against
-    #: depth, where linear is right; the KDE page exists for the dwell-vs-depth density
-    #: (owner note #19, the export figure it was lifted from draws log x too), so its
-    #: useful default differs. It is a DEFAULT, not a property of the data: the toggle is
-    #: live, and the axis label carries the decade ticks that show which one is in force.
+    #: where the contours merge into one blob and the plot says nothing. The scatter page
+    #: defaults to linear because it is also used for depth against depth, where linear is
+    #: right, and the histogram page follows its column (a dwell histogram opens on log x,
+    #: every other column linear: :meth:`PlotsWindow._follow_hist_log_default`); the KDE
+    #: page exists for the dwell-vs-depth density (owner note #19, the export figure it was
+    #: lifted from draws log x too), so its useful default differs. It is a DEFAULT, not a
+    #: property of the data: the toggle is live, and the axis label carries the decade ticks
+    #: that show which one is in force.
     x: str = ""
     y: str = ""
     log_x: bool = True
@@ -4115,6 +4121,13 @@ class PlotsWindow(
 
         self._hist_logx = QtWidgets.QCheckBox("Log x")
         self._hist_logx.toggled.connect(self._changed)
+        # WHETHER ANYBODY HAS DECIDED THIS BOX. Until they have, it follows the column: a dwell
+        # histogram opens on a log axis (dwell times span decades, so linear bins put nearly
+        # every event in the first two bars) and every other column opens linear. See
+        # :meth:`_follow_hist_log_default`, which keeps it, and :meth:`_set_config`, which
+        # reads it back off any configuration that is installed. Not config: it is derived.
+        self._hist_logx_user_set = False
+        self._hist_logx.toggled.connect(self._on_hist_logx_toggled)
         form.addRow(self._hist_logx)
         self._hist_logy = QtWidgets.QCheckBox("Log y (count)")
         self._hist_logy.setToolTip("Log-scale the count axis — makes an exponential tail read as a line.")
@@ -4816,6 +4829,46 @@ class PlotsWindow(
             form.setRowVisible(widget, False)
         return box
 
+    # -- Log x on the Histogram page follows the column until somebody decides it -------------------
+    def _on_hist_logx_toggled(self, _checked: bool) -> None:
+        """A change of the box that is not this window's own is somebody's decision: a click,
+        Axis properties' Log scale (it writes the page's box), a script's ``set_log_x``. The
+        window's own writes -- :meth:`_follow_hist_log_default` and :meth:`_set_config` --
+        run under ``_updating``."""
+        if not self._updating:
+            self._hist_logx_user_set = True
+
+    def _follow_hist_log_default(self) -> None:
+        """Put Log x where the histogram's column wants it, unless it has been decided.
+
+        THE DEFAULT IS A PROPERTY OF THE QUANTITY. A dwell histogram opens on a log x axis, with
+        log-spaced bins, because dwell times span decades and thirty linear bins put nearly every
+        event in the first two bars (the report figures bin dwell times logarithmically for the
+        same reason). Depth, fractional depth and every other column are bounded or narrow and
+        open linear, exactly as before. Only the dwell columns the detector's provenance
+        describes (:data:`_DWELL_COLUMNS`) count.
+
+        IT FOLLOWS THE COLUMN BOTH WAYS and stops the moment the box is decided
+        (:meth:`_on_hist_logx_toggled`, or an installed configuration that leaves it away from
+        the column's default): dwell -> depth -> dwell gives log, linear, log, while a box
+        unticked on dwell stays unticked through the same round trip. Nothing stored is read
+        as an undecided box: a configuration that differs from the default for its column is a
+        decision by construction, so a saved linear dwell histogram stays linear.
+
+        Quiet, like every write of this window's own: under ``_updating``, so it neither draws
+        nor marks the plot stale -- the column pick that brings it is the proposal, and the
+        step it makes in the history holds both.
+        """
+        if self._hist_logx_user_set:
+            return
+        want = self._hist_col.currentText() in _DWELL_COLUMNS
+        if self._hist_logx.isChecked() != want:
+            was, self._updating = self._updating, True
+            try:
+                self._hist_logx.setChecked(want)
+            finally:
+                self._updating = was
+
     # -- the config: one reader, one writer, one rebase rule --------------------------------------
     def config(self) -> PlotConfig:
         """EVERY setting in this window as one frozen value -- the reader.
@@ -5086,6 +5139,12 @@ class PlotsWindow(
             self._sync_source_row_labels()
             self._norm_user_set = bool(cfg.norm_user_set)
 
+            # LOG X IS DECIDED WHEREVER THE INSTALLED STATE LEAVES IT AWAY FROM THE COLUMN'S
+            # DEFAULT -- read off the controls, after the column and the box are both written,
+            # so a stored linear dwell histogram is a decision and a stored log one is not.
+            self._hist_logx_user_set = (bool(self._hist_logx.isChecked())
+                                        != (self._hist_col.currentText() in _DWELL_COLUMNS))
+
             self._identity = cfg.identity
             if cfg.plot_type == PCA:
                 # `set_checked` ignores a feature the list does not offer (a template or an
@@ -5297,7 +5356,16 @@ class PlotsWindow(
         # THE WINDOW'S OWN STATE, CORRECTED -- not an install from outside, so no new
         # origin and no re-decision of the import disclosures (S7-SK1: the Time-unit
         # combo reaches here, and the losses sentence must survive it).
+        #
+        # NOR A NEW DECISION ABOUT LOG X. `_set_config` reads "decided" back off the state it
+        # installs, which is right for a state from outside and wrong here: a box unticked by
+        # hand on dwell equals depth's default once depth is picked, so the reinstall this
+        # correction makes (it happens whenever the pick clears a typed title, label, pinned
+        # range or fit window) read the choice as nobody's, and the next pick of dwell ticked
+        # the box again. The choice is the user's until a state from outside replaces it.
+        decided = self._hist_logx_user_set
         self._set_config(rebased, draw=False, own=True)
+        self._hist_logx_user_set = decided
         went = tuple(name for name in cfg.axes.ranges() if name not in rebased.axes.ranges())
         self._announce_reset(words_cleared(cfg.style, rebased.style) + went, rebased.identity,
                              acted, cfg.histogram.normalization if y_moved else "")
@@ -6240,9 +6308,10 @@ class PlotsWindow(
                 title_font_size_pt=13, axis_label_font_size_pt=12, tick_font_size_pt=11,
                 line_width=2, export_w=1600, export_h=1200)),
         # The shape this window already opens on (dwell in ms, exponential), plus the two
-        # choices a dwell histogram usually wants and does not get by default: a log x
-        # axis, because dwell is log-distributed, and density rather than counts, because
-        # counts cannot be overlaid across recordings of different length.
+        # choices a dwell histogram usually wants: a log x axis, because dwell is
+        # log-distributed (the window now opens a dwell histogram on it, but a template is
+        # recalled whole), and density rather than counts, because counts cannot be
+        # overlaid across recordings of different length (not the default).
         "Dwell-time histogram (log-x, exponential)": PlotConfig(
             plot_type=HISTOGRAM,
             histogram=HistogramConfig(column="dwell_s", bins=50, log_x=True,
@@ -7226,6 +7295,9 @@ class PlotsWindow(
 
     def set_log_x(self, on: bool) -> None:
         self._hist_logx.setChecked(bool(on))
+        # Naming the state decides it, also when the box was already there (no ``toggled``
+        # then): a script that asks for log x on dwell must keep it through a pick of depth.
+        self._hist_logx_user_set = True
 
     def set_log_y(self, on: bool) -> None:
         self._hist_logy.setChecked(bool(on))

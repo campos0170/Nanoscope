@@ -69,6 +69,7 @@ __all__ = [
     "file_fingerprint",
     "fingerprint_frame",
     "result_recipe",
+    "result_run_matches",
     "resolve_result_recipe",
     "restore_analysis_panel",
     "restore_analysis_workspace",
@@ -470,10 +471,14 @@ def _digestable(value: Any) -> Any:
     return {"type": _type_name(type(value)), "repr": repr(value)}
 
 
-def _result_recipe(window: Any, result: Any) -> dict[str, Any]:
+def _result_recipe(window: Any, result: Any, *, frame_stamp: str | None = None) -> dict[str, Any]:
+    # ``frame_stamp`` stands in for the stamp of the table's content, so that the one spelling of
+    # the fingerprint below can also answer "what would it be, were the table the one a saved
+    # recipe describes" (:func:`result_run_matches`).
     payload = getattr(result, "payload", None)
     frame = getattr(payload, "df", None)
-    frame_stamp = fingerprint_frame(frame if isinstance(frame, pd.DataFrame) else None)
+    if frame_stamp is None:
+        frame_stamp = fingerprint_frame(frame if isinstance(frame, pd.DataFrame) else None)
     body = {
         "module_id": str(getattr(result, "module_id", "") or ""),
         "module_version": str(getattr(result, "module_version", "") or ""),
@@ -518,6 +523,36 @@ def result_recipe(owner: Any, result: Any) -> dict[str, Any]:
     if recipe.get("channel") is None:
         raise ValueError("the analysis result has no durable channel identity")
     return _clone_plain(recipe)
+
+
+def result_run_matches(owner: Any, result: Any, recipe: Mapping[str, Any]) -> bool:
+    """Whether ``result`` is still the detection RUN ``recipe`` was made from, whatever has been
+    done to its table since.
+
+    A recipe's ``result_fingerprint`` hashes two things together: the content of the table
+    (``event_frame_fingerprint``) and the lineage of the run (module and version, parameters,
+    provenance with its ``detected_at``, calibration, baseline). This asks the second question
+    alone: it recomputes the fingerprint ``result`` would have if its table were the one the
+    recipe saved, and compares. It holds while only the content of the table has moved: events
+    accepted, rejected, flagged, labelled, and Undo or Redo of those. It does not hold for
+    another run: a re-detection stamps a new ``detected_at`` (the ML detector stamps none, so an
+    identical ML re-run IS the same lineage, as its identical table always was), and an edit
+    that rewrites the provenance or the parameters as well changes the hash: the Inspector's
+    mask drag, a hand-made event, Merge and Re-measure depths all do (they invalidate the
+    measurement-quality record, and Re-measure also rewrites the baseline block).
+
+    The recording and channel are the caller's to resolve, as in :func:`resolve_result_recipe`.
+    A recipe without both fingerprints (or of another module version) names no run: ``False``.
+    """
+
+    saved_rows = recipe.get("event_frame_fingerprint")
+    saved_result = recipe.get("result_fingerprint")
+    if not saved_rows or not saved_result:
+        return False
+    if str(getattr(result, "module_version", "")) != str(recipe.get("module_version")):
+        return False
+    live = _result_recipe(owner, result, frame_stamp=str(saved_rows))
+    return live.get("result_fingerprint") == str(saved_result)
 
 
 def _event_window_source_recipe(window: Any) -> dict[str, Any] | None:

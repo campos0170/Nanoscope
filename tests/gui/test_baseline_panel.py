@@ -194,6 +194,23 @@ def test_the_probe_button_says_it_is_working(panel):
     assert panel.probe_button.text() == "Estimate window settings"
 
 
+def test_the_two_never_measured_advisories_name_the_button_the_panel_really_has(panel):
+    """The button was "Measure this recording" until 8661d35 renamed it; the two advisories
+    that send the user to it kept saying the old name until 2026-11-30. They quote the label
+    read off the live button, so a later rename cannot leave them behind again. (A result
+    saved before the rename keeps its old sentence: advisories are stored as written.)"""
+    label = panel.probe_button.text()
+    for advisory in (B.UNPROBED_DEFAULT_WARNING, B.batch_copied_warning(B.DEFAULT_BASELINE)):
+        assert f"press “{label}” before trusting a depth from this table." in advisory
+        assert "Measure this recording" not in advisory
+
+
+def test_the_readme_names_the_button_the_panel_really_has(panel):
+    readme = (pathlib.Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    assert f"**{panel.probe_button.text()}**" in readme
+    assert "Measure this recording" not in readme
+
+
 # ===========================================================================
 # 3. TOOLTIPS AND LAYOUT
 # ===========================================================================

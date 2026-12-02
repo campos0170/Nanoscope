@@ -97,7 +97,7 @@ direction.
 High-pass can still move candidate boundaries. Start/end, dwell and rise/fall therefore remain
 high-pass-dependent, and ECD uses those inherited integration limits. Results made by an older
 build with high-pass enabled retain their original candidate-only measurements and should be
-re-run. The open-pore **Measure this recording** probe also uses the no-high-pass characterization
+re-run. The open-pore **Estimate window settings** probe also uses the no-high-pass characterization
 branch. See [Filtering](docs/USER_GUIDE.md#5-filtering) for the full contract. Normalize is a
 separate dimensionless transform and retains the caveat documented there.
 

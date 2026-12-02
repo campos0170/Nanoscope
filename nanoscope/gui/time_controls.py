@@ -6,6 +6,8 @@ meaning. Only the human-facing text, parser and validator use milliseconds.
 """
 from __future__ import annotations
 
+from decimal import Context, Decimal
+
 from PySide6 import QtGui, QtWidgets
 
 
@@ -53,12 +55,21 @@ class SecondsSpinBox(QtWidgets.QDoubleSpinBox):
         return state, text, position
 
 
+#: Fifteen significant digits: any decimal of that length survives the trip through a double, and the
+#: digits a double adds past them are rounding, not something that was typed.
+_TEXT_DIGITS = Context(prec=15)
+
+
 def rescale_time_text(text, factor, *, intervals=False):
     """Scale finite numeric tokens while retaining blank and invalid draft tokens.
 
     Interval separators are syntax, never scientific values. An invalid token stays
     invalid; valid neighbours still have their declared unit converted. Applying the
     inverse gives the same draft meaning without executing expressions or inventing 0.
+
+    The scaling is decimal, to 15 significant digits, printed in plain notation: 0.0003 s is
+    0.3 ms and back, where x * .001 is not exact (0.001 is no double) and 17 digits printed what
+    it got wrong ("0.29999999999999999"). A typed decimal of up to 15 digits comes back as typed.
     """
     import re
     import math
@@ -70,8 +81,8 @@ def rescale_time_text(text, factor, *, intervals=False):
             continue
         leading = part[:len(part) - len(part.lstrip())]
         trailing = part[len(part.rstrip()):]
-        scaled = value * factor
-        if not math.isfinite(scaled):
+        scaled = _TEXT_DIGITS.multiply(Decimal(repr(value)), Decimal(repr(factor)))
+        if not math.isfinite(float(scaled)):
             raise ValueError('Time draft is outside the finite display range')
-        parts[index] = leading + format(scaled, '.17g') + trailing
+        parts[index] = leading + format(scaled.normalize(_TEXT_DIGITS), 'f') + trailing
     return ''.join(parts)
