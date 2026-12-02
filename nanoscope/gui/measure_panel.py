@@ -1240,7 +1240,8 @@ class MeasurePanel(QtWidgets.QWidget):
         self._method_combo.addItems(list(AMPLITUDE_METHODS))
         self._method_combo.setToolTip(
             "How the in-selection level is defined for the amplitude:\n"
-            "median/mean — central level; min/max — the deepest/peak sample; "
+            "median/mean — central level; min/max — the lowest / the highest sample of the "
+            "selection (for an event that goes up, the deepest sample is the highest); "
             "mode — the histogram-peak (flat-blockade) level.")
         # A combo change is one discrete gesture, not a stream: settle at once (dropping any
         # frame the debounce still had pending, which would recompute the same thing).

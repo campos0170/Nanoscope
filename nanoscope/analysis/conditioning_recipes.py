@@ -456,7 +456,12 @@ def _lines_text(lines: Sequence[float]) -> str:
 
 
 def _polarity_text(v: Any) -> str:
-    return {None: "auto", -1: "blockade", 1: "enhancement"}.get(v, str(v))
+    """The polarity in the words of the Detection form's Override rows ("auto (measure)",
+    "events down (−1)", "events up (+1)"): the DIRECTION on the trace as drawn, never
+    "blockade" or "enhancement", which depend on the sign of the open-pore current (on a
+    negative baseline an ordinary blockade goes up). Display only: what is compared and
+    stored is the number."""
+    return {None: "auto", -1: "events down", 1: "events up"}.get(v, str(v))
 
 
 _DETREND_KNOB_TEXT: dict[str, tuple[str, Any]] = {
@@ -675,7 +680,7 @@ def _drift_runs(params: Mapping[str, Any]) -> bool:
 def polarity_differences(form: Mapping[str, Any] | None,
                          run: Mapping[str, Any] | None) -> tuple[ChainDiff, ...]:
     """The polarity, judged on its own: ``()``, or one ``"thresholds"`` diff worded run →
-    form (``'polarity auto → blockade'``), so the verdict reads "Settings changed".
+    form (``'polarity auto → events down'``), so the verdict reads "Settings changed".
 
     ``detect_events`` reads the polarity whatever the chain holds, so one edited with the
     baseline-drift stage off left the table looking current (the owner's decision, design

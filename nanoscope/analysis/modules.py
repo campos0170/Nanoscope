@@ -55,7 +55,7 @@ from .baseline import (
     resolve_param_source,
 )
 from .cancel import check_cancelled
-from .detect import detect_events, detect_polarity
+from .detect import detect_events, detect_polarity, forced_polarity_warning
 from .detect_cusum import (
     DEFAULT_CUSUM_H,
     DEFAULT_CUSUM_K,
@@ -1795,6 +1795,19 @@ def _recharacterize_highpass_candidates(
     candidate_polarity_measured = prov.get("polarity_measured")
     candidate_polarity_evidence = prov.get("polarity_evidence")
     candidate_polarity_warning = prov.get("polarity_warning")
+    # THE OVERRIDE SENTENCE IS NOT THIS DOMAIN'S TO SAY. The detector writes "Override is
+    # forcing ..." for any provided polarity that its own vote contradicts decisively
+    # (`forced_polarity_warning`). Here that vote was taken on the HIGH-PASSED trace, where
+    # the far edge of every event rings the other way and can reverse it, and the polarity
+    # may have been provided by this path's own retry on a run whose Override is on auto:
+    # the sentence would name an Override nobody set, or blame a correct one, in two
+    # exported provenance keys. What happened to the direction on this path is told by the
+    # high-pass clause (`highpass_measurement_warning`); the Override itself is judged once,
+    # on the trace without the High-pass (`_polarity_warning_from_evidence`, below).
+    if (candidate_polarity_source == "provided" and candidate_polarity_warning is not None
+            and candidate_polarity_warning == forced_polarity_warning(
+                candidate_polarity_evidence or {}, detection_polarity)):
+        candidate_polarity_warning = None
 
     prov["highpass_localization_only"] = True
     prov["characterization_hp_omitted"] = True
@@ -1993,9 +2006,13 @@ class _HighpassPolarityMismatch(RuntimeError):
 def _polarity_warning_from_evidence(
     evidence: Mapping[str, Any], polarity: int, *, measured: bool
 ) -> str | None:
-    """The adapter-level polarity advisory for the characterization-domain vote."""
+    """The adapter-level polarity advisory for the characterization-domain vote.
+
+    A provided polarity is the user's own instruction and draws none, except against a
+    direction that vote measures decisively: :func:`forced_polarity_warning`, the one
+    sentence the two detectors write for the same case."""
     if not measured:
-        return None
+        return forced_polarity_warning(evidence, polarity)
     verdict = str(evidence.get("verdict", "undetermined"))
     if verdict == "undetermined":
         return (

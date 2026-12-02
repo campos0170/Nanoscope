@@ -1036,7 +1036,7 @@ The button then reads **⚠ Settings changed**, the window's **Revert to detecti
 **Revert to detection's settings**, and the button's menu entry **Revert form to this detection's
 chain** says *settings* too. The polarity override is compared too, since the detector reads it
 whatever the chain holds. With the Baseline drift stage off, a changed polarity reads *⚠ Settings
-changed: polarity auto → blockade*. With it on, the stage names it, in the notice and on the
+changed: polarity auto → events down*. With it on, the stage names it, in the notice and on the
 Details list's Signal chain row. A table whose run did not record its polarity is not compared on
 it.
 The rows are not marked stale: they are a faithful record of the chain they were detected with,
@@ -1428,7 +1428,7 @@ greyed with an honest reason (e.g. a legacy TDMS file has no rate → dwell woul
 | **Max dwell** | Events longer than this are flagged (kept, not accepted). | Set to exclude clogs/wander. |
 | **Merge gap** | Events closer than this are merged into one, transitively along a chain. In **milliseconds** (0–1000 ms; `0` = off, and this is the one merge control where 0 really does mean off). A run whose merged span would be mostly open pore is **refused** rather than merged — see *Merging fragmented events* below. | Raise to combine fragmented events. |
 | **Low-pass cutoff** | Smooths before detection. For **Schmitt** this removes brief noise crossings. For **CUSUM** it raises the noise firings, because smoothed samples are no longer independent (see **CUSUM h**). | Schmitt: enable / lower to suppress noise crossings. CUSUM: a low-pass does not reduce over-detection; raise `h` or `k`. |
-| **Polarity** | **Override**: auto / blockade (−1) / enhancement (+1). Beside it, a **Found in data** line reports what the last detection actually found — *blockade (down): 18 down / 0 up (confidence 1.00, measured)*, or *not yet measured* on a recording nothing has been run on. | Leave on auto; read the **Found in data** line before overriding it. A wrong override does not raise an error, it simply detects almost nothing. |
+| **Polarity** | **Override**: auto / events down (−1) / events up (+1), the direction on the trace as drawn; whether that is a blockade or an enhancement depends on the sign of the open-pore current (on a negative baseline a blockade goes up). Beside it, a **Found in data** line reports what the last detection actually found — *blockade (down): 18 down / 0 up (confidence 1.00, measured)*, or *not yet measured* on a recording nothing has been run on. A forced direction that goes against a direction the detector measures decisively is called out in the Summary's advisories, in one sentence that names the Override. | Leave on auto; read the **Found in data** line before overriding it. A wrong override does not raise an error, it simply detects almost nothing. |
 
 After a run the **Summary** shows counts and rates, the event table fills, and events appear as a
 single batched **span overlay** on the current pane.
@@ -1597,20 +1597,26 @@ replaces the whole table and takes every accept/reject with it.
 ### Threshold sweep & controls
 
 Next to **Detect** are three validation studies. They do not all follow the detector you have
-selected:
+selected. A fourth button, **Suggest settings…**, is not a study: it makes its own measurements of
+the same two kinds (false events on noise, planted events found) to propose thresholds, and it is
+described after the three (below).
 
 | Study | Detector it runs | With CUSUM selected |
 |---|---|---|
 | **Sweep threshold…** | Schmitt only (it sweeps `k_in`) | Disabled |
 | **Null control…** | The selected detector, Schmitt or CUSUM | Runs CUSUM (needs High-pass off) |
 | **Recovery map…** | Schmitt only | Disabled |
+| **Suggest settings…** | The selected detector, Schmitt or CUSUM (needs High-pass off for either) | Runs CUSUM |
 
 With CUSUM selected, the note under the detector box says *"Sweep threshold and Recovery map work
-with Schmitt only. Null control runs CUSUM."* and each button's tooltip names its detector. That
-line shows only with **Controls** on **Advanced** (§1), where the three buttons are visible; on
+with Schmitt only. Null control runs CUSUM."* and the tooltip of each of the three studies names
+its detector. That
+line shows only with **Controls** on **Advanced** (§1), where the four buttons are visible; on
 **Essential** the buttons are hidden and the line is left out. There is no CUSUM sweep or CUSUM
 recovery map yet. To see how CUSUM's noise firings change with `h`, re-run Detect and read the
-opposite-direction count (above).
+opposite-direction count (above), or let **Suggest settings…** find the `k` and `h` that keep the
+firings under a limit (it shows the count for the settings in the form and for the suggested ones,
+not for every `h`).
 
 Null control and Recovery map keep their result for the recording and channel they ran on, and
 each result belongs to the detector it was measured with:
@@ -1725,6 +1731,189 @@ The three studies:
   A map that finishes while the table on screen is not a Schmitt table is kept, and the status bar
   says *"Recovery map finished for Schmitt; it is used for fits of a Schmitt table."*
 
+#### Suggest settings…
+
+**Suggest settings…** answers *which thresholds should I use on this recording?* You name how many
+false events per minute you can live with; it measures this recording's own noise and proposes the
+**most sensitive** settings it tried that stay at or under that limit, with the evidence beside
+them. For Schmitt that is the lowest **Start (k_in)** of a fixed ladder (2 to 8 sigma, and the
+form's own value), with **End (k_out)** keeping the form's End-to-Start ratio (never under
+0.1 sigma, and at least 0.1 sigma below Start) and the **Merge gap** raised only when long planted
+events come back in pieces. For CUSUM it is, of the pairs with the
+smallest **Threshold (h)** that meets the limit at each **Drift (k)**, the pair that finds the most
+planted events (within one point, the pair nearest the form's). **Nothing is detected at any point,
+and nothing in the form changes until you press Use these values.** It runs the detector the box
+names, **Schmitt** or **CUSUM**, with everything on the Preprocess and Detection tabs and the
+Baseline panel's settings, as Detect would; it needs **High-pass** off (below). Like the studies it
+is hidden on **Essential** (§1) and follows the same run gate as **Null control…**.
+
+Pressing it opens a window titled *Suggest settings — Schmitt* or *Suggest settings — CUSUM*, for
+the selected recording and channel, with two inputs and a **Measure** button:
+
+- **False events allowed** — per minute, from 0.01 to 600, **1** to start with. It is a limit on
+  false events per minute of this recording's own noise, not a share of your events.
+- **Shortest event to keep** — in milliseconds, starting at the form's **Min dwell** and following
+  it until you type here. It is the **Min dwell** every candidate setting is measured with, and the
+  shortest dwell the planted-event table tests (two samples at least, so 0.04 ms at 50 kHz). The
+  settings now in the form are measured with the
+  form's own **Min dwell**. When the two differ, **Min dwell** is one of the suggested settings
+  (the form's value now, this one suggested) and is written with the others when you use the
+  values; for CUSUM the **Min dwell** row is always there.
+
+**Measure** runs in the background like the studies: progress with a message and **Cancel** in the
+status bar, the window saying *Measuring…* with Measure greyed out. It can take a minute or more: a
+lower limit (more of the recording is measured, about eight minutes at most), a higher sample rate
+or a busy machine makes it longer. A second Measure while one runs is refused. Cancelling,
+another analysis taking over, or a failure leaves the window usable and says so; nothing was
+changed. Closing the window does not stop a measurement: when it finishes the status bar says
+*"Suggest settings has finished. Open Suggest settings… to read it."* and the result is waiting at
+the next opening.
+
+When it finishes the window shows, from the top:
+
+1. **One sentence** with what is suggested and the evidence, for example *"Suggested for this
+   recording: Start 4.5 sigma, End 1.8 sigma, Merge gap 0.2 ms. Measured on 4.0 min of this
+   recording's own noise: 0 false events (under 0.75 per minute at 95 %), against 7.8 per minute
+   with the settings now in the form."* When the settings in the form already meet the limit and
+   nothing more sensitive does, it says so and that nothing was changed. When no setting reached
+   the limit, it says that and suggests the strictest one it tried.
+2. **Settings** — a table *Setting | Now | Suggested*, only the settings this detector's suggestion
+   covers (Schmitt: **Start (k_in)**, **End (k_out)**, **Merge gap**; CUSUM: **Drift (k)**,
+   **Threshold (h)**, **Min dwell**; and for Schmitt a **Min dwell** row when **Shortest event to
+   keep** is not the form's **Min dwell**), each row marked *changed* or *same* in words.
+3. **False events per minute (opposite direction)** — *Now* and *Suggested*, each with the count, the
+   minutes of the recording it was counted on, the rate and its 95 % upper bound. *Now* is the form
+   exactly as it is, **Min dwell** included. Few events make a wide bound; read the bound, not only
+   the rate. The two rows can be counted on different amounts of the recording: a count stops once
+   it is past what decides it.
+4. **Planted events found** — rows are depths, in sigma and in the channel's own units, columns are
+   dwell times in ms, and each cell is the share found *with the settings now in the form → with
+   the suggested settings*, in percent. A planted event counts as found when a row that Detect
+   would accept overlaps it, so with **Max dwell** set the dwells beyond it read as not found.
+   Under it, the share of the planted events of 5 ms or longer that were found and came back in
+   more than one piece, now and suggested.
+5. **Notes** — whole sentences, one per bullet. Three are always there: which way the events were
+   taken to run and who said so (*"Events were taken to go down, as the detector measured on this
+   recording."*, or *"… as the polarity Override says."*; when no events stood out to measure it
+   with, the note says that and which direction was assumed), how the false events were counted,
+   and that the planted events are rectangular steps. The others appear when they apply: the limit
+   was not reached, the settings in the form already meet it, or the sensitive end of the ladder
+   already meets it (Schmitt: the lowest **Start**; CUSUM: the lowest **Threshold (h)** at the
+   suggested **Drift (k)**); the recording is shorter than the limit needs (with the rate that
+   could still be there when no false event is seen), or the limit needs more than the minutes
+   measured;
+   the **Merge gap** was raised, and, when the larger gap would join 2 % or more of the recording's
+   own events, how many; the noise level differs between stretches of the recording; long events
+   still split (for Schmitt a low-pass or a larger **Merge gap** would reduce it, for CUSUM a
+   larger **Merge gap**; this tool never changes the Preprocess chain or CUSUM's **Merge gap**); a
+   low-pass made CUSUM's drift rise; **Baseline drift** uses the Savitzky-Golay baseline (below).
+
+**How the false events are counted.** In the direction **opposite** to the events, on the recording
+itself. Events run one way and noise does not care which, so whatever a setting finds on the far
+side of the baseline is its noise firings, on this recording's real spectrum, baseline and noise
+level. Two consequences: real events in the opposite direction count as false events, so a
+recording with events both ways gets a stricter suggestion than it needs (never a looser one); and
+noise that is not symmetric is miscounted: spikes on the events' side are missed (the suggestion is
+then looser than your limit), spikes on the other side are counted (stricter). With **Override** on
+*auto (measure)* the selected detector measures the direction once, at the settings in the form, on
+the noise it is about to count on (about four minutes of the recording: pieces are added until four
+minutes are reached), and every later run holds
+it. The three Schmitt studies take their direction another way, so on a recording whose slow drift
+is as large as its events they can disagree with it. The count needs about four events' worth of
+noise at your limit: about four minutes for 1 per minute, and about eight at most. It is taken in
+whole pieces of at most a minute spread over the recording, so it can run up to one piece over. A
+shorter recording is counted on what it has, and nothing is added to
+lengthen it: the bound is wider, and a note gives the minutes measured and the rate that could
+still be there.
+
+**What is left out of the count.** A detection within 2 ms of one of the recording's deepest
+events, the ones the strictest setting on the ladder finds. Beside a deep event a Butterworth
+low-pass or the Savitzky-Golay smoother makes the trace overshoot the baseline, and that overshoot
+belongs to the event, not to the noise; counted, it can put the limit out of reach. The counting
+note gives the share of the recording this covered, or says that the strictest setting finds no
+events and nothing was left out. Two stages are not covered by it. **High-pass** is refused
+(below). And with **Baseline drift** on *Savitzky-Golay baseline (subtract)* the result carries
+this note: *"Baseline drift is set to “Savitzky-Golay baseline (subtract)”. Beside a deep, long
+event that method leaves the trace on the far side of the baseline for as long as its window, well
+beyond the 2 ms left out around each deep event, and what was found there was counted as false
+events. The suggestion may therefore be stricter than this recording needs; the other Baseline
+drift methods did not do this in tests on synthetic recordings."*
+
+The false events are counted stretch by stretch (pieces of at most a minute), each against its own
+noise level. When that level differs between stretches by more than a fifth, a note says so: a
+Detect run uses one level for the whole recording and will then fire more on the noisier stretches
+than was counted.
+
+The count is for **this recording as it is**. The thresholds are multiples of the recording's noise
+level, and that level is measured with the events in it, so the same multiple is a higher threshold
+in the channel's units on a recording crowded with events than on a quiet one. Measure the
+recording you are going to detect on, or a typical one, rather than carrying settings from a very
+busy recording to a sparse one.
+
+> **Read the planted-event table for what it is.** Rectangular events are planted into this
+> recording's own noise, in the direction its events run, after the Preprocess stages and before
+> the detector's low-pass, so a low-pass that is on rounds them as it rounds real events. They have
+> not been
+> through the amplifier's own filter or the other Preprocess stages (a median or a smoother, say),
+> so they are sharper than real events, and events near or below the recording's own rise time are
+> found more often there than they would be in reality. The notes say so every time. The planted
+> events also sit far apart, so the table cannot show what a larger **Merge gap** does to real
+> events that sit close together; that is counted on the recording's own events and said in a note
+> when it is 2 % of them or more. The false-event count is the measurement; the planted-event
+> table is a guide to what else the setting costs you.
+>
+> **The first column sits at Shortest event to keep** (two samples at least), which is the **Min
+> dwell** the suggested settings are measured with, and an event the detector measures even one
+> sample short of it is dropped. With CUSUM that column reads under 100 % even for deep events:
+> CUSUM fixes an event's level from its first few samples, and when that level comes out too deep
+> it places the end of the event early (a property of the detector, not of this tool). In a test
+> on synthetic events of exactly 1 ms and 10 sigma, CUSUM at its default thresholds kept about 70
+> to 74 % with **Min dwell** at 1 ms, 90 % at 0.8 ms and 92 to 94 % at 0.5 ms; Schmitt kept all of
+> them at each setting. If events of a given length matter to you, enter a **Shortest event to
+> keep** below that length.
+
+**Use these values** writes the changed values into the Detection form exactly as if you had typed
+them: **Detect** then shows **Detect ●** (the form differs from the table on screen), the project
+counts the form as edited, **k_out** stays under **k_in**, and the whole write is **one** step of
+**Edit ▸ Undo**, *"Undo Use suggested settings"*, which takes every value back at once. It does
+**not** run Detect, change a stored table or move a figure, and it does not touch the Preprocess
+chain. The button is enabled only when something changed. The window then says *"These values are in
+the form now. Nothing was detected: press Detect to run them."* **Copy summary** puts the
+measurement's own plain-text summary on the clipboard: the detector, the two inputs, the noise
+level and the seed, a headline, the settings now and suggested, the false events, the planted-event
+table and the notes, with numbers to three significant digits; a result that is out of date is
+copied under a first line that says so. **Close** closes the window. Nothing is written to your
+recording or its sidecar.
+
+**Out of date.** A result is for the settings it was measured with. If the form, the Preprocess
+chain, the baseline settings, the recording or its calibration change while a result is on screen,
+the window dims it and says *"Out of date — measure again."* and **Use these values** is greyed
+out. If the form comes back to what the result was measured for, for instance through **Edit ▸
+Undo** of the values, the result is current again. Closing the recording closes the window. **The
+result is not saved in the project**: once you have read it and closed the window it is gone, so
+copy the summary first if you want a record.
+
+**Refused before anything starts.** At the button the sentence goes to the status bar and the
+window does not open; at **Measure** it is in the status bar and in the window:
+
+- no recording and channel selected (*"Select a current recording and channel first."*), or a
+  recording with no sample rate or no current channel (the sentence is the run gate's own);
+- a **Batch detect** already running (the run gate names it, and nothing is started). A Detect, a
+  study or a probe running in this window is not refused: Measure takes its place, as any of them
+  takes the place of another, and the run that was in flight is stopped;
+- an open-pore reference other than Automatic (the same refusal as the three studies);
+- **High-pass** on, for either detector: *"Suggest settings needs High-pass off: with it on, the
+  far edge of each event also crosses the baseline the other way, and this measurement counts its
+  false events on that side. Turn High-pass off and measure again."*;
+- a detector that is neither Schmitt nor CUSUM: *"Suggest settings works with the Schmitt and CUSUM
+  detectors only."*;
+- a **Shortest event to keep** that is not below the form's maximum dwell.
+
+Two of these are asked at **Measure** only: a **Batch detect** already running (the button still
+opens the window) and **Shortest event to keep**.
+
+The same recording, form and inputs give the same answer.
+
 ### Batch detect: every open recording at once
 
 **Analysis ▸ Batch detect (all open recordings)…** runs the detector selected in the Detection
@@ -1799,7 +1988,7 @@ nothing is started or replaced:
 Only one background analysis runs at a time, across the whole app. Press **Detect** while a
 **Batch detect** is running and the status bar says which run is in the way and that nothing was
 started — press **Cancel** to stop the batch, or wait. It works in both directions, and it covers
-Detect, Run ML, the three validation studies, the open-pore probe, a re-measure, an estimator
+Detect, Run ML, the three validation studies, a settings suggestion, the open-pore probe, a re-measure, an estimator
 comparison (§9a) and a batch pass. A second **Batch detect** while one is running is refused the
 same way; the running batch is not dropped for it.
 
@@ -2387,11 +2576,13 @@ screen (see below). It covers every edit that changes what the next number will 
 - **The settings of the table on screen** — the Detection form (the signal chain and the
   thresholds), the ML form and the Baseline form, with one history for each event table. A chain
   or threshold edit, a stage ticked on or off in Filters & drift, notch lines sent from the
-  spectrum, a protocol recalled, a model preset loaded, Revert, a stage's Revert or Reset, and the
-  baseline's Reset automatic windows and Use automatic reference are each a step. A step is named from what changed
+  spectrum, a protocol recalled, a model preset loaded, Revert, a stage's Revert or Reset, the
+  values taken from Suggest settings… (§6), and the baseline's Reset automatic windows and Use
+  automatic reference are each a step. A step is named from what changed
   — *"Undo Change k_in 5 → 6"*, *"Undo Turn on notch"*, *"Undo Change 4 settings"* — or after the
   action that made it — *"Undo Recall protocol ‘Zn2-insulin (zn_30h)’"*, *"Undo Reset Notch
-  stage"*. Typing in a field becomes one step once you pause for 700 ms, or sooner when anything else
+  stage"*, *"Undo Use suggested settings"*. Typing in a field becomes one step once you pause for
+  700 ms, or sooner when anything else
   is recorded inside the pause — a curation click, a calibration Apply — so the edit is always the
   older step and Ctrl+Z takes the newer one first. Settings changed before a recording and channel
   have any table belong to the first table they get, wherever that table is made: on screen, or by
@@ -4599,7 +4790,10 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
   also fires in the opposite direction, and a CUSUM Null control is refused until High-pass is
   off. Under CUSUM the Null control's event-free count is a weak lower bound, because
   the stretches it cuts out include CUSUM's own noise firings. There is no CUSUM threshold sweep
-  or recovery map, and no correction is applied to `h`.
+  or recovery map, and no correction is applied to `h`. **Suggest settings…** (§6) measures
+  CUSUM's false events on the recording's own noise at a range of `k` and `h`, and proposes, of the
+  pairs that stay at or under a limit you name, the one that finds the most planted events (within
+  one point, the pair nearest the form's); it changes nothing until you press Use these values.
 - **A very short segment gets a worse baseline, and says so** (§5a). Below about 2,000 samples the
   clamped estimator degrades; below the base window (5,000 samples at the default and 50 kHz) it is
   clamped at all, and the provenance records that. Do not compare depths from a few-event segment

@@ -4,6 +4,7 @@ from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -877,3 +878,161 @@ def test_open_old_upward_features_requires_reextraction_without_changing_disk(wi
     assert (window.state['clustering'] is None)==invalidated and (window.state['mixture'] is None)==invalidated
     assert window.state['records'][0]['analysis'].catalog.accepted.tolist()==[True,False]
     if invalidated:assert 'Extract waveform features again' in window._pending.text()
+
+
+# --- Event orientation: events that run against it are said at once (2026-11-30, finding MS1 of the up-going-events round) ---
+
+def synthetic_source(tmp_path,monkeypatch,*,up,events=24,seconds=4.,seed=5,stray=0):
+    # A recording on a fake ABF reader: 500 pA open pore, 5 pA noise, square events of 100-190 pA that go UP in the source file
+    # when `up` and DOWN when not, and `stray` more between them that go the other way. Prepare and the signal detector run on it
+    # exactly as they run on a file.
+    fs=50000.;n=int(seconds*fs);x=500.+np.random.default_rng(seed).normal(0,5.,n)
+    starts=np.linspace(.25*fs,n-.25*fs,events).astype(int) if events else []
+    for k,start in enumerate(starts):
+        x[start:start+int(fs*(.002+.0005*(k%5)))]+=(1 if up else -1)*(100.+10*(k%10))
+    for k in range(stray):
+        start=(starts[2*k+1]+starts[2*k+2])//2;x[start:start+100]+=(-1 if up else 1)*150.
+    counts=np.round(x/.05).astype(np.int16)[:,None]
+    class Native:
+        header={'signal_channels':np.rec.fromarrays([np.array([.05]),np.array([0.])],names=['gain','offset'])}
+        def segment_count(self,block):return 1
+        def get_analogsignal_chunk(self,*,i_start,i_stop,**kwargs):return counts[i_start:i_stop]
+    class Reader:
+        def probe(self):
+            return SimpleNamespace(meta=SimpleNamespace(sample_rate_hz=fs,n_samples=n,t0_s=0.,format_name='Axon ABF',notes=(),issues=(),
+                channels=[SimpleNamespace(index=0,name='IN11',raw_units='pA')]))
+        def _open_reader(self):return Native()
+    monkeypatch.setattr(gui.prep,'_reader',lambda p:Reader())
+    path=tmp_path/'synthetic.abf';path.write_bytes(b'ABF synthetic source');return path
+
+
+def prepare_synthetic(window,tmp_path,monkeypatch,qtbot,*,up,declared=1,**kwargs):
+    window.new_workspace(tmp_path/'workspace')
+    complete(qtbot,window,lambda:window.add_raw([synthetic_source(tmp_path,monkeypatch,up=up,**kwargs)]))
+    window._prep_form.set_values(dict(baseline_method='masked_median',masked_rough_s=.5,masked_base_s=.1,baseline_decim=50,masked_mask_sigma=3.5,masked_dilate_ms=1.))
+    if declared!=1:
+        write_box(window._source_form.controls['event_polarity'],declared);complete(qtbot,window,window.apply_recording_details)
+    complete(qtbot,window,window.prepare_selected)
+    return window.state['records'][0]
+
+
+DOWNWARD_NOTE=("The events appear to run upward in the source file, but Event orientation is 'Downward in source'. If the events go up in the "
+               "source file, set Event orientation to 'Upward in source', apply recording details and prepare again.")
+UPWARD_NOTE=("The events appear to run downward in the source file, but Event orientation is 'Upward in source'. If the events go down in the "
+             "source file, set Event orientation to 'Downward in source', apply recording details and prepare again.")
+
+
+def test_the_event_orientation_choices_and_default_are_unchanged(window):
+    box=window._source_form.controls['event_polarity']
+    assert [(box.itemText(i),box.itemData(i)) for i in range(box.count())]==[('Downward in source',1),('Upward in source',-1)]
+    assert box.currentData()==1 and window._orientation_label.isHidden()
+
+
+def test_prepare_says_so_when_the_events_run_upward_but_the_orientation_is_downward(window,tmp_path,monkeypatch,qtbot):
+    row=prepare_synthetic(window,tmp_path,monkeypatch,qtbot,up=True)
+    meta=row['prepared'].metadata
+    assert meta['event_polarity']==1 and meta['qc_signal_events_up']>=20 and meta['qc_signal_events_down']==0
+    note=window._orientation_label
+    assert not note.isHidden() and note.text().startswith(DOWNWARD_NOTE)
+    assert note.text().endswith(f"(The signal detector at its default settings finds {meta['qc_signal_events_up']} upward and 0 downward events.)")
+    assert note.text() in window._status.text()   # in the line Prepare ends on, with nothing opened
+    # and again at the moment the user is most puzzled: the search finds nothing
+    complete(qtbot,window,window.run_signal_detection)
+    assert len(window.state['records'][0]['candidates'])==0
+    assert 'No candidate events were found. '+note.text() in window._status.text() and not note.isHidden()
+
+
+def test_prepare_says_so_when_the_events_run_downward_but_the_orientation_is_upward(window,tmp_path,monkeypatch,qtbot):
+    row=prepare_synthetic(window,tmp_path,monkeypatch,qtbot,up=False,declared=-1)
+    meta=row['prepared'].metadata
+    assert meta['event_polarity']==-1 and meta['qc_signal_events_up']>=20 and meta['qc_signal_events_down']==0   # counts are in the prepared (events-down) frame
+    note=window._orientation_label
+    assert not note.isHidden() and note.text().startswith(UPWARD_NOTE)
+    assert note.text().endswith(f"(The signal detector at its default settings finds {meta['qc_signal_events_up']} downward and 0 upward events.)")
+    assert note.text() in window._status.text()
+    complete(qtbot,window,window.run_signal_detection)
+    assert 'No candidate events were found. '+note.text() in window._status.text()
+
+
+def test_a_model_route_search_that_finds_nothing_says_it_too(window,tmp_path,monkeypatch,qtbot):
+    prepare_synthetic(window,tmp_path,monkeypatch,qtbot,up=True)
+    note=window._orientation_label.text();assert note
+    monkeypatch.setattr(gui.detect,'run_inference',lambda recording,model,settings,**kw:detection.InferenceResult(np.zeros(len(recording.detrended),np.float32),{},dict(model=model)))
+    monkeypatch.setattr(gui.detect,'find_candidates',lambda recording,inference,settings,**kw:pd.DataFrame({'start_idx':np.array([],int),'end_idx':np.array([],int)}))
+    window._model.setText(str(tmp_path/'student.keras'))
+    complete(qtbot,window,window.run_inference)
+    assert 'appear to run' not in window._status.text()   # only the two moments that matter carry it: Prepare, and a search that found nothing
+    complete(qtbot,window,window.find_candidates)
+    assert len(window.state['records'][0]['candidates'])==0
+    assert 'No candidate events were found. '+note in window._status.text()
+
+
+@pytest.mark.parametrize('up,declared',[(False,1),(True,-1)],ids=['down, declared downward','up, declared upward'])
+def test_a_recording_set_right_is_never_told_otherwise(window,tmp_path,monkeypatch,qtbot,up,declared):
+    prepare_synthetic(window,tmp_path,monkeypatch,qtbot,up=up,declared=declared)
+    assert window._orientation_label.isHidden() and 'appear to run' not in window._status.text()
+    complete(qtbot,window,window.run_signal_detection)
+    assert len(window.state['records'][0]['candidates'])>=20
+    assert window._orientation_label.isHidden() and 'appear to run' not in window._status.text()
+
+
+@pytest.mark.parametrize('declared',[1,-1])
+def test_a_recording_without_events_is_told_nothing_about_orientation(window,tmp_path,monkeypatch,qtbot,declared):
+    prepare_synthetic(window,tmp_path,monkeypatch,qtbot,up=True,declared=declared,events=0)
+    assert window._orientation_label.isHidden() and 'appear to run' not in window._status.text()
+    complete(qtbot,window,window.run_signal_detection)
+    assert len(window.state['records'][0]['candidates'])==0
+    assert window._orientation_label.isHidden() and 'appear to run' not in window._status.text() and 'No candidate events' not in window._status.text()
+
+
+def test_the_note_names_a_fix_that_works_and_goes_with_the_prepared_data(window,tmp_path,monkeypatch,qtbot):
+    prepare_synthetic(window,tmp_path,monkeypatch,qtbot,up=True)
+    assert not window._orientation_label.isHidden()
+    write_box(window._source_form.controls['event_polarity'],-1);complete(qtbot,window,window.apply_recording_details)
+    assert 'prepared' not in window.state['records'][0] and window._orientation_label.isHidden()   # the prepared trace is gone, so is its note
+    complete(qtbot,window,window.prepare_selected)
+    assert window._orientation_label.isHidden() and 'appear to run' not in window._status.text()
+    complete(qtbot,window,window.run_signal_detection)
+    assert len(window.state['records'][0]['candidates'])>=20
+
+
+def test_the_note_survives_saving_and_reopening_and_the_saved_review_stays_current(window,tmp_path,monkeypatch,qtbot):
+    prepare_synthetic(window,tmp_path,monkeypatch,qtbot,up=True,stray=2)   # two events the other way do not hide it, and give the review something to confirm
+    complete(qtbot,window,window.run_signal_detection)
+    assert len(window.state['records'][0]['candidates'])==2
+    shown=window._orientation_label.text()
+    assert shown.endswith('upward and 2 downward events.)')
+    complete(qtbot,window,window.confirm_event_review)
+    assert window._review_is_current(window.state['records'][0])
+    complete(qtbot,window,window.save)
+    complete(qtbot,window,lambda:window.open_workspace(window.folder))
+    row=window.state['records'][0]
+    assert not window._orientation_label.isHidden() and window._orientation_label.text()==shown
+    assert row['prepared'].metadata['qc_signal_events_up']>=20 and window._review_is_current(row)
+
+
+@pytest.mark.parametrize('baseline',['none','masked_median'])
+def test_a_workspace_without_the_counts_opens_clean_and_its_review_stays_current(window,tmp_path,monkeypatch,qtbot,baseline):
+    # Saved by build 46.45.9 or by the round before this one: a prepared recording holds no qc_signal_events_* counts. It opens with no
+    # note and no error, its workspace file is left as it was, and the review it saved is still current.
+    folder,saved,receipt=saved_workspace(window,tmp_path,monkeypatch,qtbot,stamped=True,baseline=baseline)
+    assert not any(key.startswith(('qc_signal','qc_orientation')) for key in window.state['records'][0]['prepared'].metadata)
+    before=(folder/'workspace.json').read_bytes()
+    complete(qtbot,window,lambda:window.open_workspace(folder))
+    row=window.state['records'][0]
+    assert window._orientation_label.isHidden() and window._orientation_label.text()=='' and 'appear to run' not in window._status.text()
+    assert (folder/'workspace.json').read_bytes()==before and row[study_review.REVIEW_KEY]==receipt
+    assert study_review.review_is_current(row) and window._review_is_current(row)
+
+
+def test_a_workspace_prepared_before_the_counts_existed_says_nothing_even_when_its_events_run_against_the_orientation(window,tmp_path,monkeypatch,qtbot):
+    # No evidence is not a contradiction: an older recording is not guessed at, it says what it always said until it is prepared again.
+    row=prepare_synthetic(window,tmp_path,monkeypatch,qtbot,up=True)
+    assert not window._orientation_label.isHidden()
+    for target in (row['prepared'].metadata,row['prepared'].provenance['metadata']):
+        for key in ('qc_signal_events_down','qc_signal_events_up','qc_signal_cover_down','qc_signal_cover_up','qc_orientation_method'):target.pop(key,None)
+    complete(qtbot,window,window.save)
+    complete(qtbot,window,lambda:window.open_workspace(window.folder))
+    assert window._orientation_label.isHidden()
+    complete(qtbot,window,window.run_signal_detection)
+    assert 'appear to run' not in window._status.text() and 'No candidate events' not in window._status.text()

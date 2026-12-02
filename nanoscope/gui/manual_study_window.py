@@ -139,6 +139,25 @@ def _source_defaults(row):
     return row
 
 
+_EVENT_ORIENTATIONS=(('Downward in source',1),('Upward in source',-1))
+
+
+def _orientation_note(row):
+    """The sentence that says a prepared recording's events run against its Event orientation; '' when nothing says so.
+
+    It reads the counts Prepare stored beside the other qc values, so it follows the saved recording and says nothing
+    about one prepared before those counts existed."""
+    prepared=row.get('prepared')
+    if prepared is None: return ''
+    declared=prepared.metadata.get('event_polarity'); found=prep.orientation_contradicted(prepared.metadata)
+    if found is None or declared not in (1,-1): return ''
+    against,along=found; names={value:title for title,value in _EVENT_ORIENTATIONS}
+    way,other=('up','down') if declared==1 else ('down','up')   # the way the events appear to run in the source file, and the declared way
+    return (f"The events appear to run {way}ward in the source file, but Event orientation is '{names[declared]}'. "
+            f"If the events go {way} in the source file, set Event orientation to '{names[-declared]}', apply recording details and prepare again. "
+            f"(The signal detector at its default settings finds {against} {way}ward and {along} {other}ward events.)")
+
+
 def _condition(record):
     return StudyRecording(record['tag'], record['source_path'], record['source_path'],
                           record['incubation_h'], record['pore_id'], record['pore_diameter_nm'],
@@ -491,6 +510,8 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         layout.addWidget(self._toolbar)
         self._identity = QtWidgets.QLabel(); self._identity.setWordWrap(True); layout.addWidget(self._identity)
         self._record_summary = QtWidgets.QLabel(); self._record_summary.setWordWrap(True); layout.addWidget(self._record_summary)
+        self._orientation_label = QtWidgets.QLabel(); self._orientation_label.setWordWrap(True); self._orientation_label.setStyleSheet('color:#ffb454;')
+        self._orientation_label.hide(); layout.addWidget(self._orientation_label)
         pending_row = QtWidgets.QHBoxLayout()
         self._pending = QtWidgets.QLabel(); self._pending.setWordWrap(True); pending_row.addWidget(self._pending, 1)
         self._restore = self._button('Restore completed settings', self.restore_settings, pending_row)
@@ -543,7 +564,7 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         self._source_form=_Form([
             ('tag','Recording tag',str,''),('incubation_h','Incubation (h)',float,0),('pore_id','Physical pore ID',str,''),
             ('pore_diameter_nm','Pore diameter (nm)',float,1),('concentration_pm','Concentration (pM)',float,0),('voltage_mv','Voltage (mV)',float,0),
-            ('channel','Current channel (1-based)',int,1),('event_polarity','Event orientation',(('Downward in source',1),('Upward in source',-1)),1),
+            ('channel','Current channel (1-based)',int,1),('event_polarity','Event orientation',_EVENT_ORIENTATIONS,1),
             ('reader_scaling','ABF numeric scaling',(('Notebook float32 convention','notebook_float32'),('Standard NanoScope reader','standard')),'notebook_float32'),
             ('add_channel','Add current channel (1-based; 0 disables)',int,0),
             ('add_channel_as_pa','Additional channel values are pA (override header)',bool,False),
@@ -1633,7 +1654,7 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         if self._loading: return
         if not 0<=index<len(self.state['records']):
             self._active_index=-1; self._trace.clear(); self._trace.setTitle('')
-            self._source_info.clear(); self._record_summary.clear(); self._event_input_label.clear(); self._source_form.set_values(dict(tag='',pore_id=''))
+            self._source_info.clear(); self._record_summary.clear(); self._orientation_label.clear(); self._orientation_label.hide(); self._event_input_label.clear(); self._source_form.set_values(dict(tag='',pore_id=''))
             self._review_status.setText('Detect or import events to begin review.'); return
         self._store_drafts(); self._active_index=index; self._loading=True
         row=self.state['records'][index]; _source_defaults(row); values=dict(row); values['channel']=row['channel']+1; self._source_form.set_values(values)
@@ -1661,6 +1682,7 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         elif 'candidates' in row: summary.append(f"{len(row['candidates']):,} candidates awaiting measurement")
         if 'analysis' not in row:self._review_status.setText('Detect or import measured events to begin review.')
         self._record_summary.setText(row['tag']+': '+' | '.join(summary) if summary else '')
+        note=_orientation_note(row); self._orientation_label.setText(note); self._orientation_label.setVisible(bool(note))
         drafts=row.get('drafts',{})
         self._source_form.set_values(drafts.get('source',values))
         self._schmitt_form.set_values(drafts.get('schmitt',row.get('schmitt_settings',asdict(signal.SchmittSettings())))); self._null_form.set_values(drafts.get('null',row.get('null_settings',asdict(signal.NullSettings()))))
@@ -1729,6 +1751,15 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         if not stopped: self._retiring=thread; self._retire_timer.start()
         self._set_busy(not stopped)
 
+    def _orientation_status(self,label):
+        """The orientation note for the status line, after the two moments it matters: Prepare, and a search for candidates that found none."""
+        if not 0<=self._active_index<len(self.state['records']): return ''
+        row=self.state['records'][self._active_index]; note=_orientation_note(row)
+        if not note: return ''
+        if label.startswith('Prepare '): return note
+        if label.startswith(('Signal detection','Find candidates')) and len(row.get('candidates',()))==0: return 'No candidate events were found. '+note
+        return ''
+
     @QtCore.Slot(object)
     def _on_finished(self,result):
         if self._worker is None or self.sender() is not self._worker: return
@@ -1741,6 +1772,8 @@ class ManualStudyWindow(QtWidgets.QMainWindow):
         self._progress.setValue(100)
         message=('Workspace opened.' if label=='Open saved workspace' else 'Figure editor opened. Save styling to study to keep appearance changes.' if label=='Open figure styling' else label+' complete. Completed settings and results are saved.')
         if self.state.get('compatibility_notice'): message+=' '+self.state['compatibility_notice']
+        orientation=self._orientation_status(label)
+        if orientation: message+=' '+orientation
         self._status.setText(message); self.operationFinished.emit(label)
         if label.startswith(('Find candidates','Measure and gate','Review ','Use curated detections','Save curation for ')): self.show_candidates()
         elif label=='Compute recording comparisons': self.show_comparison()

@@ -7,6 +7,46 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Added
 
+- **Suggest settings…** (Detection tab, under the three studies) proposes thresholds for the
+  selected detector, Schmitt or CUSUM, from a limit you name: how many false events per minute you
+  accept (1 to start with) and the shortest event to keep. **Measure** counts each candidate
+  setting's false events on the recording itself, in the direction opposite to its events (on about
+  eight minutes of it at most; a recording too short for the limit is counted on what it has, with a
+  note giving the wider bound; detections within 2 ms of the recording's deepest events are left
+  out, because a low-pass or smoother can make the trace overshoot the baseline there), takes the
+  most sensitive setting it tried that stays at or under the limit (Schmitt: the lowest **Start
+  (k_in)** of a fixed ladder, 2 to 8 sigma and the form's own value, with **End (k_out)** keeping
+  the form's End-to-Start ratio, never under 0.1 sigma and at least 0.1 sigma below Start; CUSUM: of
+  the pairs with the smallest **Threshold (h)** that meets the limit at each **Drift (k)**, the one
+  that finds the most planted events (within one point, the pair nearest the form's); if none meets
+  it, the strictest one tried), and plants rectangular test events in the recording's own noise to
+  show what the settings in the form and the suggested ones each find. The window shows one sentence
+  with the suggestion and its evidence, the settings now and suggested (Schmitt: **Start (k_in)**,
+  **End (k_out)**, **Merge gap**, and **Min dwell** when the shortest event asked for is not the
+  form's; CUSUM: **Drift (k)**, **Threshold (h)**, **Min dwell**), the false events per minute with
+  their 95 % upper bound, the share of planted events found by depth and dwell, the share of long
+  events split into pieces, and notes on what the measurement assumes. **Use these values** writes
+  the changed values into the Detection form as one Undo step (*Use suggested settings*); nothing is
+  detected until you press **Detect**, and the Preprocess chain is never changed. A result is marked
+  *Out of date* when the form, the chain or the recording changes after it was measured. With
+  **Override** on *auto (measure)* the direction is the one the detector measures, and a note always
+  says which direction was used and where it came from. It runs in the background with progress and
+  **Cancel**, and its result is not saved in the project. It is refused in a sentence with a user
+  reference for the open pore (as the studies are), with **High-pass** on for either detector (the
+  far edge of each event crosses the baseline the other way, where the false events are counted),
+  and when **Shortest event to keep** is not below **Max dwell**. With **Baseline drift** on the
+  Savitzky-Golay baseline it is not refused, and a note says the suggestion may be stricter than the
+  recording needs. While it measures, a **Batch detect** is refused by name, and the reverse; a
+  Detect or a study started in the same window takes its place and the window says *Measuring
+  stopped before it finished. Nothing was changed.* It is hidden with the studies at the Essential
+  control level; at the Advanced level the Detection tab's pinned button area is one row taller (the
+  new button spans both columns under **Null control…** and **Recovery map…**; the four buttons
+  above it did not move), and the **Show advanced tools…** tooltip lists the settings suggestion.
+  Real events in the opposite direction count as false events (a stricter suggestion, never a looser
+  one), and the planted events are sharper than real ones; the notes say both every time. Noise that
+  is not symmetric is miscounted: spikes on the events' side are missed, spikes on the other side
+  are counted. The notes state the assumption (noise as likely to go one way as the other), not this
+  consequence.
 - **Help ▸ User guide… and Help ▸ Keyboard shortcuts…** open the user guide, now bundled with the
   app, in a read-only window of its own; the second entry opens it at §13. In a copy without the
   guide both entries are greyed out and say so. A link that leaves the guide does not open, and
@@ -73,6 +113,53 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Fixed
 
+- **Event gallery: "Same depth scale" no longer cuts off events that go up.** The shared scale
+  gave every tile the same window, the whole depth span below the open pore and a quarter of it
+  above, whichever way the events went, so an event that goes up by more than a quarter of that
+  span left the tile through the top edge, and two such events, a shallow and a deep one, drew
+  alike. The window now follows the direction the detection recorded: for events that go up it is
+  the mirror image, and the level bars above the old window, which were not drawn at all, are
+  drawn again. Events that go down, a table that recorded no direction, and the unticked box are
+  drawn as before.
+- **Polarity ▸ Override names the direction, not the physics.** Its rows read *auto (measure)*,
+  *events down (−1)* and *events up (+1)*; they used to read *blockade (down, -1)* and
+  *enhancement (up, +1)*, which is wrong on a negative baseline, where an ordinary blockade goes
+  up. The Override has a tooltip that says so. The line under **Advanced detection settings** shows
+  the row itself (*Polarity: events down (−1)*), and the *Settings changed* notice, the chain
+  notice and the Details list name the direction in the same words (*polarity auto → events
+  down*). The stored value is the number it always was, so saved projects and drafts restore to
+  the same row.
+- **A direction forced against what the recording shows is now said.** When the Override forces
+  one direction and the detector's own measurement votes decisively for the other, the result's
+  advisories carry one sentence that names the Override, for example *Override is forcing events
+  down (polarity=-1), but the recording measures events up (87 up against 0 down coherent runs,
+  confidence 1.00); if that is not intended, set Override to auto (measure).* Such a run finds a
+  small part of the events (it still does: the sentence changes no detection), and until now
+  nothing on a Schmitt result named the Override as the reason; a CUSUM result said only to check
+  the polarity setting, in its opposite-direction count. The run's provenance carries the
+  sentence too, and its measurement-quality block then reads *review required* for the run and
+  for each of its events. With High-pass on, the Override is judged once, on the trace without
+  the High-pass. No event table changes; a detection already saved does not gain the sentence.
+- **The dI/I0 above 1 note gives both multiples.** It said the current grew *to about 2.36× the
+  open pore* for dI/I0 = 2.36; the current grew by that much, to 3.36×. It now reads *by about
+  2.36× the open pore, to about 3.36× it*, and adds what the value means for an event that moved
+  toward zero instead (*crossed zero and ended at about 1.36× the open pore on the other side*),
+  in the Summary tooltip, the Measure read-out's tooltip, the export sidecar and figure details.
+- **Measure tab: the amplitude-method tooltip says what min and max are.** They are the lowest
+  and the highest sample of the selection; the tooltip called min *the deepest* sample, which is
+  true only for an event that goes down.
+- **Manual Study says when the events run against Event orientation.** With the default
+  *Downward in source* on a recording whose events go up, **Prepare selected recording** succeeded,
+  the search found no candidates and nothing said why. After Prepare, the window now shows a note under the
+  recording summary and in the status line when the study's signal detector, run at its default
+  settings in both directions on the prepared trace, finds a clear majority of events against the
+  declared orientation (at least 10,
+  at least five times as many as with it, covering at most a fifth of the recording); a search
+  that then finds no candidates says *No candidate events were found.* and repeats it. The note
+  names the fix: set **Event orientation** to the other choice, apply recording details and
+  prepare again. The default, the saved settings, the prepared data and saved reviews are
+  unchanged; the prepared metadata gains five quality entries. A recording prepared by an
+  earlier build stays silent until it is prepared again.
 - **A pinned Event waveforms figure can be updated after you accept, reject, flag or label events.**
   A figure opened from the Analysis menu (**Follow selection** off) went Stale after any of those,
   and **Update plot** and **Refresh from recordings** were both refused with *saved result … no

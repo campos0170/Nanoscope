@@ -87,6 +87,7 @@ _RUN_VOTE_DECISIVE = 0.5
 
 __all__ = [
     "detect_polarity",
+    "forced_polarity_warning",
     "detect_events",
     "gap_window_samples",
     "group_starts_by_gap",
@@ -414,6 +415,50 @@ def detect_polarity(
         **arbitration,
     }
     return polarity, evidence
+
+
+def forced_polarity_warning(evidence: dict[str, Any], polarity: int) -> str | None:
+    """The advisory for a polarity the USER forced against a direction measured decisively,
+    or ``None``.
+
+    A provided polarity is the user's own instruction, and none of the soft notes in
+    `detect_events` second-guess it -- with one exception, the single case the recording
+    itself rules out: the vote `detect_polarity` took on the data runs the OTHER way and is
+    one the detector itself calls decisive (verdict ``'measured'`` at or above
+    `_RUN_VOTE_DECISIVE`; the run vote and a sample-mass vote that settled an ambiguous one
+    count alike). Measured on a recording whose events go up (73 of them) with the Override
+    on "events down": 0 down against 87 up coherent runs at confidence 1.00, 1 event found
+    instead of 73, and a Summary that listed only the baseline's masked fraction and its
+    overshoot -- nothing named the Override as the cause. An ambiguous vote, an agreeing
+    one, a tie and an undetermined one return ``None`` here (the last has its own note).
+
+    The words are directions and never physics: "blockade" and "enhancement" depend on the
+    sign of the open-pore current, and the reader is whoever chose the direction. ONE
+    sentence, short enough for the Summary's headline to keep whole. The run counts are
+    quoted as runs and the sample mass as samples (`reported_vote`), the same rule the
+    arbitration warning follows, so no count is printed under the wrong noun. Nothing is
+    computed here that changes a detection: it reads the evidence the run already made.
+    """
+    try:
+        measured = int(evidence["polarity"])
+        forced = int(polarity)
+        confidence = float(evidence["confidence"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (evidence.get("verdict") != "measured" or measured not in (-1, 1)
+            or forced not in (-1, 1) or measured == forced
+            or not confidence >= _RUN_VOTE_DECISIVE):
+        return None
+    word = {-1: "down", 1: "up"}
+    n_measured = evidence["n_down"] if measured == -1 else evidence["n_up"]
+    n_forced = evidence["n_down"] if forced == -1 else evidence["n_up"]
+    unit = "samples" if evidence.get("reported_vote") == "coherent_samples" else "runs"
+    return (
+        f"Override is forcing events {word[forced]} (polarity={forced:+d}), but the "
+        f"recording measures events {word[measured]} ({n_measured} {word[measured]} against "
+        f"{n_forced} {word[forced]} coherent {unit}, confidence {confidence:.2f}); if that "
+        "is not intended, set Override to auto (measure)."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -907,13 +952,18 @@ def detect_events(
     # 'undetermined' -- detection searched the wrong direction and reported a
     # clean-looking zero. The arbitrated/weak notes apply only when the
     # measurement is what detection actually used; a provided polarity is the
-    # user's own instruction and needs no advisory about the vote it overrode.
+    # user's own instruction and needs no advisory about a vote it overrode --
+    # except one the detector itself calls decisive, which a forced direction
+    # finds almost nothing against and nothing else on the result explains
+    # (`forced_polarity_warning`).
     polarity_warning = None
     if evidence["verdict"] == "undetermined":
         polarity_warning = (
             "polarity is undetermined (no coherent excursions above threshold); "
             f"proceeding with polarity={polarity:+d}."
         )
+    elif polarity_source == "provided":
+        polarity_warning = forced_polarity_warning(evidence, polarity)
     elif (
         polarity_source == "measured"
         and evidence.get("decided_by") == "coherent_samples"

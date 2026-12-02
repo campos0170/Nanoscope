@@ -541,6 +541,12 @@ class DetectionPanel(QWidget):
             refuses any other detector, and CUSUM while High-pass is enabled.
         recoveryRequested(dict): run recovery_map() with :meth:`surrogate_params`.
             Schmitt only, as the sweep.
+        suggestRequested(dict): open "Suggest settings…" with :meth:`surrogate_params`,
+            the form narrowed to the SELECTED detector (Schmitt or CUSUM), as Null
+            control gets it. The owner refuses any other detector, and High-pass for
+            either detector. Nothing is measured until the window's Measure.
+        suggestionApplied(list): :meth:`apply_suggested_settings` wrote these keys to the
+            form, once, after the last of them.
         paramsChanged(dict): any parameter changed (for the live filter preview).
         previewFilterToggled(bool): the "show on trace" filter preview toggle.
         mlDetectRequested(dict): run the ML detector with these params
@@ -555,6 +561,8 @@ class DetectionPanel(QWidget):
     sweepRequested = Signal(dict)
     nullControlRequested = Signal(dict)
     recoveryRequested = Signal(dict)
+    suggestRequested = Signal(dict)
+    suggestionApplied = Signal(list)
     paramsChanged = Signal(dict)
     previewFilterToggled = Signal(bool)
     mlDetectRequested = Signal(dict)
@@ -644,6 +652,11 @@ class DetectionPanel(QWidget):
                  "with the events removed.")
     _RECOVERY_TIP = ("Measures how many injected events the Schmitt detector recovers, "
                      "for the dwell-fit efficiency correction. Schmitt only.")
+    #: "Suggest settings…" is no validation study, but it sits in their row, runs the detector
+    #: the combo names (Schmitt or CUSUM) and follows Null control's gate.
+    _SUGGEST_TIP = ("Suggests the most sensitive thresholds that keep false events under a "
+                    "rate you choose, measured on this recording's own noise. Nothing in the "
+                    "form changes until you press Use these values.")
     #: The line added under the detector combo with CUSUM selected: the visible reason
     #: two of the three study buttons are grey. Shown at the Advanced control level
     #: only, where those buttons are on screen (`_refresh_detector_note`).
@@ -2048,10 +2061,24 @@ class DetectionPanel(QWidget):
         self.polarity_readout = QLabel("not yet measured")
         self.polarity_readout.setWordWrap(True)
         self.polarity_override = QComboBox()
-        # 'auto' -> measure it from the data; the others force it.
+        # 'auto' -> measure it from the data; the others force it. The rows name only the
+        # DIRECTION on the trace as drawn, never "blockade" or "enhancement": that word
+        # depends on the sign of the open-pore current (on a negative baseline an ordinary
+        # blockade goes UP), so choosing a row by its word forced the wrong direction
+        # (events down found 1 event of 73 on such a recording). The stored value is the
+        # number -- None / -1 / +1, `polarity_choice` and `set_polarity` go by index -- and
+        # never this text.
         self.polarity_override.addItems(
-            ["auto (measure)", "blockade (down, -1)", "enhancement (up, +1)"]
+            ["auto (measure)", "events down (−1)", "events up (+1)"]
         )
+        self.polarity_override.setToolTip(
+            "Which way the events go, as drawn on the trace: down means the current falls "
+            "during an event, up means it rises.\n\n"
+            "Whether that is a blockade or an enhancement depends on the sign of the "
+            "open-pore current: on a negative baseline an ordinary blockade goes UP.\n\n"
+            "auto (measure) reads the direction from the data; the Found in data line above "
+            "reports what it found. Forcing the wrong direction raises no error, it simply "
+            "finds almost nothing.")
         pol_form.addRow("Found in data", self.polarity_readout)
         pol_form.addRow("Override", self.polarity_override)
         detection_layout.addWidget(pol_box)
@@ -2079,13 +2106,15 @@ class DetectionPanel(QWidget):
         self.sweep_button = QPushButton("Sweep threshold…")
         self.null_button = QPushButton("Null control…")
         self.recovery_button = QPushButton("Recovery map…")
+        self.suggest_button = QPushButton("Suggest settings…")
         # WHICH DETECTOR each study runs. Null control follows the detector combo; the
         # sweep and the recovery map are Schmitt-only and are greyed out with CUSUM
         # selected (`_refresh_study_buttons`), where the note under the combo says why
-        # (`_refresh_detector_note`).
+        # (`_refresh_detector_note`). Suggest settings follows the combo like Null control.
         self.sweep_button.setToolTip(self._SWEEP_TIP)
         self.null_button.setToolTip(self._NULL_TIP)
         self.recovery_button.setToolTip(self._RECOVERY_TIP)
+        self.suggest_button.setToolTip(self._SUGGEST_TIP)
         #: The owner's run gate as last pushed through `set_runnable`. Kept so a change
         #: of detector can re-judge the study buttons without waiting for the next push.
         self._runnable = True
@@ -2093,6 +2122,9 @@ class DetectionPanel(QWidget):
         btn_row.addWidget(self.sweep_button, 0, 1)
         btn_row.addWidget(self.null_button, 1, 0)
         btn_row.addWidget(self.recovery_button, 1, 1)
+        # A third row, one button across both columns: it adds no width to the two-column
+        # floor above, and the four buttons above it stay where they were.
+        btn_row.addWidget(self.suggest_button, 2, 0, 1, 2)
         btn_row.setColumnStretch(0, 1)
         btn_row.setColumnStretch(1, 1)
         # ABOVE THE PARAMETERS, NOT BELOW THEM — the page's verbs come first.
@@ -2288,6 +2320,10 @@ class DetectionPanel(QWidget):
             lambda: self.nullControlRequested.emit(self.surrogate_params()))
         self.recovery_button.clicked.connect(
             lambda: self.recoveryRequested.emit(self.surrogate_params()))
+        # Suggest settings gets the same narrowed dict as Null control (Schmitt or CUSUM), and
+        # it carries ``k_in``: only the sweep's `_detect_kwargs_for_truth` drops that one.
+        self.suggest_button.clicked.connect(
+            lambda: self.suggestRequested.emit(self.surrogate_params()))
 
         # k_out < k_in enforced live in the UI (not just at detect time).
         self.k_in.valueChanged.connect(self._enforce_k_constraint)
@@ -2600,7 +2636,7 @@ class DetectionPanel(QWidget):
         self.essential_settings_summary.setStyleSheet("color:#8b9199;")
         self.layout().insertWidget(1, self.essential_settings_summary)
         self.advanced_tools_button = QPushButton("Show advanced tools…")
-        self.advanced_tools_button.setToolTip("Reveal threshold sweep, null control, recovery studies, ML and response design.")
+        self.advanced_tools_button.setToolTip("Reveal threshold sweep, null control, recovery studies, settings suggestion, ML and response design.")
         self.advanced_tools_button.clicked.connect(lambda: self.set_control_level("advanced", persist=True))
         self.page_actions[self._detection_page].layout().addWidget(self.advanced_tools_button)
         self.control_level_selector.currentIndexChanged.connect(
@@ -2650,7 +2686,7 @@ class DetectionPanel(QWidget):
         self.control_level_selector.blockSignals(was_blocked)
         essential = level == "essential"
         for widget in (self.sweep_button, self.null_button, self.recovery_button,
-                       self.response_hint):
+                       self.suggest_button, self.response_hint):
             widget.setVisible(not essential)
         # The note under the detector combo names the study buttons only while they are
         # on screen. A label's text, not a scientific widget.
@@ -4483,7 +4519,8 @@ class DetectionPanel(QWidget):
         gate alone. Sweep threshold sweeps the Schmitt ``k_in`` and Recovery map
         measures the Schmitt detector, so both also need Schmitt selected; with CUSUM
         they are greyed out and the note under the combo says why (while the buttons
-        are on screen: :meth:`_refresh_detector_note`).
+        are on screen: :meth:`_refresh_detector_note`). Suggest settings works for either
+        detector, so it follows the run gate alone, as Null control does.
 
         Called from :meth:`set_runnable` and from :meth:`_on_detector_changed`: the
         owner re-pushes the run gate only when the gate itself moves, so a change of
@@ -4494,6 +4531,7 @@ class DetectionPanel(QWidget):
         self.null_button.setEnabled(runnable)
         self.sweep_button.setEnabled(runnable and schmitt)
         self.recovery_button.setEnabled(runnable and schmitt)
+        self.suggest_button.setEnabled(runnable)
 
     # -- ML detector ------------------------------------------------------
     def browse_model(self) -> None:
@@ -5650,14 +5688,85 @@ class DetectionPanel(QWidget):
         _apply("normalize_enabled", self.set_normalize_enabled, bool)
 
     def set_polarity(self, polarity: int | None) -> None:
-        """Select the polarity override: None -> 'auto (measure)', -1 -> blockade, +1 ->
-        enhancement. The inverse of :meth:`polarity_choice`; anything else is ignored."""
+        """Select the polarity override: None -> 'auto (measure)', -1 -> 'events down',
+        +1 -> 'events up'. The inverse of :meth:`polarity_choice`; anything else is ignored."""
         if polarity is None:
             self.polarity_override.setCurrentIndex(0)
         elif int(polarity) == -1:
             self.polarity_override.setCurrentIndex(1)
         elif int(polarity) == 1:
             self.polarity_override.setCurrentIndex(2)
+
+    #: What "Suggest settings…" may write, in the order it writes them. ``k_in`` goes before
+    #: ``k_out`` for `set_params`' reason (the form keeps ``k_out`` under ``k_in``).
+    _SUGGESTED_KEYS: tuple[str, ...] = (
+        "k_in", "k_out", "cusum_k", "cusum_h", "min_dwell_s", "merge_gap_s")
+
+    def apply_suggested_settings(self, values: Mapping[str, float]) -> list[str]:
+        """Write the values "Suggest settings…" proposed into the form, as if they were typed.
+
+        ``values`` keys are the analysis's (`detector_tuning`): ``k_in``, ``k_out``,
+        ``cusum_k``, ``cusum_h``, ``min_dwell_s`` and ``merge_gap_s``, every time in SECONDS.
+        Each goes through its own box's ``setValue``, so what a typed edit does follows: the
+        box's ``valueChanged`` re-emits :attr:`paramsChanged` (the "Detect ●" mark, the chain
+        judge, the undo pause and the project's dirty flag all listen there), ``k_out`` is kept
+        under ``k_in``, and nothing else happens -- no detection, no stored table, no figure
+        marked stale. The two shared knobs are written where the form holds them
+        (``min_dwell_s`` is the seconds box, ``merge_gap_s`` the milliseconds one: ``0`` is its
+        "off"). The detector combo is never touched, so `_on_detector_changed`'s re-seed of
+        min dwell and merge gap, which only a CHANGE OF DETECTOR starts, does not run and
+        cannot write over what is put here.
+
+        Refused before anything is written, by name (ValueError), so a refusal leaves the form
+        as it was: a key this method does not know, a key private to the detector that is not
+        selected (writing ``k_in`` into the hidden Schmitt page of a CUSUM form would be a
+        silent edit nobody sees), a value that is not a finite number, and a value outside
+        its box's range (a box clamps silently; the window said what it would write).
+
+        Returns the keys written, in order, and announces them once, after the last, on
+        :attr:`suggestionApplied`, so the owner can name the undo step."""
+        unknown = [key for key in values if key not in self._SUGGESTED_KEYS]
+        if unknown:
+            raise ValueError(f"Suggested settings cannot write {', '.join(sorted(unknown))}.")
+        module_id = self.detector_choice()
+        foreign = frozenset().union(
+            *(v for k, v in DETECTOR_PRIVATE_KEYS.items() if k != module_id))
+        wrong = sorted(set(values) & foreign)
+        if wrong:
+            raise ValueError(
+                f"{', '.join(wrong)} belong to the other detector; this form has "
+                f"{detector_name(module_id)} selected.")
+        # key -> (box, value in the box's own unit)
+        boxes = {"k_in": (self.k_in, 1.0), "k_out": (self.k_out, 1.0),
+                 "cusum_k": (self.cusum_k, 1.0), "cusum_h": (self.cusum_h, 1.0),
+                 "min_dwell_s": (self.min_dwell_s, 1.0),         # SecondsSpinBox: seconds
+                 "merge_gap_s": (self.merge_gap_ms, 1e3)}        # a milliseconds box
+        planned: list[tuple[str, QDoubleSpinBox, float]] = []
+        for key in self._SUGGESTED_KEYS:
+            if key not in values:
+                continue
+            box, factor = boxes[key]
+            try:
+                number = float(values[key]) * factor
+            except (TypeError, ValueError):
+                raise ValueError(f"{key} is not a number: {values[key]!r}.") from None
+            if not np.isfinite(number):
+                raise ValueError(f"{key} is not a finite number: {values[key]!r}.")
+            # k_out's own ceiling follows k_in as k_in is written (`_enforce_k_constraint`
+            # keeps it under k_in and does that itself), so it is judged against k_in's range.
+            lo = box.minimum()
+            hi = self.k_in.maximum() if key == "k_out" else box.maximum()
+            if not lo <= number <= hi:
+                raise ValueError(
+                    f"{key} = {values[key]!r} is outside the form's range for it "
+                    f"({lo:g} to {hi:g}).")
+            planned.append((key, box, number))
+        for _key, box, number in planned:
+            box.setValue(number)
+        written = [key for key, _box, _number in planned]
+        if written:
+            self.suggestionApplied.emit(written)
+        return written
 
     # -- internal ---------------------------------------------------------
     def _enforce_k_constraint(self) -> None:

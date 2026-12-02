@@ -25,9 +25,26 @@ from .ml_preprocess import (MLPreprocessConfig, baseline_masked_median,
                             baseline_robust_median, baseline_savgol,
                             despike_median, notch_sequential)
 from ..io.abf import AbfReader
-from .study_signal import SourceOptions, retain_samples, shrinking_baseline, source_indices
+from .study_signal import (SchmittSettings, SourceOptions, detect_bounds, retain_samples,
+                           shrinking_baseline, source_indices, thresholds)
 
 READER_SCALINGS = ("notebook_float32", "standard")
+
+# Event orientation is a declaration, and a wrong one is silent: the signal detector looks only below the
+# baseline, so up-going events give no candidates and no message. The check after preparation is to run that
+# same detector (default settings) over the prepared trace in both directions and store the events it finds
+# each way, and how much of the recording they cover, beside the other qc values. The declaration is
+# contradicted only by a clear majority of events that are a sparse population: at least ORIENTATION_MIN_EVENTS
+# against it, at least ORIENTATION_RATIO times as many as with it, covering at most ORIENTATION_MAX_COVER of
+# the recording. A recording without events, with events both ways about equally, or with only a few artefacts
+# says nothing either way. Neither does one whose "events" fill more of it than that: a trace of two levels
+# is the same trace whichever level is the open pore (a pore blocked 70 % of the time, orientation right, is
+# an up-going recording with events 30 % of the time), and only a small share makes the rarer level likely
+# to be the events. The share is the 20 % that baseline.LEVEL_OCCUPANCY_MIN (0.80) leaves to the other level.
+ORIENTATION_MIN_EVENTS = 10
+ORIENTATION_RATIO = 5
+ORIENTATION_MAX_COVER = 0.20
+_ORIENTATION_CHUNK = 1 << 22   # samples per detector call, which bounds its working memory on a long recording
 
 
 @dataclass
@@ -144,6 +161,50 @@ def _quality(detrended, fs):
             "qc_method": "3.5 MAD downward mask, 0.2 ms dilation; drift from groups of 0.5*fs unmasked samples"}
 
 
+def _orientation_counts(detrended, fs, retained_ranges, cancel=None):
+    """The events the signal detector finds going down and going up in the prepared trace, and the share of the
+    recording inside them, as qc values.
+
+    Down is the way preparation expects them (the trace is oriented events-down); a count of events going
+    up is what a wrongly declared orientation leaves. ``shallow_long`` regions are not counted, as the
+    detector's own gate does not count them. No counts (an empty dict) when the trace has no noise to
+    measure against."""
+    settings = SchmittSettings()
+    try:
+        fixed = thresholds(detrended, settings)
+    except ValueError:
+        return {}
+    ranges = [[a, min(a + _ORIENTATION_CHUNK, hi)] for lo, hi, *_ in retained_ranges
+              for a in range(lo, hi, _ORIENTATION_CHUNK)]
+    counts = {}
+    for way, sign in (("down", -1), ("up", 1)):
+        found = detect_bounds(detrended, fs, settings, fixed, sign=sign, ranges=ranges, cancel=cancel)
+        found = found[found.kind != "shallow_long"]
+        counts[f"qc_signal_events_{way}"] = int(len(found))
+        counts[f"qc_signal_cover_{way}"] = float((found.end_idx - found.start_idx + 1).sum() / len(detrended)) if len(found) else 0.
+    counts["qc_orientation_method"] = ("events and share of the recording inside them, per direction, from the signal detector at "
+                                       "its default settings on the prepared (events-down) trace; shallow_long regions not counted")
+    return counts
+
+
+def orientation_contradicted(metadata):
+    """``(events against the declared orientation, events with it)`` when the stored counts show that the
+    prepared trace's events run against the declared Event orientation; ``None`` otherwise.
+
+    The counts are in the prepared trace's own frame: "with" the declaration is down, "against" it is up.
+    ``None`` also when the recording carries no counts (prepared by an earlier build, or without noise to
+    measure against): no evidence is not a contradiction. Nor is a recording whose events against the
+    declaration fill more than ORIENTATION_MAX_COVER of it."""
+    try:
+        down, up = int(metadata["qc_signal_events_down"]), int(metadata["qc_signal_events_up"])
+        cover = float(metadata["qc_signal_cover_up"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if up >= ORIENTATION_MIN_EVENTS and up >= ORIENTATION_RATIO * max(down, 1) and cover <= ORIENTATION_MAX_COVER:
+        return up, down
+    return None
+
+
 def prepare_raw(path, channel: int, tag: str, config: MLPreprocessConfig, *,
                 event_polarity: int = 1, reader_scaling: str = "notebook_float32",
                 source_options: SourceOptions | None = None,
@@ -226,6 +287,7 @@ def prepare_raw(path, channel: int, tag: str, config: MLPreprocessConfig, *,
         raise ValueError("Baseline preparation produced NaN/Inf")
     _progress(progress, 0.8, "Checking prepared current and source identity")
     qc = _quality(detr, fs)
+    qc.update(_orientation_counts(detr, fs, retained_ranges, cancel))
     raw = _csv_raw_values(raw32, cancel)
     if _fingerprint(path, cancel) != info["source"]:
         raise ValueError("Raw source changed during preparation")

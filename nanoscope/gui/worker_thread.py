@@ -294,6 +294,7 @@ _JOB_PROSE: dict[str, str] = {
     "sweep_threshold": "A threshold sweep",
     "null_control": "A null control",
     "recovery_map": "A recovery map",
+    "suggest_settings": "A settings suggestion",
     "baseline_probe": "An open-pore probe",
     "baseline_remeasure": "A re-measure of the event depths",
     "baseline_compare": "An estimator comparison",

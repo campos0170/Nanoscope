@@ -255,6 +255,38 @@ def test_a_normal_blockade_export_carries_no_warning(win, tmp_path):
     assert "frac_depth_note" not in meta["provenance"]
 
 
+def test_the_note_gives_the_growth_and_the_level_on_every_surface_that_shows_it(win, tmp_path):
+    """dI/I0 2.36 means the current grew BY 2.36 open pores, TO 3.36 (the sentence used to
+    print 2.36 as the destination). The Summary tooltip, the Measure read-out's tooltip and the
+    sidecar all carry the one sentence, with both numbers, and the same one."""
+    import json
+
+    from nanoscope.gui import main_window as mw
+
+    _open(win, tmp_path)
+    panel = win._analysis_panel
+    want = "GREW during the event, by about 2.36× the open pore, to about 3.36× it."
+
+    panel._stats.set_summary({"median_frac_depth": 2.357})
+    assert want in panel._stats.summary_tooltip("median_frac_depth")
+
+    mp = panel.measure_panel
+    rows = dict((key, i) for i, (_lbl, key) in enumerate(mp._READOUT_ROWS))
+    mp._render_readout({"frac_amplitude": 2.357})
+    assert want in mp._readout_table.item(rows["frac_amplitude"], 0).toolTip()
+
+    panel.current_detection().payload.df["frac_depth"] = 2.357
+    dest = tmp_path / "ev.csv"
+    original, mw.ask_export_path = mw.ask_export_path, lambda *a, **k: dest
+    try:
+        win._export_events()
+    finally:
+        mw.ask_export_path = original
+    note = json.loads((tmp_path / "ev.meta.json").read_text())["provenance"]["frac_depth_note"]
+    assert want in note
+    assert note == StatsPanel.frac_depth_note(2.357)
+
+
 # ================================================================================================
 # Medium-15 / Medium-8 — a depth does not travel alone
 # ================================================================================================

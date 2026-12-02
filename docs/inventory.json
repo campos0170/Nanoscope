@@ -1433,7 +1433,7 @@
         "label": "Detection",
         "kind": "tab",
         "group": "DetectionPanel tab strip",
-        "what_it_does": "Shows the detector choice (Schmitt or CUSUM) with its threshold and dwell parameters, the polarity readout/override, and the Detect / Sweep threshold… / Null control… / Recovery map… buttons. Sweep threshold… and Recovery map… are Schmitt only and are disabled with CUSUM selected; Null control… runs the selected detector."
+        "what_it_does": "Shows the detector choice (Schmitt or CUSUM) with its threshold and dwell parameters, the polarity readout/override, and the Detect / Sweep threshold… / Null control… / Recovery map… / Suggest settings… buttons. Sweep threshold… and Recovery map… are Schmitt only and are disabled with CUSUM selected; Null control… and Suggest settings… run the selected detector."
       },
       {
         "label": "ML",
@@ -1891,7 +1891,7 @@
         "kind": "combo",
         "group": "Detection ▸ Polarity",
         "what_it_does": "Tells the detector which way events go instead of letting it measure. \"auto (measure)\" reads the direction from the data; the other two force it. Use a forced value when the trace is so drifty or sparse that the automatic measurement lands on the wrong side.",
-        "notes": "Items in order: \"auto (measure)\", \"blockade (down, -1)\", \"enhancement (up, +1)\". Careful: forcing the wrong direction does not raise an error — it simply detects almost nothing. Note also that on a negative-bias recording an ordinary blockade can legitimately be an UPWARD excursion in the signed current."
+        "notes": "Items in order: \"auto (measure)\", \"events down (−1)\", \"events up (+1)\". The rows name only the direction on the trace as drawn (down: the current falls during an event; up: it rises), and the combo's tooltip says so. Whether that is a blockade or an enhancement depends on the sign of the open-pore current: on a negative-bias recording an ordinary blockade is an UPWARD excursion in the signed current, so it is \"events up\". Careful: forcing the wrong direction does not raise an error — it simply detects almost nothing; when the detector's own measurement votes decisively the other way, the Summary's advisory block (\"⚠ About these numbers\") carries one sentence that names the Override, e.g. \"Override is forcing events down (polarity=-1), but the recording measures events up (87 up against 0 down coherent runs, confidence 1.00); if that is not intended, set Override to auto (measure).\""
       },
       {
         "label": "Detect",
@@ -1920,6 +1920,111 @@
         "group": "Detection ▸ buttons",
         "what_it_does": "Measures how efficiently the current Schmitt settings recover injected events as a function of dwell time, and makes the resulting efficiency curve available to the dwell-time fits of a Schmitt table in the summary panel. Tooltip (verbatim): \"Measures how many injected events the Schmitt detector recovers, for the dwell-fit efficiency correction. Schmitt only.\"",
         "notes": "Same enable gate as Detect, and Schmitt only: with CUSUM selected the button is disabled and the note under the detector box says why. Runs off-thread. Once it has run, the summary panel's \"use measured efficiency\" option becomes meaningful for this recording/channel while a Schmitt table is on screen. If the map finishes while the table on screen is not a Schmitt table it is kept, and the status bar says \"Recovery map finished for Schmitt; it is used for fits of a Schmitt table.\" The map is not saved in the project."
+      },
+      {
+        "label": "Suggest settings…",
+        "kind": "button",
+        "group": "Detection ▸ buttons",
+        "what_it_does": "Opens the Suggest settings window, which proposes the most sensitive thresholds that keep false events under a rate you name, measured on this recording's own noise, and shows the evidence. It works for the selected detector, Schmitt or CUSUM, with the Preprocess chain, the Detection form and the Baseline panel's settings as Detect would use them. Tooltip (verbatim): \"Suggests the most sensitive thresholds that keep false events under a rate you choose, measured on this recording's own noise. Nothing in the form changes until you press Use these values.\"",
+        "notes": "Same enable gate as Detect and Null control, and enabled for both detectors. It sits in the pinned button row under Null control… and Recovery map…, is one of the Advanced-level study buttons (hidden at Essential, back at Advanced) and is not a validation study. Pressing it opens the window and measures nothing: Measure does. The refusals are checked when it is pressed (the sentence goes to the status bar and the window does not open) and again at Measure (in the status bar and in the window): no recording or channel (\"Select a current recording and channel first.\"), no sample rate or no current channel (the run gate's own sentence), an open-pore reference other than Automatic (the same sentence as the three studies), High-pass on, for either detector (\"Suggest settings needs High-pass off: with it on, the far edge of each event also crosses the baseline the other way, and this measurement counts its false events on that side. Turn High-pass off and measure again.\"), a detector that is neither Schmitt nor CUSUM (\"Suggest settings works with the Schmitt and CUSUM detectors only.\"), and a Shortest event to keep that is not below the maximum dwell. Two of these are asked at Measure only: Shortest event to keep, and a Batch detect already running (the button still opens the window; at Measure the run gate refuses and names the batch); a Detect, a study or a probe running in the same window is not refused, Measure takes its place (\"A settings suggestion\" when it is the one in the way). It measures nothing until Measure and changes nothing until Use these values."
+      },
+      {
+        "label": "Suggest settings — Schmitt",
+        "kind": "dialog",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "Window title of the non-modal window opened by 'Suggest settings…': \"Suggest settings — Schmitt\" or \"Suggest settings — CUSUM\", after the detector it is about. The grey line under the title reads \"Recording: <recording> · <channel>\". With no result on show it follows the selected recording; a result or a running measurement stays with the recording it was measured on, and closing that recording closes the window. The window is not modal, so the app stays usable while it measures; in the window itself only Close works until the measurement ends.",
+        "notes": "Pressing Suggest settings… again while it is open raises it. A window closed after you read its result opens clean next time; one closed while it measured keeps its answer for when it is opened again, and the status bar says \"Suggest settings has finished. Open Suggest settings… to read it.\" The result is not saved in the project."
+      },
+      {
+        "label": "False events allowed",
+        "kind": "spinbox",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "The limit: false events per minute of this recording's own noise that you accept, 0.01 to 600, shown as \"1.00 per minute\" and 1 to start with. The suggestion is the most sensitive setting found whose measured rate stays at or under it. Tooltip (verbatim): \"How many false events per minute of this recording's own noise you accept. The suggestion is the most sensitive setting found that stays at or under it.\"",
+        "notes": "It is a limit on false events, not a share of your events. It keeps the value you last chose when the window is reopened. Changing it after a result is shown leaves the result as it was measured and says so (\"The result below was measured for 1 false event per minute and a shortest event of 0.02 ms. Measure again to use the new values.\")."
+      },
+      {
+        "label": "Shortest event to keep",
+        "kind": "spinbox",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "The shortest event you want kept, in milliseconds like every time box (the value is stored in seconds). It starts at the form's Min dwell and follows it until you type in it. Tooltip (verbatim): \"The shortest event you want kept. The suggested settings are measured with it as Min dwell, and the planted-event table starts at this dwell (at two samples, if it is shorter). It becomes the form's Min dwell when you use the values, if it differs from the form's.\"",
+        "notes": "Every candidate setting and the suggested one are measured with this value as Min dwell; the settings now in the form are measured with the form's own Min dwell. When the two differ, Min dwell is one of the suggested settings (a row in the Settings table: the form's value now, this one suggested) and Use these values writes it. For CUSUM that row is always there. A value that is not below the form's maximum dwell is refused with \"Suggest settings refused — maximum dwell (…) must exceed minimum dwell (…). Increase the maximum or set it to 0 (off).\""
+      },
+      {
+        "label": "Measure",
+        "kind": "button",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "Starts the measurement for the form as it is now, in the background, through the same job machinery as the studies: progress with a message and Cancel in the status bar. It is greyed out, with the two inputs, while a measurement runs. Tooltip (verbatim): \"Measures this recording's own noise at a range of settings and proposes the most sensitive ones that stay at or under your limit. It can take a minute or more; Cancel is in the status bar.\"",
+        "notes": "A second Measure while one runs is refused (\"A settings suggestion is already being measured. Wait for it to finish, or press Cancel in the status bar.\"). Cancelling, another analysis taking over or a failure ends the run, leaves the window usable and says so (\"Measuring stopped before it finished. Nothing was changed.\", or \"Measuring failed: <the reason> Nothing was changed.\"). On Auto polarity the selected detector, Schmitt or CUSUM, measures the direction once, at the settings in the form, on the noise it is about to count on (about four minutes of the recording), and every later run holds it. The same recording, form and inputs give the same answer."
+      },
+      {
+        "label": "Measuring…",
+        "kind": "label",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "The line right of Measure while a measurement runs. After Copy summary it reads \"Summary copied to the clipboard.\" Under it the result area says what is being measured and that Cancel is in the status bar.",
+        "notes": "Nothing else changes in the window while it runs: the previous result is cleared, because it was for other inputs."
+      },
+      {
+        "label": "Out of date — measure again.",
+        "kind": "label",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "The boxed sentence above the result. When the form, the Preprocess chain, the baseline settings, the recording or its calibration change while a result is on screen, the result is dimmed and this reads \"Out of date — measure again. The form, the Preprocess chain or the recording changed after this was measured.\" and Use these values is greyed out. After Use these values it reads \"These values are in the form now. Nothing was detected: press Detect to run them.\" The same box carries a refusal or a stop sentence when one is said.",
+        "notes": "A change that leaves every measured input as it was (a box set to the value it already holds) does not make a result out of date, and neither does writing the suggestion itself; changing the form again afterwards does. A result that lands after the form moved is out of date on arrival. If the form comes back to what the result was measured for (Edit ▸ Undo of Use these values, or an edit put back), the result is current again. Copy summary still works on an out-of-date result and puts \"Out of date — measure again.\" over the summary."
+      },
+      {
+        "label": "Suggested for this recording: …",
+        "kind": "label",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "The headline sentence of a result. Four forms. A suggestion that meets the limit: \"Suggested for this recording: Start 4.5 sigma, End 1.8 sigma, Merge gap 0.2 ms. Measured on 4.0 min of this recording's own noise: 0 false events (under 0.75 per minute at 95 %), against 7.8 per minute with the settings now in the form.\" (CUSUM names Drift, Threshold and Min dwell.) The settings in the form already meet it and nothing more sensitive does: \"The settings in the form already meet your limit of 1 false event per minute, and nothing more sensitive does; nothing was changed. Measured on 4.0 min of this recording's own noise: 0 false events (under 0.75 per minute at 95 %).\" No setting reached it: \"No setting tried reached your limit of … on this recording's own noise. The strictest one tried is suggested: …\" Settings already as strict as anything tried that still miss it: \"The settings in the form are already the strictest tried, and they still give … false events per minute, above your limit of …. Nothing was changed. …\"",
+        "notes": "The 95 % figure is a one-sided Poisson upper bound on the rate, so few events give a wide bound. The minutes are the noise the count was made on: this recording, read in the direction opposite to its events."
+      },
+      {
+        "label": "Setting | Now | Suggested",
+        "kind": "table",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "Under the title \"Settings\": one row per setting this detector's suggestion covers, with its value in the form now and suggested, and \"changed\" or \"same\" in words in the last column (a changed value is also bold). Schmitt: \"Start (k_in)\", \"End (k_out)\" in sigma and \"Merge gap\" in ms (\"off\" for 0). CUSUM: \"Drift (k)\" in sigma, \"Threshold (h)\" in sigma·samples and \"Min dwell\" in ms. For Schmitt there is a \"Min dwell\" row too when Shortest event to keep is not the form's Min dwell: Now is the form's value, Suggested the shortest event.",
+        "notes": "Values are shown as the form will hold them, rounded to the digits its box keeps."
+      },
+      {
+        "label": "False events per minute (opposite direction)",
+        "kind": "table",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "Two rows, \"Now\" and \"Suggested\", each with the number of false events, the minutes of noise they were counted on, the rate per minute and its 95 % upper bound (\"under …\"). The rows can rest on different amounts of noise: a count stops once it is past what decides it, and Noise measured says how much each used.",
+        "notes": "False events are what the setting finds in the direction opposite to the events, on the recording itself (about eight minutes of it at most, and nothing is added to a shorter one); real events in that direction are counted too. Detections within 2 ms of the recording's deepest events, the ones the strictest setting finds, are left out, because a low-pass or a smoother can make the trace overshoot the baseline there; a note gives the share of the recording that covered. Now is counted with the form exactly as it is, Min dwell included. The count is the measurement the suggestion is judged by."
+      },
+      {
+        "label": "Planted events found",
+        "kind": "table",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "Rows are depths, in sigma and in the channel's own units (\"3 sigma (7.2 pA)\"), columns are dwell times in ms, and each cell is the percentage of planted events found \"now → suggested\". Under the table: \"Events of 5 ms or longer split into pieces: now 40 %, suggested 8 %.\" (\"none found\" when none was found.) The caption above the table says the events are rectangular, planted in this recording's own noise in the direction its events run.",
+        "notes": "Planted rectangular events go through the form's low-pass but not through the amplifier's own filter or the other Preprocess stages, so they are sharper than real ones, and events near or below the recording's own rise time are found more often here than in reality; the notes say so every time. A planted event counts as found when a row Detect would accept overlaps it, so with Max dwell set the dwells beyond it read as not found. The table is a guide to what a setting costs, not a measurement of your events."
+      },
+      {
+        "label": "Notes",
+        "kind": "label",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "The suggestion's own notes, one bullet each, as whole sentences. Three are always there: which way the events were taken to run and whether the detector measured it or the polarity Override says so, how the false events were counted (the opposite direction, and what was left out within 2 ms of the deepest events), and the planted-event caveat. The others appear when they apply: a limit that was not reached, settings that already meet it, a setting at the sensitive end of its ladder that already meets it, a recording shorter than the limit needs, a limit that needs more than the minutes measured, a Merge gap that was raised (and how many of the recording's own events the larger gap joins, when that is 2 % or more), a noise level that differs between stretches, splitting that remains (for Schmitt a low-pass in the Preprocess tab or a larger Merge gap reduces it, for CUSUM a larger Merge gap; this tool never changes the Preprocess chain or CUSUM's Merge gap), a low-pass that made CUSUM's Drift (k) rise, and Baseline drift on the Savitzky-Golay baseline, which can make the suggestion stricter than the recording needs. The last line reads \"Measured in N s, seed S. This result is not saved in the project.\"",
+        "notes": "The result is not saved in the project: closing the window or the recording discards it. Copy summary first if you want a record."
+      },
+      {
+        "label": "Use these values",
+        "kind": "button",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "Writes every changed value into the Detection form exactly as if you had typed it, through the boxes' own setters: Detect shows \"Detect ●\", the form and the project count as edited, and k_out is kept under k_in. It is ONE step of Edit ▸ Undo, \"Undo Use suggested settings\". Enabled only when something changed and the result is current. Tooltip (verbatim): \"Writes the suggested values into the Detection form, as if you had typed them. Nothing is detected: press Detect to run them. Edit ▸ Undo takes them back.\"",
+        "notes": "It does not run Detect, change a stored table, move a figure or touch the Preprocess chain; the detector box is never moved, so the minimum dwell and merge gap re-seed that a change of detector triggers does not run over what it wrote. Min dwell is written when it changed, that is when Shortest event to keep is not the form's Min dwell, with either detector. For CUSUM the row is always shown, and a row marked same is not written. A value the form cannot hold is refused by name and nothing is written (\"Nothing was changed: …\"). Afterwards the window says \"These values are in the form now. Nothing was detected: press Detect to run them.\""
+      },
+      {
+        "label": "Copy summary",
+        "kind": "button",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "Puts the measurement's own plain-text summary on the clipboard: the detector, the two inputs, the noise level and the seed, a headline, the settings now and suggested, the false events, the planted-event table and the notes, with numbers to three significant digits. Tooltip (verbatim): \"Puts a plain-text summary of this result on the clipboard.\"",
+        "notes": "Greyed out until there is a result. It still works on an out-of-date result and says so on its first line."
+      },
+      {
+        "label": "Close",
+        "kind": "button",
+        "group": "Suggest settings dialog (opened by Suggest settings…)",
+        "what_it_does": "Closes the window. A measurement that is running goes on (Cancel is in the status bar); its answer waits for the next time the window is opened.",
+        "notes": "Closing the window does not change the form."
       },
       {
         "label": "gate banner (top of the panel)",
@@ -2040,17 +2145,17 @@
         "from_crosscheck": true
       },
       {
-        "label": "blockade (down, -1)",
+        "label": "events down (−1)",
         "kind": "combo item",
         "group": "Detection tab > Polarity 'Override' combo",
-        "what_it_does": "Force downward (current-blocking) events, ignoring the measurement.",
+        "what_it_does": "Force events that go down on the trace as drawn (the current falls during an event), ignoring the measurement. On a positive baseline that is a blockade, on a negative baseline an enhancement.",
         "from_crosscheck": true
       },
       {
-        "label": "enhancement (up, +1)",
+        "label": "events up (+1)",
         "kind": "combo item",
         "group": "Detection tab > Polarity 'Override' combo",
-        "what_it_does": "Force upward (current-enhancing) events, ignoring the measurement.",
+        "what_it_does": "Force events that go up on the trace as drawn (the current rises during an event), ignoring the measurement. On a negative baseline that is a blockade, on a positive baseline an enhancement.",
         "from_crosscheck": true
       },
       {
@@ -2743,7 +2848,7 @@
         "label": "amplitude method",
         "kind": "combo",
         "group": "Manual measurement — cursor tool",
-        "what_it_does": "How the in-selection level is defined for the amplitude: median/mean — central level; min/max — the deepest/peak sample; mode — the histogram-peak (flat-blockade) level.",
+        "what_it_does": "How the in-selection level is defined for the amplitude: median/mean — central level; min/max — the lowest / the highest sample of the selection (for an event that goes up, the deepest sample is the highest); mode — the histogram-peak (flat-blockade) level.",
         "notes": "Items in order: median, mean, min, max, mode. Default median. Changing it recomputes the readout immediately. WARNING with min/max: under a subsampled preview the level IS a tail order statistic, so level, amplitude, dI/I₀ and SNR are all blanked to \"—\" rather than reported low — they return the moment you save or zoom in. 'mode' is the most robust to rise/fall shoulders on a flat blockade."
       },
       {
@@ -3802,7 +3907,7 @@
       "Space is not a per-tile toggle: on a mixed selection, if any selected tile is accepted the whole selection becomes rejected.",
       "Under Show = \"Accepted only\" or \"Rejected only\", curating a tile makes it vanish from the grid immediately and re-numbers the pages — the events are fine, they have just left the filter.",
       "With \"Same depth scale\" unchecked, every tile fills its full height whatever its depth, so a 15 pA and a 45 pA event look identical; never judge depth in that mode, only shape.",
-      "With \"Same depth scale\" checked, the scale is the 98th percentile of the detection's depths, so unusually deep events are deliberately clipped at the tile's bottom edge — a flat-bottomed tile means \"deeper than the bulk\", not \"measured this depth\".",
+      "With \"Same depth scale\" checked, the scale is the 98th percentile of the detection's depths, so unusually deep events are deliberately clipped at the tile's far edge — the bottom for events that go down, the top for events that go up (the direction the detection recorded decides) — a trace running flat along that edge means \"deeper than the bulk\", not \"measured this depth\".",
       "The ◀ and ▶ tooltips advertise ← and →, but the arrow keys only move the tile cursor within the page; use PgUp/PgDn, Home/End or the pager buttons to turn pages.",
       "Home means \"first page\" in this window, whereas Home in the main window resets the trace zoom.",
       "Double-click opens the event in Event Inspector; it does not accept/reject it. Show in trace is the explicit trace-navigation action. Check the current status hint for modifier and keyboard gestures.",
@@ -3923,7 +4028,7 @@
         "kind": "checkbox",
         "group": "Top toolbar",
         "what_it_does": "\"Draw every tile against one depth scale for the whole detection, so a deep event looks deeper than a shallow one. Uncheck to scale each tile to itself, which is better for comparing event SHAPE when the depths are similar.\"",
-        "notes": "ON by default. When on, the shared scale is the 98th percentile of the detection's own depths (not the maximum), so one freak deep event cannot flatten the other nine hundred — an outlier simply clips at the bottom edge of its tile. Each tile is still referenced to its OWN open-pore baseline, so a drifting baseline does not push traces off the tile. When off, every tile fills top-to-bottom regardless of depth, which makes a 15 pA and a 45 pA event draw identically — do not judge depth in this mode. Toggling is instant (repaint only, no recompute)."
+        "notes": "ON by default. When on, the shared scale is the 98th percentile of the detection's own depths (not the maximum), so one freak deep event cannot flatten the other nine hundred — an outlier simply clips at the far edge of its tile (the bottom for events that go down, the top for events that go up; the direction the detection recorded decides, and a table that recorded none is drawn as events down). Each tile is still referenced to its OWN open-pore baseline, so a drifting baseline does not push traces off the tile. When off, every tile fills top-to-bottom regardless of depth, which makes a 15 pA and a 45 pA event draw identically — do not judge depth in this mode. Toggling is instant (repaint only, no recompute)."
       },
       {
         "label": "Inspector…",

@@ -1762,10 +1762,26 @@ def frac_depth_note(value: Any) -> str:
         return ""
     if not np.isfinite(v) or v <= FRAC_DEPTH_ENHANCEMENT:
         return ""
+    # BY and TO, one open pore apart: the event's current is (1 + dI/I0) times the open
+    # pore for an event that moves AWAY from zero (the owner's enhancement recordings), so
+    # the current GREW by v open pores to 1 + v of them. The sentence used to print v as the
+    # destination (planted open pore 100 pA, event 336 pA, dI/I0 2.36: "to about 2.36x").
+    # Both are taken from the one rounded value, so the two printed numbers cannot differ
+    # from one open pore by a last-digit rounding.
+    #
+    # THE OTHER READING. The value alone cannot tell an event that moves away from zero from
+    # one that moves TOWARD it and is deeper than the open pore: that one crosses zero and
+    # ends at (v - 1) open pores on the other side (measured: +500 pA to -680 pA is 2.36 and
+    # -1.36), where "grew" is false and, below 2, the magnitude shrank. The second sentence
+    # says so, so the note is true whichever way the event went.
+    grew = round(v, 2)
     return (f"dI/I0 = {v:.4g} is ABOVE 1, so this is not a blockade fraction: the "
-            f"current magnitude GREW during the event, to about {v:.2f}× the open "
-            f"pore. A blockade would be between 0 and 1. Check the polarity and "
-            f"the amplifier's DC offset before quoting this as a blockade depth.")
+            f"current magnitude GREW during the event, by about {grew:.2f}× the open "
+            f"pore, to about {grew + 1:.2f}× it. If the event moved toward zero instead, "
+            f"the current crossed zero and ended at about {grew - 1:.2f}× the open pore on "
+            f"the other side. A blockade would be between 0 and 1. "
+            f"Check the polarity and the amplifier's DC offset before quoting this as "
+            f"a blockade depth.")
 
 
 def frac_depth_flag(value: Any) -> str:

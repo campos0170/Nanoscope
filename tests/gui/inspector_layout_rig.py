@@ -84,7 +84,11 @@ def assert_whole(widget, ancestor=None):
 
 def reveal(window, widget):
     area = owning_scroll(widget)
-    area.ensureWidgetVisible(widget, 0, 0)
+    # ``ensureWidgetVisible`` scrolls the widget's CENTRE point into view, within the margins
+    # given; with margins of 0 a widget at the viewport's edge stays half out of it, and the
+    # whole-widget check below then depends on where the last reveal left the scroll bar. A
+    # vertical margin of half the widget's height (and a pixel) is what "the whole widget".
+    area.ensureWidgetVisible(widget, 0, widget.height() // 2 + 1)
     settle(window)
     assert area.horizontalScrollBar().maximum() == 0
     assert_whole(widget, area.viewport())

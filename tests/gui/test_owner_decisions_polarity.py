@@ -10,10 +10,10 @@ offered no Revert.
 THE RULE NOW (``conditioning_recipes.polarity_differences``):
 
 * a polarity that differs from the one the table's run recorded is a detection setting, as a
-  threshold is: "⚠ Settings changed: polarity auto → blockade", listed on the Details list's
+  threshold is: "⚠ Settings changed: polarity auto → events down", listed on the Details list's
   Thresholds row with Revert, and put back by Revert as one step that Undo takes back;
 * while both the run and the form run the drift stage, the stage names it as before
-  ("baseline drift polarity auto → blockade"), and it is not named twice;
+  ("baseline drift polarity auto → events down"), and it is not named twice;
 * a run that never recorded its polarity is not called changed, drift stage on or off.
 
 Synthetic recordings only, each under ``tmp_path``; the detectors run synchronously through
@@ -134,7 +134,7 @@ def _settle(w: MainWindow) -> cr.ChainStatus:
 
 
 def _blockade(w: MainWindow) -> cr.ChainStatus:
-    """The user's edit: the polarity combo to "blockade (down, -1)", committed as a step."""
+    """The user's edit: the polarity combo to "events down (−1)", committed as a step."""
     w._analysis_panel.detection_panel.polarity_override.setCurrentIndex(BLOCKADE)
     w._on_edit_menu_about_to_show()          # one of the moments that commit an edit
     return _settle(w)
@@ -182,9 +182,9 @@ def test_the_polarity_is_judged_on_its_own_with_the_drift_stage_off():
     status = cr.judge_chain(form, run, module_id=S, detector_label="Schmitt")
     assert status.kind == "differs", status.sentence
     assert status.thresholds_differ
-    assert status.headline == "⚠ Settings changed: polarity auto → blockade"
+    assert status.headline == "⚠ Settings changed: polarity auto → events down"
     assert status.sentence == ("⚠ Settings changed since the Schmitt detection on screen ran: "
-                               "polarity auto → blockade. Revert, or run detection to apply "
+                               "polarity auto → events down. Revert, or run detection to apply "
                                "them.")
     assert status.revert_params == {"polarity": None}
     reverted = dict(form, **status.revert_params)
@@ -195,22 +195,22 @@ def test_the_polarity_is_judged_on_its_own_with_the_drift_stage_off():
     # The Details list's Thresholds row says the same, with Revert as its action.
     verdict = judge_inputs(_made(run), LiveInputs(rate_hz=FS, chain=form, thresholds=form))[4]
     assert (verdict.state, verdict.action) == ("changed", "revert")
-    assert (verdict.was, verdict.now) == ("polarity auto", "polarity blockade")
-    assert verdict.sentence == ("Thresholds: polarity auto → blockade. Revert, or re-run to "
+    assert (verdict.was, verdict.now) == ("polarity auto", "polarity events down")
+    assert verdict.sentence == ("Thresholds: polarity auto → events down. Revert, or re-run to "
                                 "apply them.")
 
 
 def test_with_the_drift_stage_on_the_stage_names_it_once():
     on = _form(detrend_enabled=True)
     status = cr.judge_chain(dict(on, polarity=-1), on, module_id=S, detector_label="Schmitt")
-    assert [d.text for d in status.diffs] == ["baseline drift polarity auto → blockade"]
+    assert [d.text for d in status.diffs] == ["baseline drift polarity auto → events down"]
     assert not status.thresholds_differ, "the drift stage's own wording, as before"
     assert status.revert_params["polarity"] is None
 
     # Turned off with the edit, the stage no longer reads it; the detector still does.
     status = cr.judge_chain(dict(on, detrend_enabled=False, polarity=-1), on, module_id=S)
     assert [d.text for d in status.diffs] == ["baseline drift on → off",
-                                              "polarity auto → blockade"]
+                                              "polarity auto → events down"]
     assert status.thresholds_differ
     assert status.revert_params["polarity"] is None
     assert status.revert_params["detrend_enabled"] is True
@@ -252,7 +252,7 @@ def test_a_polarity_edit_with_the_drift_stage_off_is_named_reverted_and_undone(
 
     status = _blockade(window)
     assert status.kind == "differs", status.sentence
-    assert status.headline == "⚠ Settings changed: polarity auto → blockade"
+    assert status.headline == "⚠ Settings changed: polarity auto → events down"
     assert ap._table.notice_text() == "⚠ Settings changed"
     assert ap._table._notice_actions["revert"].isEnabled()
     assert window._signal_conditioning.revert_button.isEnabled()
@@ -272,7 +272,7 @@ def test_a_polarity_edit_with_the_drift_stage_off_is_named_reverted_and_undone(
     window._act_undo.trigger()
     status = _settle(window)
     assert _polarity(window) == -1, "Undo of the Revert brings the edit back"
-    assert status.headline == "⚠ Settings changed: polarity auto → blockade"
+    assert status.headline == "⚠ Settings changed: polarity auto → events down"
     window._act_redo.trigger()
     assert _settle(window).kind == "match" and _polarity(window) is None
 
@@ -286,7 +286,7 @@ def test_details_names_the_polarity_with_its_revert(window, tmp_path):
     text = _details(window)
 
     assert _row(text, "Thresholds:") == (
-        "• Thresholds: polarity auto → polarity blockade — Revert, or re-run to apply"), text
+        "• Thresholds: polarity auto → polarity events down — Revert, or re-run to apply"), text
     assert _row(text, "Signal chain:") == "• Signal chain: unchanged", text
     assert _row(text, "Open-pore estimator:") == "• Open-pore estimator: unchanged", text
 
@@ -298,7 +298,7 @@ def test_with_the_drift_stage_on_a_polarity_edit_still_reverts(window, tmp_path,
     det = ap.detection_panel
 
     status = _blockade(window)
-    assert [d.text for d in status.diffs] == ["baseline drift polarity auto → blockade"]
+    assert [d.text for d in status.diffs] == ["baseline drift polarity auto → events down"]
     assert ap._table.notice_text() == "⚠ Chain changed"
     assert ap.stages_that_differ() == {"detrend"}
     assert ap.revert_chain_to_shown_detection()
@@ -311,7 +311,7 @@ def test_with_the_drift_stage_on_a_polarity_edit_still_reverts(window, tmp_path,
     window._on_edit_menu_about_to_show()
     status = _settle(window)
     assert [d.text for d in status.diffs] == ["baseline drift on → off",
-                                              "polarity auto → blockade"], status.diffs
+                                              "polarity auto → events down"], status.diffs
     assert ap._table.notice_text() == "⚠ Settings changed"
     menu_answer(SETTINGS)
     ap._table.notice_chip.click()
@@ -373,7 +373,7 @@ def test_a_project_restore_keeps_the_polarity_verdict(window, qtbot, tmp_path, m
         assert ap.current_detection().module_id == S
         assert _polarity(w2) == -1, "the edited form came back"
         status = _settle(w2)
-        assert status.headline == "⚠ Settings changed: polarity auto → blockade", status.sentence
+        assert status.headline == "⚠ Settings changed: polarity auto → events down", status.sentence
         assert ap._table.notice_text() == "⚠ Settings changed"
         menu_answer(SETTINGS)
         ap._table.notice_chip.click()

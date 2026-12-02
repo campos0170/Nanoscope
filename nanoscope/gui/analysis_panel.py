@@ -71,6 +71,7 @@ from ..analysis.conditioning import (
 )
 from ..analysis.conditioning_preview import ConditioningSource
 from ..analysis.conditioning_recipes import (
+    DETREND_METHOD_LABELS,
     STAGE_ENABLE_KEY,
     STAGE_KEYS,
     STAGE_TITLES,
@@ -298,6 +299,29 @@ class _ManualRebuild(NamedTuple):
     channel: int
     contract: ManualContract
     events: EventSet
+
+
+def _failure_sentence(message: str) -> str:
+    """A worker's ``"ValueError: text"`` as a sentence for a person: the exception's name dropped
+    and a full stop at the end."""
+    text = str(message).strip()
+    head, sep, tail = text.partition(": ")
+    if sep and head.isidentifier() and head.endswith(("Error", "Exception")):
+        text = tail.strip()
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+class _SuggestLaunch(NamedTuple):
+    """What a "Suggest settings…" measurement was started for: the recording and channel, what
+    the form and the recording were (`AnalysisPanel._suggest_signature`), the two inputs and
+    whether the second was the user's own, and the form's Min dwell. The answer is judged
+    against it when it lands."""
+
+    target: tuple[str, int]
+    signature: tuple | None
+    asked: tuple[float, float]
+    shortest_changed: bool
+    form_min_dwell_s: float
 
 
 _MODULE_ID = "detect.schmitt"
@@ -1461,6 +1485,20 @@ class AnalysisPanel(QtWidgets.QWidget):
         #: writes ANOTHER table (a copy into Manual): a write makes its table the shown one,
         #: and a copy is not a request to move.
         self._hold_shown: tuple[str, int, str] | None = None
+        #: "Suggest settings…" (see :meth:`_on_suggest_requested`): its window, built on the first
+        #: press; the launch of the job in flight (what the answer is judged against when it lands);
+        #: what the result on screen was measured for (`_suggest_signature`), and what the form
+        #: held once its values were taken; whether a result landed while the window was closed;
+        #: the document the window is about; the write in progress ("Use these values" moves the
+        #: form on purpose); the last refusal sentence said.
+        self._suggest_dialog = None
+        self._suggest_job: _SuggestLaunch | None = None
+        self._suggest_measured_for: tuple | None = None
+        self._suggest_taken_for: tuple | None = None
+        self._suggest_unseen = False
+        self._suggest_doc: str | None = None
+        self._suggest_applying = False
+        self._last_refusal = ""
 
         self._build_ui()
         self._wire_session()
@@ -1468,6 +1506,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._wire_controller()
         self._init_conditioning()
         self._init_form_history()
+        self._init_suggest_settings()
         self._show_empty()
 
     # -- construction ----------------------------------------------------------------------------
@@ -1731,6 +1770,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._detection.sweepRequested.connect(self._on_sweep_requested)
         self._detection.nullControlRequested.connect(self._on_null_requested)
         self._detection.recoveryRequested.connect(self._on_recovery_requested)
+        self._detection.suggestRequested.connect(self._on_suggest_requested)
         self._detection.paramsChanged.connect(self._on_params_changed)
         self._detection.previewFilterToggled.connect(self._on_preview_toggled)
         self._detection.mlDetectRequested.connect(self._on_ml_detect_requested)
@@ -1848,6 +1888,13 @@ class AnalysisPanel(QtWidgets.QWidget):
         # A job the controller REPLACES reports none of the three above (abort() emits nothing),
         # so what this panel recorded about it is forgotten on the controller's own say-so.
         self._controller.replaced.connect(self._on_controller_replaced)
+        # The last sentence a refusal said, from either door (this panel's `runRefused`, the run
+        # gate's `refused`): "Suggest settings" shows the same words in its own window.
+        self.runRefused.connect(self._remember_refusal)
+        self._controller.refused.connect(self._remember_refusal)
+
+    def _remember_refusal(self, sentence: str) -> None:
+        self._last_refusal = str(sentence)
 
     # -- selection -------------------------------------------------------------------------------
     def set_selection(self, doc_id: str, channel: int) -> None:
@@ -4011,7 +4058,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         """A zero-arg callable that builds the study's ``truth.SynthRecording``
         ON THE WORKER THREAD.
 
-        ``detector_measures_polarity`` (the CUSUM Null control): when the form's
+        ``detector_measures_polarity`` (the CUSUM Null control, and Suggest settings for both
+        detectors): when the form's
         polarity is Auto the recording is built with ``polarity=None``, so the detector
         measures the sign on the real run exactly as a Detect run on Auto does, and
         `truth.null_control` holds that sign for the event-free and surrogate runs. Off
@@ -5089,6 +5137,317 @@ class AnalysisPanel(QtWidgets.QWidget):
         if self._controller.run_callable(job, label="recovery_map"):
             self._pending, self._pending_sel = "recovery", self._sel
 
+    # -- Suggest settings (off-thread; measures this recording's own noise, proposes, changes nothing) --
+    #: The refusals, as the sentences the status bar says (``runRefused``) and the window shows.
+    _SUGGEST_NO_SELECTION = "Select a current recording and channel first."
+    #: Suggest settings measures the two detectors the Detection tab offers, as Null control does.
+    _SUGGEST_DETECTORS_ONLY = "Suggest settings works with the Schmitt and CUSUM detectors only."
+    #: ...and only with High-pass off, for BOTH detectors. The false events are counted in the
+    #: direction opposite to the events, and on a high-passed trace the far edge of every real
+    #: event crosses the baseline that way: the count is then of event edges, not of noise, and
+    #: on auto the direction vote itself can come out reversed (the reason CUSUM's Null control
+    #: is refused there, see :meth:`_on_null_requested`). The Schmitt studies run with High-pass
+    #: on because they count on an event-free trace; this measurement cannot.
+    _SUGGEST_NEEDS_HIGHPASS_OFF = (
+        "Suggest settings needs High-pass off: with it on, the far edge of each event also "
+        "crosses the baseline the other way, and this measurement counts its false events on "
+        "that side. Turn High-pass off and measure again.")
+    #: Said among a result's notes when Baseline drift uses the Savitzky-Golay baseline. That
+    #: method's fit is pulled into a deep, long event and leaves the trace on the far side of
+    #: the baseline for as long as its window (0.2 s by default), which the 2 ms the analysis
+    #: leaves out around each deep event does not reach. Measured on synthetic recordings
+    #: (`detector_tuning._Study.false_events`): with 150 events a minute of 1 to 50 ms and 10 to
+    #: 30 sigma the Schmitt suggestion moved from start 5 to start 7; with 100 a minute of 1 to
+    #: 10 ms and 6 to 14 sigma it did not move, and block median, percentile, ASLS, event-masked
+    #: median and robust median did not move it in either. Stricter than needed is the safe
+    #: side, so this is said, not refused (High-pass, which makes the limit unreachable, is).
+    _SUGGEST_SAVGOL_DETREND_NOTE = (
+        f"{STAGE_TITLES['detrend']} is set to “{DETREND_METHOD_LABELS['savgol']}”. Beside a "
+        "deep, long event that method leaves the trace on the far side of the baseline for as "
+        "long as its window, well beyond the 2 ms left out around each deep event, and what "
+        "was found there was counted as false events. The suggestion may therefore be stricter "
+        "than this recording needs; the other Baseline drift methods did not do this in tests "
+        "on synthetic recordings.")
+    _SUGGEST_BUSY = ("A settings suggestion is already being measured. Wait for it to finish, "
+                     "or press Cancel in the status bar.")
+    _SUGGEST_STOPPED = "Measuring stopped before it finished. Nothing was changed."
+    #: The name of the undo step "Use these values" makes (Edit ▸ Undo "Use suggested settings").
+    _SUGGEST_STEP_LABEL = "Use suggested settings"
+
+    def _init_suggest_settings(self) -> None:
+        """What makes a shown suggestion out of date, and the name of "Use these values"' undo
+        step. The moments that count are the ones the un-run mark and the stale chip already
+        listen to: any Detection or Preprocess parameter, the baseline settings, which form is
+        on screen (another recording or table), the recording's calibration and time base."""
+        for signal in (self._detection.paramsChanged, self._baseline.paramsChanged,
+                       self.formArrived, self._session.calibrationChanged,
+                       self._session.sampleRateChanged):
+            signal.connect(self._refresh_suggest_dialog)
+        self._detection.suggestionApplied.connect(
+            lambda _keys: self._name_form_step(self._SUGGEST_STEP_LABEL))
+
+    def _suggest_refusal(self, params: Mapping[str, Any], shortest_s: float | None = None) -> str:
+        """The sentence that refuses a settings suggestion on ``params`` now, or ``""``.
+
+        Said once through ``runRefused`` (the studies' channel: the status bar) and returned,
+        so the window can show the same words. Nothing has started when this says no. The
+        reference mode, the detector and High-pass are the three studies' own rules
+        (:meth:`_refuse_reference_surrogate`, :meth:`_on_null_requested`); the run gate is the
+        same ``_gate_for`` Detect asks, and a batch or another analysis holding the analysis
+        domain is refused by the controller when the job is submitted
+        (:meth:`_on_suggest_measure`)."""
+        def refuse(sentence: str) -> str:
+            self.runRefused.emit(sentence)
+            return sentence
+
+        if self._sel is None:
+            return refuse(self._SUGGEST_NO_SELECTION)
+        runnable, reason = self._gate_for(*self._sel)
+        if not runnable:
+            return refuse(reason)
+        self._last_refusal = ""
+        if self._refuse_reference_surrogate(params):     # says its own sentence
+            return self._last_refusal
+        module_id = str(params.get("detector") or _MODULE_ID)
+        if module_id not in (_MODULE_ID, _CUSUM_MODULE_ID):
+            return refuse(self._SUGGEST_DETECTORS_ONLY)
+        if params.get("hp_enabled"):
+            return refuse(self._SUGGEST_NEEDS_HIGHPASS_OFF)
+        if shortest_s is not None:
+            problem = self.dwell_interval_problem(
+                {"min_dwell_s": shortest_s, "max_dwell_s": params.get("max_dwell_s")})
+            if problem:
+                return refuse(f"Suggest settings refused — {problem}")
+        return ""
+
+    def _on_suggest_requested(self, params: dict[str, Any]) -> None:
+        """The Detection tab's "Suggest settings…": open its window. Nothing is measured until
+        Measure, and the same refusals are asked again then (the form can move meanwhile).
+
+        ``params`` is `DetectionPanel.surrogate_params()`, as Null control gets it."""
+        if self._suggest_refusal(params):
+            return
+        from .suggest_settings_dialog import MEASURING, SuggestSettingsDialog
+
+        dialog = self._suggest_dialog
+        if dialog is None:
+            dialog = self._suggest_dialog = SuggestSettingsDialog(self)
+            dialog.measureRequested.connect(self._on_suggest_measure)
+            dialog.useRequested.connect(self._on_suggest_use)
+        # A new opening starts clean; one that is still on screen, still measuring, or holds
+        # an answer that landed while it was closed is shown as it is.
+        fresh = not (dialog.isVisible() or dialog.state() == MEASURING or self._suggest_unseen)
+        dialog.set_context(**self._suggest_context(params), fresh=fresh)
+        self._suggest_doc = self._sel[0]
+        self._suggest_unseen = False
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        self._refresh_suggest_dialog()
+
+    def _suggest_context(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        """What the window says it is about: the detector, the recording and channel, and the
+        form's Min dwell (what "Shortest event to keep" starts at)."""
+        doc_id, channel = self._sel
+        doc = self._session.document(doc_id)
+        return {"detector": detector_name(str(params.get("detector") or _MODULE_ID)),
+                "recording": f"{doc.display_name} · {doc.meta.channels[channel].name}",
+                "form_min_dwell_s": float(params.get("min_dwell_s") or 0.0)}
+
+    def _suggest_signature(self) -> tuple | None:
+        """Everything a measurement depends on, to compare for equality: the recording and
+        channel, its calibration and sample rate, the Detection form narrowed to the selected
+        detector (the Preprocess chain, the thresholds, the dwell and merge limits, polarity) and
+        the baseline settings. The window's own two inputs are not part of it. None with no
+        recording."""
+        if self._sel is None or not self._session.has_document(self._sel[0]):
+            return None
+        doc_id, channel = self._sel
+        params = {**self._detection.surrogate_params(), **self._baseline.params()}
+        params.pop("baseline_param_source", None)    # who chose the windows, not what they are
+        return (self._sel,
+                tuple(self._session.calibration(doc_id, channel).fingerprint()),
+                float(self._session.document(doc_id).meta.sample_rate_hz or 0.0),
+                tuple(sorted((str(k), repr(v)) for k, v in params.items())))
+
+    def _refresh_suggest_dialog(self, *_args) -> None:
+        """The form, the recording or the chain moved: a result on screen is for settings that
+        are no longer there ("Out of date"), a window with no result follows the form (detector
+        name, recording, Min dwell), and a recording that is gone takes the window with it."""
+        dialog = self._suggest_dialog
+        if dialog is None or self._suggest_applying:
+            return
+        if self._sel is None or not self._session.has_document(self._sel[0]):
+            self._close_suggest_dialog()
+            return
+        from .suggest_settings_dialog import IDLE, RESULT
+
+        # The window keeps the title and recording line of a result or a run it shows, and
+        # follows the form (Min dwell) in every state.
+        dialog.set_context(**self._suggest_context(self._detection.surrogate_params()))
+        if dialog.state() == IDLE:
+            self._suggest_doc = self._sel[0]
+        elif dialog.state() == RESULT and self._suggest_measured_for is not None:
+            # What the form is NOW against what the result was measured for, and against what
+            # the form held once the values were taken: out of date only while it is neither
+            # (an Undo of "Use these values" puts the form back where the result is current).
+            now = self._suggest_signature()
+            if now == self._suggest_measured_for:
+                dialog.mark_current()
+            elif now == self._suggest_taken_for:
+                if not dialog.is_taken():
+                    dialog.mark_taken()
+            else:
+                dialog.mark_out_of_date()
+
+    def _close_suggest_dialog(self) -> None:
+        """Close the window and forget what it showed (its recording closed or none is selected)."""
+        dialog = self._suggest_dialog
+        self._suggest_measured_for = self._suggest_taken_for = None
+        self._suggest_unseen = False
+        self._suggest_doc = None
+        if dialog is not None:
+            dialog.close()
+            dialog.reset()
+
+    def _on_suggest_measure(self, false_per_min: float, shortest_s: float,
+                            shortest_changed: bool) -> None:
+        """The window's Measure: refuse in a sentence, or start the job through the controller.
+
+        The recording is built ON THE WORKER from the same conditioned trace the studies use
+        (:meth:`_surrogate_builder`). The direction is the user's override when there is one. On
+        Auto the recording is handed over with none, for both detectors, and the analysis has
+        the selected detector measure it on the real trace and holds it, as CUSUM's Null control
+        does: `derive_polarity`, which the Schmitt studies vote with, finds no evidence on a
+        recording whose slow drift is as large as its events and then answers "up" whichever
+        way they run.
+        ``detect_kwargs`` are what a Detect run hands the detector for this form (the Baseline
+        panel's windows as one `BaselineConfig`, resolved on the worker; ``None`` for a limit
+        that is off, as a run passes it), without the direction and the conditioning keys.
+
+        The seed follows what is measured (the recording's bytes, the whole form, the two
+        inputs), so pressing Measure again on the same things gives the same answer."""
+        dialog = self._suggest_dialog
+        if dialog is None:
+            return
+        if self._pending == "suggest":
+            self.runRefused.emit(self._SUGGEST_BUSY)
+            return
+        params = {**self._detection.surrogate_params(), **self._baseline.params()}
+        refused = self._suggest_refusal(params, shortest_s)
+        if refused:
+            dialog.say(refused)         # nothing started: a result on show stays on show
+            return
+        module_id = str(params.get("detector") or _MODULE_ID)
+        form_min_dwell_s = float(params.get("min_dwell_s") or 0.0)
+        build = self._surrogate_builder(
+            params, detector_measures_polarity=params.get("polarity") is None)
+        kw = {k: v for k, v in detector_kwargs(params, module_id).items() if k != "polarity"}
+        # The kwargs keep the FORM's Min dwell: "Now" is measured with exactly the form, and the
+        # analysis measures every candidate with the shortest event asked for and reports Min
+        # dwell as one of the suggested settings when the two differ (both detectors). A value
+        # typed here that equals the form's is not a change.
+        shortest_changed = bool(shortest_changed) and abs(float(shortest_s) - form_min_dwell_s) > 1e-12
+        seed = self._null_seed(self._sel, {**params, "_suggest_false_per_min": float(false_per_min),
+                                           "_suggest_shortest_dwell_s": float(shortest_s)})
+        launch = _SuggestLaunch(self._sel, self._suggest_signature(),
+                                (float(false_per_min), float(shortest_s)), bool(shortest_changed),
+                                form_min_dwell_s)
+        # What the analysis cannot know (it is handed the conditioned trace, not the chain):
+        # said with its own notes, so the window and the copied summary both carry it.
+        chain_notes = ((self._SUGGEST_SAVGOL_DETREND_NOTE,)
+                       if params.get("detrend_enabled") and params.get("detrend_method") == "savgol"
+                       else ())
+
+        def job(report):
+            from dataclasses import replace
+
+            from ..analysis import detector_tuning as tuning
+
+            detect_kwargs = {**kw, "baseline_config": baseline_config_from_params(params)[0]}
+            # On Auto the recording goes over with NO direction and the analysis lets the
+            # selected detector measure it on the real trace, as a Detect run on Auto does,
+            # then holds it (`detector_tuning`, "WHICH WAY THE EVENTS RUN").
+            rec = build()
+
+            def progress(fraction: float, message: str = "") -> None:
+                report(min(1.0, max(0.0, float(fraction))), str(message))
+
+            request = tuning.TuningRequest(
+                module_id=module_id, detect_kwargs=detect_kwargs,
+                target_false_per_min=float(false_per_min),
+                shortest_dwell_s=float(shortest_s), seed=int(seed))
+            suggestion = tuning.suggest_settings(rec, request, progress=progress)
+            if chain_notes:
+                suggestion = replace(suggestion, notes=(*suggestion.notes, *chain_notes))
+            return suggestion
+
+        self._suggest_job = launch
+        self._last_refusal = ""
+        if self._controller.run_callable(job, label="suggest_settings", wants_progress=True):
+            self._pending, self._pending_sel = "suggest", self._sel
+            self._suggest_measured_for = self._suggest_taken_for = None
+            # What the window will say this run is about: the recording and detector measured.
+            dialog.set_context(**self._suggest_context(params))
+            self._suggest_doc = self._sel[0]
+            dialog.begin_measuring()
+        else:
+            # The run gate said no (a batch or another analysis holds it) and said so itself.
+            self._suggest_job = None
+            dialog.say(self._last_refusal or
+                       "The measurement could not start. Nothing was changed.")
+
+    def _finish_suggest(self, obj: object, target: tuple[str, int] | None) -> None:
+        """The job's answer: into the window, judged against the form as it is NOW (the user
+        can have moved on while it measured)."""
+        launch, self._suggest_job = self._suggest_job, None
+        dialog = self._suggest_dialog
+        if launch is None or dialog is None or target is None or target != launch.target:
+            return      # its recording was closed, or the window is gone: nothing to show it in
+        from ..analysis.detector_tuning import SettingsSuggestion
+
+        if not isinstance(obj, SettingsSuggestion):
+            dialog.show_problem("The measurement did not return a result. Nothing was changed.")
+            return
+        dialog.show_result(obj, asked=launch.asked, shortest_changed=launch.shortest_changed,
+                           form_min_dwell_s=launch.form_min_dwell_s)
+        self._suggest_measured_for, self._suggest_taken_for = launch.signature, None
+        self._refresh_suggest_dialog()
+        if not dialog.isVisible():
+            self._suggest_unseen = True
+            self.statusMessage.emit(
+                "Suggest settings has finished. Open Suggest settings… to read it.")
+
+    def _suggest_stopped(self, sentence: str) -> None:
+        """A measurement ended with no answer (cancelled, replaced, failed): the window is
+        usable again and says so."""
+        self._suggest_job = None
+        if self._suggest_dialog is not None:
+            self._suggest_dialog.show_problem(sentence)
+
+    def _on_suggest_use(self, values: dict[str, float]) -> None:
+        """The window's Use these values: write them into the Detection form as a typed edit
+        would, and nothing else (`DetectionPanel.apply_suggested_settings`). The form moves
+        on purpose here, so the window is told that rather than left to judge its own result
+        out of date."""
+        dialog = self._suggest_dialog
+        if dialog is None:
+            return
+        self._suggest_applying = True
+        try:
+            self._detection.apply_suggested_settings(values)
+        except ValueError as exc:
+            sentence = f"Nothing was changed: {exc}"
+            self.runRefused.emit(sentence)
+            dialog.say(sentence)
+            return
+        finally:
+            self._suggest_applying = False
+        self._suggest_taken_for = self._suggest_signature()   # the result stands for this form too
+        dialog.mark_taken()
+        self.statusMessage.emit("The suggested settings are in the form. Nothing was detected: "
+                                "press Detect to run them.")
+
     def _announce_discarded(self, res: AnalysisResult) -> None:
         """Say that an answer arrived for a recording that is no longer there.
 
@@ -5240,6 +5599,9 @@ class AnalysisPanel(QtWidgets.QWidget):
                     # kept and the efficiency box stays grey. Said, like the hidden
                     # Null control result above, or the click reads as ignored.
                     self.statusMessage.emit(self._RECOVERY_LANDED_ELSEWHERE)
+        elif pending == "suggest":
+            # Into its window, not into the project: a suggestion is read and taken or not.
+            self._finish_suggest(obj, target)
 
     #: What the last install carried over from the table it replaced (tests and the batch
     #: summary read it); ``None`` when nothing was carried.
@@ -5309,6 +5671,10 @@ class AnalysisPanel(QtWidgets.QWidget):
         failed_target = self._pending_sel
         self._pending = None   # MainWindow shows the message box
         self._pending_sel = None
+        if pending == "suggest":
+            # The window says it too: the box MainWindow raises is modal and goes away.
+            self._suggest_stopped(f"Measuring failed: {_failure_sentence(_msg)} "
+                                  "Nothing was changed.")
         if pending == "distribution_fits":
             self._fit_job = None
             self._stats.set_fit_busy(False)
@@ -5422,6 +5788,10 @@ class AnalysisPanel(QtWidgets.QWidget):
         if self._pending == "distribution_fits":
             self._stats.set_fit_busy(False)
             self._stats.set_fit_text("Fitting cancelled. Previous fits are unchanged.")
+        if self._pending == "suggest":
+            # Cancelled, or replaced by another analysis: no answer is coming, and the
+            # window must not go on saying "Measuring…".
+            self._suggest_stopped(self._SUGGEST_STOPPED)
         self._fit_job = None
         self._pending = None
         self._pending_sel = None
@@ -9558,6 +9928,13 @@ class AnalysisPanel(QtWidgets.QWidget):
                       self._form_drafts, self._draft_defaulted):
             for key in [k for k in store if k[0] == doc_id]:
                 del store[key]
+        # ...and the Suggest settings window that is about it: a suggestion for a recording
+        # that is gone has nothing to be taken on. A measurement still running for it lands
+        # on nothing (`_finish_suggest` finds no launch).
+        if self._suggest_doc == doc_id:
+            self._close_suggest_dialog()
+        if self._suggest_job is not None and self._suggest_job.target[0] == doc_id:
+            self._suggest_job = None
         # ...and the hand-made-event machinery keyed on this load: the table choice (above), the
         # Manual contracts built on its signal, the open-pore taus, the float32 raw copy.
         for cache in (self._manual_contracts,):

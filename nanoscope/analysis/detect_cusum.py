@@ -98,6 +98,7 @@ from .detect import (
     _validate_detection_timing,
     _unmeasurable_noise_message,
     detect_polarity,
+    forced_polarity_warning,
     gap_window_samples,
     group_starts_by_gap,
     split_low_occupancy_groups,
@@ -839,6 +840,10 @@ def detect_events_cusum(
             "polarity is undetermined (no coherent excursions above threshold); "
             f"proceeding with polarity={polarity:+d}."
         )
+    elif polarity_source == "provided":
+        # The user's own instruction is not second-guessed, except against a direction the
+        # data votes for decisively (the same sentence `detect_events` writes).
+        polarity_warning = forced_polarity_warning(evidence, polarity)
     elif polarity_source == "measured" and evidence.get("decided_by") == "coherent_samples":
         polarity_warning = (
             f"polarity run vote was ambiguous ({evidence['n_down_runs']} down / "

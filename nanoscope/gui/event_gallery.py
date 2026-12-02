@@ -323,6 +323,18 @@ def _fmt_dwell(dwell_s: float) -> str:
     return f"{dwell_s * 1000.:.3g}ms"
 
 
+def _recorded_polarity(provenance: Any) -> int | None:
+    """The direction a detection recorded for its events: ``-1`` (down), ``+1`` (up), or
+    ``None`` when it recorded none (a legacy or hand-built table) or a value that is not a
+    direction. Read the way the Event inspector reads it -- ``provenance['polarity']``, valid
+    only as -1 or +1 -- and never guessed from the rows: a table with no recorded direction
+    keeps the window events down always had (see :meth:`EventGalleryWindow._tile_scale`)."""
+    try:
+        value = provenance.get("polarity")
+        return int(value) if value in (-1, 1) else None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
 
 # =================================================================================================
 # THE DERIVED HALF OF ``accepted`` -- what a curation action has no standing over
@@ -1588,6 +1600,12 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         #: comparing events, and a per-tile scale makes every event look the same depth.
         self._shared_scale = True
         self._shared_span_cache: float | None = None
+        #: The direction the detection on screen recorded for its events (-1 down, +1 up), or
+        #: ``None`` when it recorded none: the shared scale gives the events' own side of the
+        #: tile the room (see :meth:`_tile_scale`). Re-read from the provenance on every
+        #: :meth:`set_events` and dropped by :meth:`clear`; a re-read of the same frame
+        #: (:meth:`refresh`) keeps it, as it is the same detection.
+        self._polarity: int | None = None
         #: The tiles the LAST selection could not be kept whole through a frame edit, by
         #: event_id — because a curation write (this window's or another surface's) moved
         #: them out of the filter's subset, onto another page, or off a re-cut representative
@@ -2235,6 +2253,10 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
                    keep_place: bool = False, quiet: bool = False) -> None:
         """Install the CURRENT detection's shared frame (a reference, never a copy).
 
+        ``provenance`` is that detection's. Only its recorded ``polarity`` is read, to turn the
+        shared depth scale over for events that go up (:meth:`_tile_scale`); a re-feed without
+        it, like a table that recorded none, draws the window events down have always had.
+
         ``keep_place`` is MainWindow saying this re-feed edits the table on screen (an undo or
         redo, a hand-made add, a Delete). When the new frame holds the very same events, or
         those and more, or those less some (``can_keep_place``: each kept ``event_id`` at its
@@ -2289,6 +2311,10 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         self._doc_id = doc_id
         self._channel = channel
         self._module_id = module_id
+        # Only the direction is read from the provenance: the shared scale turns its window
+        # over for events that go UP (see :meth:`_tile_scale`). A different frame is a
+        # different detection, so no provenance means no recorded direction.
+        self._polarity = _recorded_polarity(provenance)
         self._df = events_df if (events_df is not None and len(events_df)) else None
         # A FRAME ARRIVED. Even an empty one: a detection ran here, and the status line has
         # to be able to say so rather than deny the run (see :attr:`_ran_empty`).
@@ -2368,6 +2394,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
 
     def clear(self) -> None:
         self._doc_id = self._channel = self._df = self._module_id = None
+        self._polarity = None
         # The detection went away; there is no run left to report the emptiness OF.
         self._ran_empty = False
         self._envelopes.set_target(None, None)
@@ -2990,8 +3017,9 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         of identical tiles and the surface could not answer the question it was sorted to
         answer. Under the default SHARED scale every tile is drawn against one depth span
         for the whole detection, referenced to its OWN baseline so a drifting open pore does
-        not shift the trace off the tile: deep events look deep, marginal ones look
-        marginal, and the grid can be read down a column.
+        not shift the trace off the tile, and with the room on the side the events go to
+        (down or up, as the table recorded it; :meth:`_tile_scale`): deep events look deep,
+        marginal ones look marginal, and the grid can be read down a column.
 
         Per-tile scaling stays available (it is the better choice for judging SHAPE when
         depths are similar), which is why the span is applied here and not baked into the
@@ -3022,15 +3050,29 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         necessary -- a CUSUM level normalised against a second, separately-derived scale is
         a line that sits a few pixels off the trace it annotates, which at tile size is the
         difference between "this is the fitted level" and "this is some other line".
+
+        THE SHARED WINDOW FOLLOWS THE DIRECTION OF THE EVENTS. It is the whole span on the
+        side the events go to and a quarter of it on the other, for open-pore noise:
+        ``[baseline - span, baseline + 0.25 * span]`` when the table recorded polarity -1
+        (events down), and the mirror image ``[baseline - 0.25 * span, baseline + span]`` for
+        +1. It used to be the first for every table, so an event that goes UP left the tile
+        through the top rim: measured on 73 events, 53 of 73 tiles were clipped for events up
+        against none for events down, a 60 pA and a 300 pA event drew alike, and every level
+        bar above the window was dropped. A table that recorded no polarity keeps the first
+        window. The own-scale branch below reads the data alone and has no direction.
         """
+        up = self._polarity == 1
         if self._shared_scale:
             top = float(r["baseline_pA"])
             if not np.isfinite(top):
-                top = float(np.max(hi))
+                # No usable open pore on this row: the extreme the events start FROM, which
+                # is the window's highest sample for events down and its lowest for up.
+                top = float(np.min(lo)) if up else float(np.max(hi))
             span = self._shared_span()
-            # Half a span of headroom above the baseline, so open-pore noise (and any
-            # upward excursion) has somewhere to go instead of being clipped to the rim.
-            top = top + 0.25 * span
+            # A quarter of a span of headroom on the side the events do NOT go to, so
+            # open-pore noise has somewhere to go instead of being clipped to the rim, and
+            # the whole span on the side they do.
+            top = top + (span if up else 0.25 * span)
             full = 1.25 * span
         else:
             top = float(np.max(hi))

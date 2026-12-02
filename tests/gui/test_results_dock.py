@@ -253,11 +253,15 @@ def test_no_new_sibling_import():
     # ...and advisory_text (2026-11-11): the pure helper that cuts an advisory to its headline for
     # the toolbar link's tooltip. A widgetless, gui-free leaf on test_measure_navigation's
     # allow-list of non-panel modules, whose own guard proves both.
+    # ...and suggest_settings_dialog (2026-12-01): the "Suggest settings…" window, which this
+    # panel builds and owns exactly as it owns open_pore_preview's dialog. It is a child of
+    # this panel, not a sibling panel: it reaches only time_controls (pinned in
+    # test_suggest_settings) and is built here because panels.py may not import it.
     assert _gui_modules_reached(AP) == {
         "advisory_text", "analysis_worker", "baseline_panel", "baseline_view_worker",
         "baseline_workspace", "categorical", "export_paths", "hand_row_preview",
         "inspector_widgets", "measure_panel", "merge_panel", "open_pore_preview", "overlays",
-        "panels", "trace_view"}
+        "panels", "suggest_settings_dialog", "trace_view"}
     import inspect
 
     import nanoscope.gui.baseline_view_worker as bvw

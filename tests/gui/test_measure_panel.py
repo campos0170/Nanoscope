@@ -162,6 +162,47 @@ def test_amplitude_method_changes_amplitude(window, tmp_path):
     assert "pA" in mp.readout_value("amplitude")
 
 
+def _mirror_trace(case: str) -> np.ndarray:
+    """ONE 30 pA square with a 20-sample spike 12 pA deeper, in the four mirror cases:
+    A positive baseline, events down; B positive, up; C negative, up; D negative, down."""
+    rng = np.random.default_rng(1)
+    s = rng.normal(0.0, 1.5, N)
+    s[_BLOCKADE[0]:_BLOCKADE[1]] -= 30.0
+    s[50_000:50_020] -= 12.0
+    x = {"A": 100.0 + s, "B": 100.0 - s, "C": -100.0 - s, "D": -100.0 + s}[case]
+    return np.ascontiguousarray(x, dtype=np.float32)
+
+
+@pytest.mark.parametrize("case, goes_up", [("A", False), ("B", True), ("C", True), ("D", False)])
+def test_the_min_max_tooltip_is_true_for_events_that_go_up_and_down(window, tmp_path, case, goes_up):
+    """The tooltip said min/max are "the deepest/peak sample". The level is the raw minimum or
+    maximum of the selection, so the deepest sample is the MINIMUM for an event that goes down
+    and the MAXIMUM for one that goes up (measured on a 150 pA event with a brief deeper spike:
+    amplitude 183.5 pA by "min" and 131.7 by "max" going down, 133.0 and 184.5 going up). The
+    names and the numbers are unchanged; the words now say what each method takes, and what the
+    deepest sample is, either way."""
+    x = _mirror_trace(case)
+    doc_id, _ch = _install(window, _doc(tmp_path, x, name=f"mirror_{case}.dat"))
+    mp = _enable_measure(window, doc_id, *_BLOCKADE)
+    selection = x[_BLOCKADE[0]:_BLOCKADE[1]]
+    amplitude, level = {}, {}
+    for method in ("min", "max"):
+        mp.set_method(method)
+        measured = mp.current_measurement()
+        amplitude[method], level[method] = measured["amplitude"], measured["level"]
+    # The method names and the numbers: "min" is the lowest sample and "max" the highest.
+    assert level["min"] == pytest.approx(float(selection.min()), abs=1e-3)
+    assert level["max"] == pytest.approx(float(selection.max()), abs=1e-3)
+    # The deepest sample (the larger amplitude) is the highest one for events that go up.
+    assert max(amplitude, key=amplitude.get) == ("max" if goes_up else "min")
+    assert amplitude["max" if goes_up else "min"] == pytest.approx(44.8, abs=2.5)   # 42 + the spike's noise
+
+    tip = mp._method_combo.toolTip()
+    assert "min/max — the lowest / the highest sample of the selection" in tip
+    assert "for an event that goes up, the deepest sample is the highest" in tip
+    assert "deepest/peak" not in tip
+
+
 # ================================================================================================
 # the saved table + CSV
 # ================================================================================================
