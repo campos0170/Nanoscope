@@ -115,6 +115,9 @@ __all__ = [
     "preprocess_params_from_provenance",
     "detection_params_from_provenance",
     "DETECT_PARAM_KEYS",
+    "CUSUM_EDGE_DEFAULTS",
+    "CUSUM_EDGES_CHOICES",
+    "CUSUM_EDGES_LABELS",
     "detection_signal",
     "detection_signal_key",
     "any_preprocess_enabled",
@@ -150,6 +153,7 @@ __all__ = [
     "report_fit_problem",
     "NO_TMIN_WARNING",
     "detector_kwargs",
+    "omit_default_cusum_edge_settings",
     "opposite_direction_warning",
     "raises_opposite_direction_advisory",
     "OPPOSITE_ADVISORY_MIN",
@@ -757,9 +761,26 @@ DETECT_PARAM_KEYS = (
 # value carried across would be meaningless (k_in=5.0 as a CUSUM drift detects
 # nothing; cusum_h=28 as an enter threshold detects nothing).
 DETECT_CUSUM_PARAM_KEYS = (
-    "polarity", "cusum_k", "cusum_h", "min_dwell_s", "max_dwell_s", "merge_gap_s",
+    "polarity", "cusum_k", "cusum_h", "cusum_edges", "cusum_rejoin",
+    "min_dwell_s", "max_dwell_s", "merge_gap_s",
     "filter_cutoff_hz", "filter_order", "filter_kind",
 )
+
+#: What the two CUSUM settings that move an event's edges are when nobody has chosen:
+#: ``cusum_edges`` puts the start and the end of each event, ``cusum_rejoin`` keeps a
+#: blockade that steps to a shallower level as one event. ``"classic"`` and ``False`` are
+#: the detector as it was calibrated, and a run made without either key IS a classic,
+#: no-rejoin run -- which is why an ABSENT key means the default for these two (an older
+#: threshold that is absent is not second-guessed with a default, these are).
+CUSUM_EDGE_DEFAULTS: dict[str, Any] = {"cusum_edges": "classic", "cusum_rejoin": False}
+#: The values ``cusum_edges`` takes, in the order the Detection form lists them, with the
+#: words the form (and every sentence that names a difference) calls each.
+CUSUM_EDGES_LABELS: dict[str, str] = {
+    "classic": "Classic",
+    "half_level": "Half level",
+    "half_own": "Half own depth",
+}
+CUSUM_EDGES_CHOICES: tuple[str, ...] = tuple(CUSUM_EDGES_LABELS)
 
 #: The keys that belong to ONE detector and must never reach the other one. PUBLIC:
 #: the GUI needs it too -- the three Schmitt-only surrogate studies (sweep / null /
@@ -774,7 +795,7 @@ DETECT_CUSUM_PARAM_KEYS = (
 #: MODULE ID so a third detector cannot be added without declaring its own private keys.
 DETECTOR_PRIVATE_KEYS: dict[str, frozenset[str]] = {
     "detect.schmitt": frozenset({"k_in", "k_out", "noise_policy", "noise_window_s"}),
-    "detect.cusum": frozenset({"cusum_k", "cusum_h"}),
+    "detect.cusum": frozenset({"cusum_k", "cusum_h", "cusum_edges", "cusum_rejoin"}),
 }
 
 
@@ -979,16 +1000,49 @@ def _detect_kwargs(
     CUSUM run would hand ``k_in``/``k_out`` to `detect_events_cusum` and die on
     ``unexpected keyword argument 'k_in'`` -- the same failure the ``baseline_``
     namespace rule was written for, one detector later.
+
+    The CUSUM edge settings follow the same rule as the thresholds (``cusum_edges`` and
+    ``cusum_rejoin`` are CUSUM's private keys, so Schmitt never receives them) and one
+    more: at their DEFAULTS they are left out (`omit_default_cusum_edge_settings`).
     """
     foreign = frozenset().union(
         *(v for k, v in DETECTOR_PRIVATE_KEYS.items() if k != module_id)
     )
-    return {
+    return omit_default_cusum_edge_settings({
         k: v
         for k, v in params.items()
         if not k.startswith("_") and k not in _CONSUMED_PARAM_KEYS
         and k not in foreign
         and not k.startswith(_BASELINE_NAMESPACE)
+    })
+
+
+def omit_default_cusum_edge_settings(params: Mapping[str, Any]) -> dict[str, Any]:
+    """``params`` without ``cusum_edges="classic"`` and ``cusum_rejoin=False`` -- the two
+    CUSUM edge settings spelled at the value they have when nobody has chosen.
+
+    The Detection form always carries both (so a saved form restores whole), and a classic,
+    no-rejoin run is exactly the call the detector made before they existed. Leaving them
+    out keeps that call, and everything derived from it, what it was: what a Detect run,
+    the high-pass path, Batch detect, Null control and Suggest settings hand the detector
+    (`_detect_kwargs`), and the Null control seed (a hash of the whole form, which must not
+    move for a form that never touched them). The detector's own default is then the one
+    place that says what "classic" does. A value that is NOT the default, including one
+    nothing recognises, stays in: the engine owns the choices and refuses a bad one.
+
+    The settings RECORDED with a table leave the defaults out the same way
+    (`_resolve_run_baseline`), for both detectors: every reader of a stored run takes an
+    absent one as the default, and a build from before the settings existed hands a stored
+    run to its detector whole when the user presses Re-run, where an unknown keyword is an
+    error. A table made at the defaults therefore records exactly the keys it always did.
+    A value that is not the default IS recorded, with the Trigger's tables too (the form held
+    it, and `_made_from_form_on_screen` compares the whole form): such a table is one an
+    earlier build refuses to re-run, which for CUSUM is also the honest answer.
+    """
+    return {
+        k: v for k, v in params.items()
+        if not (k in CUSUM_EDGE_DEFAULTS and type(v) is type(CUSUM_EDGE_DEFAULTS[k])
+                and v == CUSUM_EDGE_DEFAULTS[k])
     }
 
 
@@ -1484,7 +1538,12 @@ def _resolve_run_baseline(
     from .reference_context import validate_open_pore_context
     validate_open_pore_context(params, units=units, module_id=module_id)
     source = resolve_param_source(params, target, source)
-    record = {k: v for k, v in params.items() if k != BATCH_SCOPE_KEY}
+    # The two CUSUM edge settings are recorded only where they are NOT their defaults
+    # (`omit_default_cusum_edge_settings`): every reader of a stored run takes an absent
+    # one as the default, and a build from before they existed replays a stored run whole
+    # ("Re-run"), so a table made at the defaults stays one it can re-run.
+    record = omit_default_cusum_edge_settings(
+        {k: v for k, v in params.items() if k != BATCH_SCOPE_KEY})
     if "baseline_param_source" in record or BATCH_SCOPE_KEY in params:
         record["baseline_param_source"] = source
     return cfg, source, record

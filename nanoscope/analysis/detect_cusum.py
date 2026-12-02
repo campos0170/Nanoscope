@@ -22,6 +22,10 @@ a state-dependent recovery test:
   whole as long as its steps stay within ``k`` of the frozen level. What it does NOT
   do is track: a step that drops more than ``k`` below the frozen level reads as a
   recovery and ends the event -- see the note in `cusum_onset_recovery_regions`.
+  Two opt-in settings, ``cusum_rejoin`` (keeps such a stepped event whole) and
+  ``cusum_edges`` (where each region's first and last sample are placed), change
+  that; both are off by default, and with both off this module is the algorithm
+  described here, sample for sample.
 * then **fixed temporal merging** and **minimum-duration filtering**, in that order.
 
 Provenance stamps ``detector = "cusum_sequential"``. The Schmitt path stamps
@@ -118,7 +122,10 @@ __all__ = [
     "detect_events_cusum",
     "cusum_onset_recovery_regions",
     "CusumRegions",
+    "CUSUM_EDGES",
     "CUSUM_LEVEL_FLOOR_OFFSET",
+    "END_RULES",
+    "START_RULES",
     "DEFAULT_CUSUM_K",
     "DEFAULT_CUSUM_H",
     "DEFAULT_CUSUM_MERGE_GAP_S",
@@ -185,6 +192,69 @@ DEFAULT_CUSUM_MIN_DWELL_S = 1e-3
 #: above; WHY 0.25 rather than 0.1 or 0.5 is not recorded anywhere and is not
 #: reconstructible -- see ``PARAMETER_NOTES``.
 CUSUM_LEVEL_FLOOR_OFFSET = 0.25
+
+#: The rules for WHERE a region ENDS once the recovery test has fired. Every one of them
+#: leaves the onset, the frozen level, the recovery decision and the sample the next scan
+#: starts at exactly as they are, so the same firings are found whichever is chosen; only
+#: the region's last sample moves, never earlier than Page's estimate and never past the
+#: recovery crossing.
+#:
+#: * ``"page"`` -- the detector as specified and as shipped: Page's estimate for the
+#:   recovery test, the last sample at which its statistic sat at zero.
+#: * ``"half_level"`` -- Page's estimate, unless the trace is still beyond HALF the frozen
+#:   level two or more samples after it. Then the end is the best single step from the
+#:   event back to the open pore, judged against half the frozen level and searched
+#:   between Page's estimate and the recovery crossing -- in practice the last sample
+#:   still beyond half the frozen level. A one-sample difference (what a band-limited
+#:   edge puts between the two definitions) is left alone, and with the detector's own
+#:   low-pass on the two samples grow by half that filter's rise (``end_margin``).
+#: * ``"half_own"`` -- ``"half_level"`` judged against half of the event's OWN level
+#:   (`_own_level`: the median of the region from the onset crossing to Page's end)
+#:   instead of half the frozen level. Behind an acquisition filter the frozen level of a
+#:   deep event is a mean over its rising edge and comes out too shallow, so half of it is
+#:   not the half-amplitude point. Same window, same guard.
+END_RULES = ("page", "half_level", "half_own")
+
+#: The rules for WHERE a region STARTS once the onset test has fired. The onset decision,
+#: the onset crossing sample, the frozen level (still the mean from PAGE'S start to the
+#: crossing), the recovery decision and the sample the next scan starts at are the same
+#: under every rule, so the same firings are found; only the region's first sample moves,
+#: never earlier than Page's estimate and never later than the onset crossing.
+#:
+#: * ``"page"`` -- the detector as specified and as shipped: Page's estimate for the onset
+#:   test, the sample after the last one at which the statistic sat at zero. That is the
+#:   first sample deeper than ``k`` of the run that led to the crossing: the foot of a
+#:   band-limited edge, or the first sample of a noise excursion that happened to precede
+#:   the event.
+#: * ``"half_level"`` -- Page's estimate, unless the best single step from the open pore
+#:   INTO the event, judged against half the frozen level and searched between Page's
+#:   estimate and the onset crossing, lies two or more samples later. Then the region
+#:   starts at that step: in practice the first sample beyond half the frozen level. The
+#:   mirror of the end rule of the same name, with the same guard and the same allowance
+#:   for the detector's own low-pass.
+#: * ``"half_own"`` -- ``"half_level"`` judged against half of the event's own level
+#:   (`_own_level`) instead of half the frozen level. An event that begins with a shallow
+#:   lead-in has a frozen level that is mostly the lead-in's, so half of it keeps the
+#:   lead-in; half of the event's own level cuts it off.
+START_RULES = ("page", "half_level", "half_own")
+
+#: What ``cusum_edges`` accepts on `detect_events_cusum`: ``"classic"`` places BOTH edges by
+#: ``"page"`` (the shipped detector), ``"half_level"`` and ``"half_own"`` place both by that
+#: rule. A different rule at each end stays reachable only through the core's own
+#: parameters (`cusum_onset_recovery_regions`), not through the detector.
+CUSUM_EDGES = ("classic", "half_level", "half_own")
+_EDGE_RULE = {"classic": "page", "half_level": "half_level", "half_own": "half_own"}
+
+#: `_own_level` falls back to the frozen level when the region holds fewer samples than
+#: this between the onset crossing and Page's end: a median of two or three samples, some
+#: of them on an edge, is no better than the frozen mean.
+_OWN_LEVEL_MIN_SAMPLES = 5
+
+#: ``"half_level"`` and ``"half_own"`` keep Page's estimate unless the half-level step lies
+#: at least this many samples from it. One sample is what separates "within ``k`` of the
+#: level" from "beyond half of it" on the edge of a band-limited event, and that
+#: difference is a convention, not an error.
+_HALF_LEVEL_MIN_MOVE = 2
 
 #: Guard, in seconds, around every KEPT true-direction region -- the ones that become
 #: rows -- when the run counts its own opposite-direction detections
@@ -279,10 +349,15 @@ class CusumRegions(NamedTuple):
             scan. Reported, never dropped: `characterize` flags it
             ``clipped_by_boundary`` and de-accepts it, which is strictly better than
             the notebook (which keeps it silently, unmarked).
+        n_rejoined: how many onset firings the core folded into the region before them
+            (``rejoin=True`` only, else 0): the firing's first sample touched the
+            previous region, so it CONTINUED that region instead of being appended. The
+            number of onset firings is therefore ``len(regions) + n_rejoined``.
     """
 
     regions: list[tuple[int, int]]
     n_open_at_end: int
+    n_rejoined: int = 0
 
 
 def _scan_to_threshold(
@@ -369,12 +444,96 @@ def _scan_to_threshold(
     return -1, -1
 
 
+def _own_level(z: np.ndarray, cross: int, end_page: int, level: float,
+               level_floor: float) -> float:
+    """The event's own level, for the ``"half_own"`` rule.
+
+    The median of the region from the onset crossing to Page's end, floored like the
+    frozen level. It is read only to place the two edges; the recovery test never sees
+    it. With fewer than `_OWN_LEVEL_MIN_SAMPLES` samples there it is the frozen level,
+    so a very short region is placed exactly as ``"half_level"`` places it.
+    """
+    body = z[cross:end_page + 1]
+    if body.size < _OWN_LEVEL_MIN_SAMPLES:
+        return level
+    return max(float(np.median(body)), level_floor)
+
+
+def _first_step_in(z: np.ndarray, start: int, cross: int, half: float) -> int:
+    """First sample of the best single step from the open pore INTO the event.
+
+    The mirror of `_last_step_back`. The step that maximises the Gaussian likelihood of
+    "at the open pore before, at the event level from here on" is the ``r`` in
+    ``[start, cross]`` that maximises the sum of ``half - z[j]`` over
+    ``j = start .. r - 1``. ``r = start`` (an empty sum, worth 0) means nothing before
+    the crossing reads as open pore, and ties go to the earlier ``r``, so a sample
+    sitting exactly on ``half`` belongs to the event. The crossing sample itself is
+    always inside: the search never returns a sample after it.
+    """
+    w = z[start:cross]
+    if w.size == 0:
+        return start
+    gains = np.concatenate(([0.0], np.cumsum(half - w)))
+    return start + int(np.argmax(gains))
+
+
+def _place_start(z: np.ndarray, start_page: int, cross: int, ref_level: float,
+                 least: int) -> int:
+    """The first sample of a region under ``"half_level"`` or ``"half_own"``.
+
+    ``start_page`` is what the shipped detector returns and ``ref_level`` the level the
+    step is judged against (the frozen level, or the event's own). Nothing here is
+    consulted by the state machine: the crossing, the frozen level and the recovery scan
+    are already decided from ``start_page``. The step is taken only when it lies
+    ``least`` or more samples after Page's estimate; either way the result is a sample
+    in ``[start_page, cross]``.
+    """
+    r = _first_step_in(z, start_page, cross, 0.5 * ref_level)
+    return r if r - start_page >= least else start_page
+
+
+def _last_step_back(z: np.ndarray, lo: int, cross_off: int, half: float) -> int:
+    """First sample of the best single step back to the open pore in ``[lo, cross_off]``.
+
+    The step that maximises the Gaussian likelihood of "at the event level before, at
+    the open pore from here on" is the ``r`` that maximises the sum of ``half - z[j]``
+    over ``j = r .. cross_off``, ``half`` being midway between the two levels.
+    ``r = cross_off + 1`` (an empty sum, worth 0) means the trace never came back above
+    ``half`` for good, and ties go to the later ``r``, so a sample sitting exactly on
+    ``half`` still belongs to the event.
+    """
+    w = z[lo:cross_off + 1]
+    if w.size == 0:
+        return cross_off + 1
+    gains = np.append(np.cumsum((half - w)[::-1])[::-1], 0.0)
+    return lo + gains.size - 1 - int(np.argmax(gains[::-1]))
+
+
+def _place_end(z: np.ndarray, end_page: int, cross_off: int, ref_level: float,
+               least: int) -> int:
+    """The INCLUSIVE last sample of a region under ``"half_level"`` or ``"half_own"``.
+
+    ``end_page`` is what the shipped detector returns. Nothing here is consulted by the
+    state machine: the recovery crossing ``cross_off`` is already decided, and where the
+    next onset scan starts does not depend on what this returns. The step is taken only
+    when it lies ``least`` or more samples after Page's estimate; either way the result
+    is a sample in ``[end_page, cross_off]``.
+    """
+    r = _last_step_back(z, end_page + 1, cross_off, 0.5 * ref_level)
+    end = max(end_page, r - 1)
+    return end if end - end_page >= least else end_page
+
+
 def cusum_onset_recovery_regions(
     dev_sigma: np.ndarray,
     k: float,
     h: float,
     *,
     level_floor_offset: float = CUSUM_LEVEL_FLOOR_OFFSET,
+    end_rule: str = "page",
+    start_rule: str = "page",
+    end_margin: float = 0.0,
+    rejoin: bool = False,
     cancel: CancelFlag | None = None,
 ) -> CusumRegions:
     """The two-state sequential core: standardized deviation in, INCLUSIVE spans out.
@@ -390,12 +549,31 @@ def cusum_onset_recovery_regions(
             :data:`CUSUM_LEVEL_FLOOR_OFFSET` for why removing it is fatal. Exposed
             so a test can remove it and watch the event run to the end of the trace,
             not because it is a knob anyone should turn.
+        end_rule: Where the region's last sample is placed once the recovery test has
+            fired, one of :data:`END_RULES` (anything else raises ``ValueError``);
+            ``"page"`` is the shipped placement. It moves the END only: the onset, the
+            frozen level, the recovery crossing and where the next scan starts are the
+            same under every rule.
+        start_rule: Where the region's first sample is placed once the onset test has
+            fired, one of :data:`START_RULES` (anything else raises ``ValueError``);
+            ``"page"`` is the shipped placement. It moves the START only, to a sample
+            between Page's estimate and the onset crossing: the crossing, the frozen
+            level (still taken from Page's estimate), the recovery crossing and where the
+            next scan starts are the same under every rule, and so is the end.
+        end_margin: The 10-90 % rise, in samples, of a low-pass the caller applied (0
+            for none). ``"half_level"`` and ``"half_own"`` ask for half of it more
+            before they move an edge; no other rule reads it.
+        rejoin: ``False`` is the shipped scan. ``True`` resumes the onset scan where the
+            return began and lets a piece that touches the region before it continue that
+            region; see REJOINING below. It changes no decision of either test.
         cancel: Polled once per scan chunk.
 
     Returns:
         :class:`CusumRegions` -- inclusive ``(start, end)`` pairs, sorted and
         non-overlapping by construction (the machine cannot be in two events at once,
-        and a fresh onset candidate is armed only after the previous event closes).
+        and a fresh onset candidate is armed only after the previous event closes; with
+        ``rejoin`` the core itself folds a piece that touches the region before it into
+        that region, and counts it in ``n_rejoined``).
 
     THE STATE DEPENDENCE, precisely, because it is the part a well-meaning
     "improvement" breaks. At the instant onset fires -- and ONLY then -- the recovery
@@ -425,6 +603,20 @@ def cusum_onset_recovery_regions(
     The frozen one is the owner's algorithm and ``merge_gap_s`` is the repair; do NOT
     "improve" it into a running mean, which is a different detector with a different
     calibration.
+
+    REJOINING, the opt-in repair for that step (``rejoin=True``; ``cusum_rejoin`` on the
+    detector), leaves the frozen level, the onset test and the recovery test exactly as
+    they are. It changes only where the scan resumes and whether a piece that touches the
+    region before it is kept apart from it. The shipped scan resumes at ``cross_off + 1``
+    once a region has closed, so the samples spent confirming a "return" that was only a
+    step to a shallower level are never offered to the onset test, and the rest of the
+    blockade comes out late as a second region, or is lost. With ``rejoin`` the scan
+    resumes at Page's end plus one, where the return began, and a piece whose first
+    sample is on or before the sample after the previous region's last one CONTINUES that
+    region instead of being appended: T8's trace above comes back as ``[(500, 949)]``,
+    whatever the merge step does afterwards. Neither ``rejoin`` nor the edge rules are in
+    the owner's notebook; with both at their defaults this function is the algorithm
+    above, sample for sample.
 
     THE PRICE OF FREEZING IT, measured, because it is what ``merge_gap_s`` is for. The
     level is a mean of ``count = ceil(h/(depth-k))`` samples, so its standard error is
@@ -456,11 +648,25 @@ def cusum_onset_recovery_regions(
             f"cusum_h must be finite and positive, got {h!r}. It is the evidence "
             "required to declare an event; at h <= 0 every sample declares one."
         )
+    if end_rule not in END_RULES:
+        raise ValueError(f"end_rule must be one of {END_RULES}, got {end_rule!r}")
+    if start_rule not in START_RULES:
+        raise ValueError(f"start_rule must be one of {START_RULES}, got {start_rule!r}")
+    end_margin = float(end_margin)
+    if not np.isfinite(end_margin) or end_margin < 0:
+        raise ValueError(f"end_margin must be finite and not negative, got {end_margin!r}")
 
     n = int(z.size)
     regions: list[tuple[int, int]] = []
     n_open_at_end = 0
+    n_rejoined = 0
     level_floor = k + float(level_floor_offset)
+    place_start = start_rule != "page"
+    place_end = end_rule != "page"
+    wants_own = "half_own" in (start_rule, end_rule)
+    # An edge moves only when the half-level step lies at least this many samples from
+    # Page's estimate (`_HALF_LEVEL_MIN_MOVE`), half of the low-pass's rise more.
+    least = _HALF_LEVEL_MIN_MOVE + int(np.ceil(0.5 * end_margin))
 
     i = 0
     while i < n:
@@ -481,16 +687,49 @@ def cusum_onset_recovery_regions(
             # No recovery before the array ends. The notebook emits the open event
             # ending at the last sample and so do we -- the event is real signal and
             # dropping it would hide a clog. Downstream, `characterize`'s clip_bounds
-            # rule flags it clipped_by_boundary and de-accepts it.
-            regions.append((start, n - 1))
+            # rule flags it clipped_by_boundary and de-accepts it. Only its start can
+            # be placed; its end is the end of the trace.
+            first = start
+            if place_start:
+                ref = level
+                if start_rule == "half_own":
+                    ref = _own_level(z, cross, n - 1, level, level_floor)
+                first = _place_start(z, start, cross, ref, least)
+            if rejoin and regions and first <= regions[-1][1] + 1:
+                regions[-1] = (regions[-1][0], n - 1)     # the open piece continues it
+                n_rejoined += 1
+            else:
+                regions.append((first, n - 1))
             n_open_at_end += 1
             break
 
-        end = max(start, candidate_off - 1)      # INCLUSIVE
-        regions.append((start, end))
-        i = cross_off + 1
+        end = max(start, candidate_off - 1)      # INCLUSIVE (Page's end)
+        end_page = end
+        first = start
+        if place_start or place_end:
+            # Both edges are placed from Page's two estimates, which are final by now;
+            # neither placement reads the other's result.
+            own = _own_level(z, cross, end_page, level, level_floor) if wants_own else level
+            if place_start:
+                ref = own if start_rule == "half_own" else level
+                first = _place_start(z, start, cross, ref, least)
+            if place_end:
+                ref = own if end_rule == "half_own" else level
+                end = _place_end(z, end_page, cross_off, ref, least)
+        if rejoin:
+            # Resume where the return began, and let a piece that starts on or before the
+            # sample after the previous region's end continue that region.
+            if regions and first <= regions[-1][1] + 1:
+                regions[-1] = (regions[-1][0], max(regions[-1][1], end))
+                n_rejoined += 1
+            else:
+                regions.append((first, end))
+            i = end_page + 1
+        else:
+            regions.append((first, end))
+            i = cross_off + 1
 
-    return CusumRegions(regions, n_open_at_end)
+    return CusumRegions(regions, n_open_at_end, n_rejoined)
 
 
 # ---------------------------------------------------------------------------
@@ -508,14 +747,20 @@ def _opposite_direction_counts(
     forward_starts: np.ndarray,
     forward_ends: np.ndarray,
     cancel: CancelFlag | None,
+    end_rule: str = "page",
+    start_rule: str = "page",
+    end_margin: float = 0.0,
+    rejoin: bool = False,
 ) -> dict[str, Any]:
     """Count what the same finder and gates report in the OPPOSITE direction.
 
     ``z`` is the run's own standardized deviation, so the baseline, the noise sigma,
     ``k``, ``h`` and the level floor are exactly the ones the true-direction pass
-    used. IT IS CONSUMED: its sign is flipped IN PLACE here (a full-length float64
-    copy is 90 MB on an 11.3 M-sample trace), so the caller must own the array and
-    must not read it afterwards. The flip lives inside this function, not at the
+    used, and so are the finder's edge rules and its rejoin (``end_rule``,
+    ``start_rule``, ``end_margin``, ``rejoin``: the same finder, not a stricter or a
+    looser one). IT IS CONSUMED: its sign is flipped IN PLACE here (a full-length
+    float64 copy is 90 MB on an 11.3 M-sample trace), so the caller must own the array
+    and must not read it afterwards. The flip lives inside this function, not at the
     call site, so that everything the opposite pass does to the run is in ONE place:
     a test that replaces this function runs the detector with the whole pass
     removed, the flip included, and compares the rows.
@@ -587,7 +832,15 @@ def _opposite_direction_counts(
     """
     # The one write this pass makes to anything the run owns: the sign of ``z``.
     np.negative(z, out=z)
-    found = cusum_onset_recovery_regions(z, k, h, cancel=cancel)
+    # The same finder means the same placement rules and the same rejoin. The keywords
+    # are passed only when one is in force, so the shipped call is the one it always was.
+    extra: dict[str, Any] = {}
+    if end_rule != "page" or start_rule != "page" or rejoin:
+        extra = {
+            "end_rule": end_rule, "start_rule": start_rule,
+            "end_margin": end_margin, "rejoin": rejoin,
+        }
+    found = cusum_onset_recovery_regions(z, k, h, cancel=cancel, **extra)
     s = np.asarray([a for a, _ in found.regions], dtype=np.int64)
     e = np.asarray([b + 1 for _, b in found.regions], dtype=np.int64)
     # Two int64 arrays hold everything the gates need; the list of tuples is not
@@ -636,6 +889,8 @@ def detect_events_cusum(
     polarity: int | None = None,
     cusum_k: float = DEFAULT_CUSUM_K,
     cusum_h: float = DEFAULT_CUSUM_H,
+    cusum_edges: str = "classic",
+    cusum_rejoin: bool = False,
     min_dwell_s: float = DEFAULT_CUSUM_MIN_DWELL_S,
     max_dwell_s: float | None = None,
     baseline: np.ndarray | float | None = None,
@@ -669,6 +924,41 @@ def detect_events_cusum(
             direction, and the assumption is wrong for the owner's own recordings.
         cusum_k: Drift, in units of the noise sigma. See :data:`DEFAULT_CUSUM_K`.
         cusum_h: Decision threshold. See :data:`DEFAULT_CUSUM_H`.
+        cusum_edges: Where each region's first and last sample are placed, one rule for
+            BOTH edges (:data:`CUSUM_EDGES`; anything else raises ``ValueError``).
+            ``"classic"`` is the default and the shipped placement, Page's estimate for
+            each test. ``"half_level"`` and ``"half_own"`` move an edge to the best
+            single step between the open pore and the event when that step lies two or
+            more samples later than Page's estimate (half of the rise of this
+            detector's own low-pass more when ``filter_cutoff_hz`` is set), judged
+            against half the frozen level or half the event's own level
+            (:data:`START_RULES`, :data:`END_RULES`).
+            They change no firing, only the regions the merge and the minimum duration
+            then act on, so ``n_merged``, ``n_rejected_short`` and ``n_events`` can
+            differ. ``"half_level"`` without ``cusum_rejoin`` relies on the merge step to
+            join the two pieces of a stepped blockade, and repairs a step only while the
+            second level stays above half of the first when ``h`` is large.
+            ``"half_own"`` gives the most exact edges on spikes and slow onsets, and cuts
+            a shallow lead-in off an event that begins with one. A value other than
+            ``"classic"`` is stamped as ``cusum_edges``; the shipped run stamps nothing
+            new.
+        cusum_rejoin: ``False`` is the shipped scan. ``True`` resumes the onset scan where
+            a region's return began and lets a piece that touches the region before it
+            continue that region, which keeps a blockade that steps to a shallower level
+            whole whatever the merge gap (see REJOINING in
+            `cusum_onset_recovery_regions`). [MEASURED] on synthetic blockades: a
+            12-sigma blockade that steps to 60 % of its depth comes back as one row of
+            the right dwell in 1 of 400 events as shipped at k 2 / h 160 and in all 400
+            with rejoin. Single-level events are mostly left as they are (band-limited
+            events of 10 sigma and deeper: 99 % or more of the rows are the same rows
+            with it on; 94 % at 4 sigma with k 0.75 / h 28). Where the shipped scan cut
+            a single-level event short, rejoin brings the rest back: for unfiltered
+            square events of 10 sigma at k 0.75 / h 28, 81 % of the rows are the same
+            rows and the share that comes out right rises from 86 % to 97 %. A slowly
+            returning tail is FOLLOWED, so those regions run long: with a 1 ms
+            exponential return after a 10-sigma event at k 2 / h 28, 42 % of events come
+            out right as shipped and 7 % with rejoin alone. When on, ``cusum_rejoin``
+            and ``n_cusum_rejoined`` are stamped; the shipped run stamps nothing new.
         min_dwell_s: Events shorter than this are dropped, AFTER the merge.
         max_dwell_s: Events longer than this are kept, flagged and de-accepted by
             `characterize` -- never dropped. This is the app's answer to the
@@ -715,6 +1005,12 @@ def detect_events_cusum(
     and ``n_merges_marginal`` are deliberately NOT terms: none of them drops a row.
     `tests/analysis/test_detect_cusum_audit_trail.py` pins the identity.
 
+    WITH ``cusum_rejoin`` ON the identity holds unchanged and ``n_cusum_firings`` is still
+    its head: it counts the regions the core RETURNED, which are what the gates act on.
+    The pieces the core folded into the region before them are counted apart, in
+    ``n_cusum_rejoined``, so the number of onset firings is
+    ``n_cusum_firings + n_cusum_rejoined``.
+
     THE RUN ALSO COUNTS ITS OWN OPPOSITE DIRECTION. After the gates above, the same
     finder runs once more on the sign-flipped deviation -- same baseline, sigma,
     ``k``, ``h`` and level floor -- and its regions pass the same merge, minimum
@@ -753,6 +1049,10 @@ def detect_events_cusum(
     # Same gate as the Schmitt path for polarity, and for the same reason.
     if polarity is not None:
         require_polarity(polarity)
+    if cusum_edges not in CUSUM_EDGES:
+        raise ValueError(f"cusum_edges must be one of {CUSUM_EDGES}, got {cusum_edges!r}")
+    edge_rule = _EDGE_RULE[cusum_edges]
+    cusum_rejoin = bool(cusum_rejoin)
 
     check_cancelled(cancel)
 
@@ -886,7 +1186,18 @@ def detect_events_cusum(
 
     # -- the sequential core -------------------------------------------------
     check_cancelled(cancel)
-    found = cusum_onset_recovery_regions(z, cusum_k, cusum_h, cancel=cancel)
+    # The edge rules and the rejoin are opt-in. Nothing is added to the call unless one
+    # is in force, so the shipped run calls the core exactly as it always did, and the
+    # opposite-direction pass below gets the same ones.
+    core_kwargs: dict[str, Any] = {}
+    if edge_rule != "page" or cusum_rejoin:
+        core_kwargs = {
+            "end_rule": edge_rule,
+            "start_rule": edge_rule,
+            "end_margin": 0.0 if filter_rise_s is None else float(filter_rise_s * fs),
+            "rejoin": cusum_rejoin,
+        }
+    found = cusum_onset_recovery_regions(z, cusum_k, cusum_h, cancel=cancel, **core_kwargs)
     n_cusum_firings = len(found.regions)
 
     if n_cusum_firings:
@@ -969,12 +1280,13 @@ def detect_events_cusum(
     # its own list (a tuple of two ints is about 120 bytes in CPython: 120 MB at a
     # million firings, which is what a very low h produces).
     n_open_at_end = int(found.n_open_at_end)
+    n_rejoined = int(found.n_rejoined)
     del found
     check_cancelled(cancel)
     opposite = _opposite_direction_counts(
         z, cusum_k, cusum_h,
         fs=fs, merge_gap_s=merge_gap_s, min_samples=min_samples, ex=ex,
-        forward_starts=starts, forward_ends=ends, cancel=cancel,
+        forward_starts=starts, forward_ends=ends, cancel=cancel, **core_kwargs,
     )
     del z
 
@@ -1047,6 +1359,11 @@ def detect_events_cusum(
         # trigger emits a candidate run on the EXIT threshold and then tests its peak
         # against the ENTER threshold (98.5 % of its candidates die there), whereas a
         # CUSUM region does not exist until the test has already passed.
+        #
+        # With `cusum_rejoin` on the head is still the number of regions the core
+        # RETURNED; the pieces it folded into the region before them are counted apart
+        # (`n_cusum_rejoined`, stamped below), so the onset firings number
+        # `n_cusum_firings + n_cusum_rejoined`.
         "n_cusum_firings": n_cusum_firings,
         "n_merged": n_merged,
         "n_rejected_short": n_rejected_short,
@@ -1084,6 +1401,14 @@ def detect_events_cusum(
         **opposite,
         **span_provenance(0, n),
     }
+    # The two opt-in settings are stamped only when they are in force, so a default run
+    # carries exactly the keys it always did. `n_cusum_rejoined` is the pieces the core
+    # folded into the region before them (see the audit trail above).
+    if cusum_edges != "classic":
+        provenance["cusum_edges"] = str(cusum_edges)
+    if cusum_rejoin:
+        provenance["cusum_rejoin"] = True
+        provenance["n_cusum_rejoined"] = n_rejoined
 
     if starts.size == 0:
         provenance["n_events"] = 0

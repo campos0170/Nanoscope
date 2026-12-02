@@ -36,6 +36,8 @@ from . import baseline as baseline_mod
 from . import filters
 from .conditioning import CONDITIONING_PARAM_KEYS, chain_description
 from .modules import (
+    CUSUM_EDGE_DEFAULTS,
+    CUSUM_EDGES_LABELS,
     DETREND_PARAM_KEYS,
     FILTER_PARAM_KEYS,
     detrend_method_kwargs,
@@ -135,7 +137,8 @@ CHAIN_DEFAULTS: Mapping[str, Any] = MappingProxyType({
 #: One definition, read by this module's judge and by ``analysis.lineage``.
 THRESHOLD_KEYS_BY_MODULE: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "detect.schmitt": ("k_in", "k_out", "noise_policy", "noise_window_s", "min_dwell_s", "max_dwell_s", "merge_gap_s"),
-    "detect.cusum": ("cusum_k", "cusum_h", "min_dwell_s", "max_dwell_s", "merge_gap_s"),
+    "detect.cusum": ("cusum_k", "cusum_h", "cusum_edges", "cusum_rejoin", "min_dwell_s",
+                     "max_dwell_s", "merge_gap_s"),
 })
 
 #: Keys for which ``None`` is a value rather than "absent".
@@ -480,11 +483,22 @@ _DETREND_KNOB_TEXT: dict[str, tuple[str, Any]] = {
     "sg_decim": ("SG decimation", _g),
 }
 
-#: Each detection threshold's words in a difference; CUSUM's k and h say whose they are.
+def _edges_text(v: Any) -> str:
+    """A CUSUM ``cusum_edges`` value in the form's own words; a value nothing recognises is
+    shown as it is written."""
+    return CUSUM_EDGES_LABELS.get(v, str(v))
+
+
+def _on_off(v: Any) -> str:
+    return "on" if v else "off"
+
+
+#: Each detection threshold's words in a difference; CUSUM's settings say whose they are.
 _THRESHOLD_TEXT: dict[str, tuple[str, Any]] = {
     "k_in": ("k_in", _g), "k_out": ("k_out", _g),
     "noise_policy": ("noise thresholds", str), "noise_window_s": ("noise window", _seconds),
     "cusum_k": ("CUSUM k", _g), "cusum_h": ("CUSUM h", _g),
+    "cusum_edges": ("CUSUM edges", _edges_text), "cusum_rejoin": ("CUSUM rejoin", _on_off),
     "min_dwell_s": ("min dwell", _seconds), "max_dwell_s": ("max dwell", _seconds),
     "merge_gap_s": ("merge gap", _seconds),
 }
@@ -622,9 +636,36 @@ _MISSING = object()
 _OFF_AT_ZERO = frozenset({"max_dwell_s", "merge_gap_s"})
 
 
+def _edge_setting(params: Mapping[str, Any], key: str) -> Any:
+    """``params``' value of CUSUM edge setting ``key`` (``cusum_edges``: its string,
+    ``cusum_rejoin``: a bool), THE DEFAULT WHEN IT HOLDS NONE.
+
+    These two are the thresholds an absent key does not leave unjudged. Every other
+    threshold that was never recorded is no setting and is not second-guessed with a
+    default; but a CUSUM run made before these settings existed, or without either, IS a
+    classic, no-rejoin run (a default run stamps nothing), so a form on Half level against
+    a table that recorded nothing differs, and a form on Classic against it does not.
+    ``_MISSING`` only for a value no form could hold (a number as the edges, a word as the
+    switch), which is left unjudged rather than guessed at.
+    """
+    default = CUSUM_EDGE_DEFAULTS[key]
+    value = params.get(key)
+    if value is None:
+        return default
+    if isinstance(default, bool):
+        try:
+            return bool(value) if value in (True, False) else _MISSING
+        except (TypeError, ValueError):
+            return _MISSING
+    return value if isinstance(value, str) else _MISSING
+
+
 def _threshold(params: Mapping[str, Any], key: str) -> Any:
     """``params``' setting for threshold ``key``: a float, ``None`` for off, or ``_MISSING``
-    when it holds none (absent, or a ``None`` or non-number that is no setting)."""
+    when it holds none (absent, or a ``None`` or non-number that is no setting). The two
+    CUSUM edge settings are not numbers: see :func:`_edge_setting`."""
+    if key in CUSUM_EDGE_DEFAULTS:
+        return _edge_setting(params, key)
     value = params.get(key, _MISSING)
     if value is None and key in _OFF_AT_ZERO:
         return None

@@ -43,7 +43,12 @@ from .conditioning_recipes import (
     threshold_differences,
 )
 from .events import EventSet, _usable_rate, stale_rate_hz
-from .modules import FIT_BASELINE_KEY, FIT_RATE_KEY, preprocess_params_from_provenance
+from .modules import (
+    CUSUM_EDGE_DEFAULTS,
+    FIT_BASELINE_KEY,
+    FIT_RATE_KEY,
+    preprocess_params_from_provenance,
+)
 
 __all__ = [
     "INPUT_NAMES",
@@ -153,7 +158,16 @@ def made_with(result: Any) -> MadeWith:
         run = _run_params(result)
         if any(key in run for key in CHAIN_KEYS):
             chain = conditioning_params(run)
-        thresholds = {key: run[key] for key in keys if key in run} or None
+        thresholds = {key: run[key] for key in keys if key in run}
+        if thresholds:
+            # A CUSUM table that recorded neither edge setting ran with their defaults (a
+            # classic, no-rejoin run stamps nothing), so it is read as having made them.
+            # Only a table that recorded SOMETHING is completed: one that recorded no
+            # threshold at all is still "not recorded".
+            thresholds = {key: run[key] if key in run else CUSUM_EDGE_DEFAULTS[key]
+                          for key in keys if key in run or key in CUSUM_EDGE_DEFAULTS}
+        else:
+            thresholds = None
     return MadeWith(
         module_id=module_id,
         rate_hz=_usable_rate(rate),

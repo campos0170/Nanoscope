@@ -98,6 +98,10 @@ PARAMS_KEYS = {
     # plus the explicit notch line list and the model-input normalization clip. Every one
     # defaults to the previously frozen behaviour; only the key set grew.
     "detector", "cusum_k", "cusum_h",
+    # CUSUM's two edge settings (where each event's start and end are put, and whether a
+    # blockade that steps to a shallower level stays one event). Both default to the
+    # detector as it was calibrated; only the key set grew.
+    "cusum_edges", "cusum_rejoin",
     "detrend_rough_s", "detrend_base_s", "detrend_mask_sigma", "detrend_dilate_ms",
     "detrend_decim", "detrend_sg_poly", "detrend_sg_decim",
     "notch_freqs", "normalize_clip_sigma",

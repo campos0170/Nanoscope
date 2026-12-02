@@ -349,10 +349,12 @@ def test_the_study_dict_is_the_selected_detectors(qtbot):
     assert "detector" not in schmitt
     assert not {"cusum_k", "cusum_h"} & set(schmitt)
     assert {"k_in", "k_out", "noise_policy", "noise_window_s"} <= set(schmitt)
-    # Exactly `params()` minus the three keys it always dropped: not one key more or
-    # fewer, because the Null control seed is a hash of this dict.
+    # Exactly `params()` minus the three keys it always dropped and CUSUM's two edge
+    # settings (CUSUM's alone, like its thresholds): not one key more or fewer, because the
+    # Null control seed is a hash of this dict.
     assert schmitt == {k: v for k, v in panel.params().items()
-                       if k not in {"detector", "cusum_k", "cusum_h"}}
+                       if k not in {"detector", "cusum_k", "cusum_h",
+                                    "cusum_edges", "cusum_rejoin"}}
 
     panel.set_detector(CUSUM)
     cusum = panel.surrogate_params()
@@ -360,8 +362,9 @@ def test_the_study_dict_is_the_selected_detectors(qtbot):
     assert {"cusum_k", "cusum_h"} <= set(cusum)
     assert not {"k_in", "k_out", "noise_policy", "noise_window_s"} & set(cusum), sorted(cusum)
     # Everything the two detectors share is still there.
-    assert set(cusum) - {"detector", "cusum_k", "cusum_h"} == (
+    assert set(cusum) - {"detector", "cusum_k", "cusum_h", "cusum_edges", "cusum_rejoin"} == (
         set(schmitt) - {"k_in", "k_out", "noise_policy", "noise_window_s"})
+    assert {"cusum_edges", "cusum_rejoin"} <= set(cusum)
 
 
 def test_sweep_and_recovery_are_disabled_with_cusum_and_say_why(qtbot):

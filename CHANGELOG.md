@@ -7,6 +7,37 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Added
 
+- **Edges** and **Rejoin after a step** (Detection tab, CUSUM page, under **Threshold (h)**) are two
+  optional settings for where a CUSUM event starts and ends. Both are off by default: with **Edges**
+  on *Classic* and **Rejoin after a step** unchecked the detector is called as before and returns
+  the same rows, sample for sample, and a project or draft saved before this version opens with both
+  off and is not marked as made with other settings. *Half level* puts each edge at the step that
+  fits best against half of the level the detector measured when it fired (on a clean edge, the
+  first and the last sample beyond half of it), when that is two or more samples later than the
+  Classic edge (with **Low-pass** on, half of that filter's rise time more). *Half own depth* does
+  the same against half of the event's own depth (the median of its body). **Rejoin after a step**
+  resumes the search at the point where the return to the open pore began, not after the samples
+  that confirmed it, and a piece that begins where the event ended continues that event inside the
+  detector; a piece that begins a few samples later is still left to the **Merge gap**, so keep that
+  on. A table made with either setting records it (`cusum_edges`, `cusum_rejoin`, and the number of
+  pieces rejoined as `n_cusum_rejoined`), and a table made with both off records nothing new, so an
+  earlier version can still re-run it; the *Settings changed* notice and the Undo step name a change
+  in the form's words, and **Revert** puts both back; **Batch detect**, **Null control** and
+  **Suggest settings** run with what the form holds (Suggest settings never proposes a value for
+  either), and the run's count of events in the opposite direction uses the same placement. Measured
+  on synthetic traces only (44 cases, 23,530 planted events, a blockade that changes level counted
+  as one event, Min dwell at one sample so that no row is dropped before it is scored; the figures
+  are the share of planted events that come back as one row with the right dwell): a blockade of 12
+  noise units that steps to 60 % of its depth, at Drift 2 and Threshold 160, is right in 1 of 400
+  events on *Classic*, in 97 % with *Half level* and the form's Merge gap, and in 100 % with
+  **Rejoin after a step**; with a step to 40 %, *Half level* alone gives 4 % and the rejoin 94 %. At
+  Threshold 28 with the form's Merge gap, *Half level* alone gives 99.5 to 100 % on both. The cost
+  is on currents that return slowly, and it is largest at a low Drift: with a 0.2 ms exponential
+  return, *Classic*, *Half level*, the rejoin alone and the two together get 93, 77, 89.5 and 74 %
+  right at Drift 2 and Threshold 28, and 70, 51, 38 and 34 % at a fresh form's Drift 0.75. *Half own
+  depth* gets 93 and 80 % there and is the most exact on spikes and slow onsets, but it can leave
+  out a beginning shallower than half of the depth (a lead-in at 30 %, Drift 2 and Threshold 28: 67
+  % against 99.5 %) and does not repair a step to below half of the depth without the rejoin.
 - **Suggest settings…** (Detection tab, under the three studies) proposes thresholds for the
   selected detector, Schmitt or CUSUM, from a limit you name: how many false events per minute you
   accept (1 to start with) and the shortest event to keep. **Measure** counts each candidate

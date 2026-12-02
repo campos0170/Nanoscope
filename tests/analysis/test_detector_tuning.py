@@ -1138,7 +1138,9 @@ def test_handing_the_detector_a_filtered_trace_finds_what_its_own_low_pass_finds
     """The study filters each piece once and hands the detector no cutoff (with a low-pass in
     the kwargs every detection filtered and re-estimated the baseline again: 3-4 times slower).
     That is the same measurement only if the detector does nothing with the cutoff but filter:
-    same event bounds, event for event."""
+    same event bounds, event for event. (CUSUM with ``cusum_edges`` not classic also reads the
+    cutoff, for the guard of its edge rules: the one exception, named in `_split_lowpass`. The
+    kwargs here leave the edges Classic.)"""
     rec = _recording(3, minutes=0.5, pink=0.3, per_min=120, dwell=(1e-3, 6e-3), depth_sigma=(3.0, 8.0))
     low = {"filter_cutoff_hz": 4000.0, "filter_order": 8, "filter_kind": "bessel"}
     own = truth._detect(detector)(rec, **kwargs, **low).df

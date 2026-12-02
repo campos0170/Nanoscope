@@ -125,6 +125,7 @@ from ..analysis.merge import (
     span_occupancy,
 )
 from ..analysis.modules import (
+    CUSUM_EDGE_DEFAULTS,
     DETECTOR_PRIVATE_KEYS,
     DETREND_PARAM_KEYS,
     FILTER_PARAM_KEYS,
@@ -142,6 +143,7 @@ from ..analysis.modules import (
     fit_depth,
     fit_dwell,
     judge_stored_fit,
+    omit_default_cusum_edge_settings,
     preprocess_for_detection,
     reconcile_result,
 )
@@ -2378,6 +2380,14 @@ class AnalysisPanel(QtWidgets.QWidget):
         if res.module_id in (_MODULE_ID, _CUSUM_MODULE_ID):
             params = schmitt_params_from_result(res)
             if params:
+                if res.module_id == _CUSUM_MODULE_ID:
+                    # A CUSUM table records its two edge settings only when they are not the
+                    # defaults (a classic, no-rejoin run stamps nothing, and every table made
+                    # before they existed has none), so a table that holds neither was made
+                    # with the defaults and seeds the form with them: not with the Half own
+                    # depth an earlier table left on the boxes, which would re-run this one
+                    # with other edges.
+                    params = {**CUSUM_EDGE_DEFAULTS, **params}
                 self._detection.set_params(params)
                 # The shared knobs are the table's now: its detector's defaults where they
                 # hold them, else the run's own values, which are not (`_form_defaulted`).
@@ -2573,8 +2583,15 @@ class AnalysisPanel(QtWidgets.QWidget):
             self._form_wrote = True
             detection = state.get("detection")
             if isinstance(detection, Mapping):
-                self._detection.set_params(
-                    {key: value for key, value in detection.items() if key != "detector"})
+                # A snapshot is the WHOLE form, and one written before the two CUSUM edge
+                # settings existed (a draft in a project from build 46.45.9, an old Undo
+                # entry) holds neither: that form was Classic, no rejoin, so it goes back
+                # as that and not as whatever the boxes hold now. ``detector`` is not part
+                # of a snapshot (see `form_state`), which is why `set_params` cannot tell
+                # these dicts from a partial update and this has to say it.
+                self._detection.set_params({
+                    **CUSUM_EDGE_DEFAULTS,
+                    **{key: value for key, value in detection.items() if key != "detector"}})
             intents = state.get("intents")
             if isinstance(intents, Mapping):
                 self._detection.restore_frequency_intents(intents)
@@ -4996,6 +5013,11 @@ class AnalysisPanel(QtWidgets.QWidget):
         """
         from ..core.identity import source_of
 
+        # The two CUSUM edge settings count only when they are NOT their defaults: a form
+        # that never touched them is the form every CUSUM Null control was seeded from before
+        # they existed, so its seed (and the number it reproduces) does not move. A Schmitt
+        # study's dict has neither key (`DetectionPanel.surrogate_params`).
+        settings = omit_default_cusum_edge_settings(settings)
         payload = repr((AnalysisPanel._recording_identity(source_of(str(target[0]))),
                         int(target[1]),
                         sorted((str(k), repr(v)) for k, v in settings.items())))
@@ -5076,7 +5098,12 @@ class AnalysisPanel(QtWidgets.QWidget):
             thresholds = {"cusum_k": params.get("cusum_k"),
                           "cusum_h": params.get("cusum_h"),
                           # The cutoff the detector is handed in ``kw``; None is "off".
-                          "filter_cutoff_hz": params.get("filter_cutoff_hz")}
+                          "filter_cutoff_hz": params.get("filter_cutoff_hz"),
+                          # The edge settings it is handed, only where they are not the
+                          # defaults: the readout names them, and says nothing for a run
+                          # that never touched them (`_fdr_detector_label`).
+                          **omit_default_cusum_edge_settings(
+                              {k: params[k] for k in CUSUM_EDGE_DEFAULTS if k in params})}
         else:
             build = self._surrogate_builder(params)
             # ``detector`` is this panel's routing key, never a `detect_events`
@@ -6030,7 +6057,9 @@ class AnalysisPanel(QtWidgets.QWidget):
                 or res.module_id not in (_MODULE_ID, _CUSUM_MODULE_ID)
                 or self.form_state().get("ml") != seed.get("ml")):
             return False
-        params, plain = res.params or {}, self._plain_form_state
+        # A table that recorded neither CUSUM edge setting was made with their defaults
+        # (`CUSUM_EDGE_DEFAULTS`), so for those two an absent key is the default, not a miss.
+        params, plain = {**CUSUM_EDGE_DEFAULTS, **(res.params or {})}, self._plain_form_state
         return all(key in params and plain(params[key]) == plain(value)
                    for key, value in self._form_params().items())
 

@@ -135,7 +135,7 @@ from ..analysis.conditioning_recipes import (
     recipes_equal,
     validate_recipe,
 )
-from ..analysis.modules import DETECTOR_PRIVATE_KEYS
+from ..analysis.modules import CUSUM_EDGE_DEFAULTS, CUSUM_EDGES_LABELS, DETECTOR_PRIVATE_KEYS
 from ..analysis.detect_cusum import (
     DEFAULT_CUSUM_H,
     DEFAULT_CUSUM_K,
@@ -2003,6 +2003,49 @@ class DetectionPanel(QWidget):
             "28 is the calibrated value. It is NOT set by an average-run-length "
             "design — there is none anywhere in the source — it was grid-searched for "
             "event F1 at IoU ≥ 0.30.")
+        # WHERE the events' edges are put, and whether a stepped blockade stays one event.
+        # Both defaults are the detector as it was calibrated: a form that was never
+        # touched, and every project saved before these rows existed, runs exactly what
+        # it ran. Built from `modules.CUSUM_EDGES_LABELS`, so the words here and the words
+        # the chain notice uses for a difference are one table.
+        self.cusum_edges = _narrow_combo()
+        for _value, _label in CUSUM_EDGES_LABELS.items():
+            self.cusum_edges.addItem(_label, _value)
+        self.cusum_edges.setCurrentIndex(
+            self.cusum_edges.findData(CUSUM_EDGE_DEFAULTS["cusum_edges"]))
+        self.cusum_edges.setToolTip(
+            "Where the start and the end of each event are put. The detector fires on the "
+            "same events; only their edges move, so which rows are merged or pass Min dwell "
+            "can change.\n\n"
+            "Classic: each edge is where the detector's running sum began the climb that "
+            "fired. This is the detector as it was calibrated.\n\n"
+            "Half level: each edge is put at the step that fits best against half of the "
+            "level the detector measured when it fired (on a clean edge, the first and the "
+            "last sample deeper than half of it), when that is two or more samples later than "
+            "the Classic edge; with Low-pass on, half of that filter's rise time more. It "
+            "takes out the early starts a low Drift gives, and with the Merge gap on it keeps "
+            "a blockade that steps to a shallower level in one row (at a high Threshold only "
+            "while the second level stays deeper than half of the first). A current that "
+            "creeps back slowly is followed further, so those events come out longer.\n\n"
+            "Half own depth: the same, judged against half of the event's own depth (the "
+            "median of its body). The most exact edges on spikes, slow onsets and "
+            "single-level events. An event that begins with a level shallower than half of "
+            "its depth can lose that beginning, and a blockade that steps to less than half "
+            "of its depth is not repaired; that is what Rejoin after a step is for.")
+        self.cusum_rejoin = _ElidingCheckBox("Rejoin after a step")
+        self.cusum_rejoin.setChecked(bool(CUSUM_EDGE_DEFAULTS["cusum_rejoin"]))
+        self.cusum_rejoin.setToolTip(
+            "A blockade that steps to a shallower level can look like a return to the open pore. "
+            "The detector then closes the event at the step and reports the rest as a second "
+            "event, or not at all.\n\n"
+            "With this on, the search for the next event starts again at the point where the "
+            "return began, and a piece that begins where the event ended is joined to it inside "
+            "the detector. A piece that begins a few samples later is left to the Merge gap, so "
+            "keep that on. At a high Threshold a second level as shallow as a quarter of the "
+            "depth is still missed in about half of the events.\n\n"
+            "The cost: a current that creeps back slowly is followed into its tail, so those "
+            "events come out longer, and at a low Drift a few more events less than a millisecond "
+            "apart are joined.")
         _cusum_note = QLabel(
             "Calibrated on apo-ferritin at −600 mV against EXACT labels and "
             "transferred unchanged to −500/−700 mV. There are NO per-project values "
@@ -2014,6 +2057,8 @@ class DetectionPanel(QWidget):
         _cusum_note.setStyleSheet("color:#8b9199;")
         cusum_form.addRow("Drift (k)", self.cusum_k)
         cusum_form.addRow("Threshold (h)", self.cusum_h)
+        cusum_form.addRow("Edges", self.cusum_edges)
+        cusum_form.addRow("Stepped events", self.cusum_rejoin)
         cusum_form.addRow(_cusum_note)
         self.detector_stack.addWidget(cusum_page)
 
@@ -2373,6 +2418,8 @@ class DetectionPanel(QWidget):
         # (the AnalysisPanel recomputes the live preview from it).
         self.polarity_override.currentTextChanged.connect(self._emit_params)
         self.noise_policy.currentIndexChanged.connect(self._emit_params)
+        self.cusum_edges.currentIndexChanged.connect(self._emit_params)
+        self.cusum_rejoin.toggled.connect(self._emit_params)
         for w in (
             self.filter_cutoff_hz,
             self.filter_order,
@@ -5479,6 +5526,12 @@ class DetectionPanel(QWidget):
             "noise_window_s": float(self.noise_window_s.value()),
             "cusum_k": float(self.cusum_k.value()),
             "cusum_h": float(self.cusum_h.value()),
+            # CUSUM only, like the two above (`modules.DETECTOR_PRIVATE_KEYS`), and always
+            # present so a saved form round-trips whole. The DATA string of the combo, not
+            # its label; an unavailable restored value reads back as itself so the engine
+            # can refuse it.
+            "cusum_edges": self.cusum_edges.currentData(),
+            "cusum_rejoin": bool(self.cusum_rejoin.isChecked()),
             "min_dwell_s": float(self.min_dwell_s.value()),
             "max_dwell_s": max_dwell if max_dwell > 0 else None,
             "filter_cutoff_hz": cutoff,
@@ -5582,6 +5635,15 @@ class DetectionPanel(QWidget):
         detector's off-sentinel for ``max_dwell_s`` / ``merge_gap_s`` / ``filter_cutoff_hz``
         and is translated back into this form's 0-means-off / unchecked spelling.
 
+        ONE EXCEPTION, the CUSUM ``cusum_edges`` / ``cusum_rejoin`` pair: when the dict names
+        its ``detector`` (it is a whole form's state) and lacks either, that one is put back
+        at its default, Classic / off. A form written before the pair existed was a Classic
+        form, and leaving the boxes as they were would restore it as whatever the form held
+        (an earlier table's Half own depth), so the same stored run would be re-run with
+        other edges. The two callers that hand over a snapshot without ``detector`` (a draft
+        or an Undo, and a form seeded from a stamp) complete it themselves
+        (`AnalysisPanel.restore_form_state`, `AnalysisPanel._seed_form_from`).
+
         Ordering is load-bearing in one place: ``k_in`` is applied before ``k_out``, because
         the panel clamps ``k_out``'s maximum to just under ``k_in`` and applying them the
         other way round would silently truncate a stored ``k_out``.
@@ -5618,6 +5680,22 @@ class DetectionPanel(QWidget):
         _apply("noise_window_s", self.noise_window_s.setValue, float)
         _apply("cusum_k", self.cusum_k.setValue, float)
         _apply("cusum_h", self.cusum_h.setValue, float)
+        # The two CUSUM edge settings are the one place an absent key is NOT left alone. A
+        # dict that names its ``detector`` is a WHOLE form's state (only `params()` writes
+        # that key, and every saved project, protocol-less session and stored run carries
+        # it), and one written before these settings existed holds none of them: that form
+        # was a Classic, no-rejoin form, so it restores as one rather than as whatever the
+        # boxes happened to hold. A dict without ``detector`` is a partial update (a revert,
+        # a stage reset, Suggest settings' keys): it moves what it names and nothing else.
+        whole = "detector" in params
+        if "cusum_edges" in params:
+            self.set_cusum_edges(params["cusum_edges"])
+        elif whole:
+            self.set_cusum_edges(CUSUM_EDGE_DEFAULTS["cusum_edges"])
+        if "cusum_rejoin" in params:
+            self.cusum_rejoin.setChecked(bool(params["cusum_rejoin"]))
+        elif whole:
+            self.cusum_rejoin.setChecked(bool(CUSUM_EDGE_DEFAULTS["cusum_rejoin"]))
         _apply("min_dwell_s", self.min_dwell_s.setValue, float)
         # 0 IS the off state for these two spins, which is exactly what None means upstream.
         _apply("max_dwell_s", self.max_dwell_s.setValue, lambda v: float(v or 0.0))
@@ -5686,6 +5764,26 @@ class DetectionPanel(QWidget):
         _apply("normalize_clip_sigma", self.normalize_clip_sigma.setValue, float)
         _apply("normalize_mode", self.set_normalize_mode, str)
         _apply("normalize_enabled", self.set_normalize_enabled, bool)
+
+    def set_cusum_edges(self, value: Any) -> None:
+        """Select CUSUM's edge rule by its data string (``"classic"`` / ``"half_level"`` /
+        ``"half_own"``); ``None`` is the default, Classic.
+
+        A string this build does not offer stays on screen as ``"Unavailable: <value>"`` and
+        is what `params` then reports: the engine must refuse it, rather than a restored
+        analysis quietly running another rule. An unavailable entry an earlier restore left
+        behind is dropped by the next call that names another rule (the next restore); until
+        then it stays in the list, and the engine refuses it again if it is picked.
+        """
+        value = CUSUM_EDGE_DEFAULTS["cusum_edges"] if value is None else str(value)
+        index = self.cusum_edges.findData(value)
+        if index < 0:
+            self.cusum_edges.addItem("Unavailable: " + value, value)
+            index = self.cusum_edges.count() - 1
+        self.cusum_edges.setCurrentIndex(index)
+        for stale in reversed(range(self.cusum_edges.count())):
+            if stale != index and self.cusum_edges.itemData(stale) not in CUSUM_EDGES_LABELS:
+                self.cusum_edges.removeItem(stale)
 
     def set_polarity(self, polarity: int | None) -> None:
         """Select the polarity override: None -> 'auto (measure)', -1 -> 'events down',
@@ -7347,6 +7445,14 @@ class StatsPanel(QWidget):
                              else f"low-pass {_hz_text(cutoff)}")
             except (TypeError, ValueError):
                 parts.append(f"low-pass {cutoff}")
+        if str(detector) == "detect.cusum":
+            # The two edge settings are in the stamp only when the run was NOT at their
+            # defaults, so a result that never touched them reads exactly as it always did.
+            if "cusum_edges" in thresholds:
+                edges = thresholds["cusum_edges"]
+                parts.append(f"{CUSUM_EDGES_LABELS.get(edges, edges)} edges")
+            if thresholds.get("cusum_rejoin"):
+                parts.append("rejoin")
         return f"{name} ({', '.join(parts)})" if parts else name
 
     @classmethod

@@ -483,7 +483,8 @@ def test_the_surrogate_studies_get_the_selected_detectors_dict(qtbot):
     assert {"k_in", "k_out", "noise_policy", "noise_window_s"} <= set(sp)
     full = panel.params()
     assert sp == {k: v for k, v in full.items()
-                  if k not in {"detector", "cusum_k", "cusum_h"}}
+                  if k not in {"detector", "cusum_k", "cusum_h",
+                               "cusum_edges", "cusum_rejoin"}}
     # ...and what the receiver builds from it is a legal detect_events call. This is the
     # exact filter `AnalysisPanel._detect_kwargs_for_truth` applies.
     drop = {"polarity", "k_in", *DETREND_PARAM_KEYS, *FILTER_PARAM_KEYS}

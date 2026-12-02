@@ -833,7 +833,13 @@ def _split_lowpass(detector: Callable[..., Any], detect_kwargs: Mapping[str, Any
     filtered trace and no cutoff finds exactly the same events (a test pins that for both
     detectors) -- the study filters each piece once instead of once per detection. The
     polarity, a precomputed baseline and excluded regions belong to the real trace, not to the
-    pieces the study builds, and are left out."""
+    pieces the study builds, and are left out.
+
+    One exception, accepted: CUSUM with ``cusum_edges`` not ``"classic"`` also reads the
+    cutoff, to widen the guard of its edge rules by half of that filter's rise, and it cannot
+    know the rise of a filter applied here. The study's detections then use the two-sample
+    guard, and some edges land a few samples from where a Detect run of the same form puts
+    them (measured on noise at 5 kHz: the counts of false events differ by under 1 %)."""
     kw = {k: v for k, v in dict(detect_kwargs).items()
           if k not in ("polarity", "recording", "check_polarity", "baseline", "exclude_regions")}
     cutoff = kw.pop("filter_cutoff_hz", None)

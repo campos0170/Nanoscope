@@ -386,7 +386,10 @@ def test_contract_params_key_set_is_unchanged(qtbot):
     2026-11-11: it grew once more with the Schmitt noise-threshold policy (8661d35):
     ``noise_policy`` and ``noise_window_s``. They default to ``detect_events``' own defaults,
     Automatic (which keeps the global threshold on stationary noise) and a 0.25 s window; a
-    saved run from before the policy existed keeps Global (CHANGELOG)."""
+    saved run from before the policy existed keeps Global (CHANGELOG).
+
+    And once more with CUSUM's two edge settings, ``cusum_edges`` and ``cusum_rejoin``: always
+    present so a saved form restores whole, at Classic / off, the detector as it was."""
     panel = DetectionPanel()
     qtbot.addWidget(panel)
     got: list[dict] = []
@@ -415,7 +418,9 @@ def test_contract_params_key_set_is_unchanged(qtbot):
                            "detrend_sg_decim",
                            "notch_freqs", "normalize_clip_sigma",
                            # 2026-11-11 (8661d35): the Schmitt noise-threshold policy.
-                           "noise_policy", "noise_window_s"}
+                           "noise_policy", "noise_window_s",
+                           # CUSUM's edge rule and its rejoin switch (default Classic / off).
+                           "cusum_edges", "cusum_rejoin"}
     assert got[0]["noise_policy"] == "auto"
     assert got[0]["noise_window_s"] == pytest.approx(0.25)
 

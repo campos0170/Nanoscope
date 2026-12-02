@@ -57,9 +57,10 @@ _VALUE_KINDS: dict[str, dict[str, str]] = {
         **dict.fromkeys(("max_dwell_s", "merge_gap_s", "filter_cutoff_hz", "detrend_decim",
                          "polarity"), _NUMBER_OR_NONE),
         **dict.fromkeys(("detrend_enabled", "notch_enabled", "median_enabled", "hp_enabled",
-                         "rmean_enabled", "savgol_enabled", "normalize_enabled"), _FLAG),
-        **dict.fromkeys(("filter_kind", "detrend_method", "hp_kind", "normalize_mode"),
-                        _TEXT),
+                         "rmean_enabled", "savgol_enabled", "normalize_enabled",
+                         "cusum_rejoin"), _FLAG),
+        **dict.fromkeys(("filter_kind", "detrend_method", "hp_kind", "normalize_mode",
+                         "cusum_edges"), _TEXT),
     },
     "baseline": {"rough_s": _NUMBER_OR_NONE, "base_s": _NUMBER_OR_NONE, "source": _TEXT},
 }

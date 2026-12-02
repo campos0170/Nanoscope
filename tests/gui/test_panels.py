@@ -222,8 +222,12 @@ def test_detect_requested_emits_params(qtbot):
     # ``normalize_clip_sigma`` is the model-input clip. Every one of them defaults to
     # the value that was previously frozen, so an untouched panel runs what it always
     # ran.
+    # GREW again for CUSUM's two edge settings, ``cusum_edges`` and ``cusum_rejoin``: always
+    # present so a saved form restores whole, at Classic / off, which is the detector as it
+    # was.
     assert set(got[0]) == {"detector", "noise_policy", "noise_window_s",
                            "polarity", "k_in", "k_out", "cusum_k", "cusum_h",
+                           "cusum_edges", "cusum_rejoin",
                            "min_dwell_s",
                            "max_dwell_s", "filter_cutoff_hz", "merge_gap_s",
                            "filter_order", "filter_kind",
