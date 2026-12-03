@@ -96,6 +96,10 @@ def process_is_running(pid: int) -> bool:
     if not 0 < pid <= _MAX_PID:
         return True
     ctypes, kernel32, _info, _invalid = _kernel32()
+    # ctypes keeps the last error per thread and hands the same value back until a call
+    # sets a new one. Cleared first, so an ``OpenProcess`` that fails without saying why
+    # cannot be read as the "no such process" an earlier probe left behind.
+    ctypes.set_last_error(0)
     handle = kernel32.OpenProcess(_SYNCHRONIZE, False, pid)
     if not handle:
         return ctypes.get_last_error() != _ERROR_INVALID_PARAMETER
@@ -108,13 +112,17 @@ def process_is_running(pid: int) -> bool:
 def file_change_time(path) -> int | None:
     """The file's ``ChangeTime``, in 100 ns steps since 1601, or ``None``.
 
-    NTFS moves it whenever the file's contents or metadata change, and ``os.utime`` cannot
-    set it: it sets the other times only, so a rewrite still shows here after the modified
-    time has been put back.
+    NTFS sets it to the system time whenever the file's contents or metadata change, and
+    ``os.utime`` cannot set it: it sets the other times only, so a rewrite still shows
+    here after the modified time has been put back. That system time is not the precise
+    clock. In one run on a GitHub Windows machine (2026-12-02) 400 rewrites one after
+    another gave 87 different values, the closest 0.3 ms apart, so two changes made closer
+    together than the clock steps carry the same value.
+
     ``None`` means there is no such number to be had: the file cannot be opened even to
     read its attributes, or its volume keeps no change time and reports zero (Microsoft's
-    FAT driver never fills the field in). A caller that needs to know the file is unchanged
-    must then find out some other way.
+    FAT driver never fills the field in; exFAT has not been checked). A caller that needs
+    to know the file is unchanged must then find out some other way.
 
     A symbolic link is followed, as ``os.stat`` follows it. The file is opened for its
     attributes only, which works while another program has it open or locked.

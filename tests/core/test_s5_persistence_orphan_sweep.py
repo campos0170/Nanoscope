@@ -109,8 +109,8 @@ def test_a_live_pid_temp_is_never_touched(tmp_path):
     """Another process's write in flight — or our own — is that write's own business."""
     own = _orphan(tmp_path, pid=os.getpid())
     # pid 1 (launchd) exists on every macOS/Linux box and is not ours to signal. Windows
-    # has no pid 1; its counterpart is pid 4, "System", which always exists and which
-    # OpenProcess refuses to open.
+    # has no pid 1; its counterpart is pid 4, "System", which always exists and reads as
+    # running whether or not Windows lets it be opened.
     other_alive = _orphan(tmp_path, stem="other.csv", pid=4 if sys.platform == "win32" else 1)
     target = tmp_path / "data.csv"
     with staged_write(target) as fh:

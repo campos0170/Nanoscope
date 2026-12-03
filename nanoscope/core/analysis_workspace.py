@@ -232,8 +232,10 @@ def file_fingerprint(path: str | Path, *, chunk_size: int = 1024 * 1024) -> File
 
 
 def _change_token(source: Path, stat: Any) -> int | None:
-    """The number that moves whenever ``source`` is changed in any way, and that a rewrite
-    cannot put back — or ``None`` where no such number is to be had.
+    """The number that moves when ``source`` is changed in any way and that putting its
+    modified time back does not restore — or ``None`` where no such number is to be had.
+    It moves in the steps of the file system's clock, so two changes made within one step
+    are one change to it.
 
     On macOS and Linux it is ``st_ctime_ns``. ON WINDOWS ``st_ctime`` IS THE TIME THE FILE
     WAS CREATED: it stays put when the file is rewritten, so a cache key built on it called

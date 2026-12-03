@@ -201,8 +201,8 @@ def _pid_alive(pid: int) -> bool:
     the very write it belongs to.
 
     ON WINDOWS THE QUESTION IS NEVER PUT TO ``os.kill``. Signal 0 is the POSIX existence
-    probe; on Windows 0 is ``CTRL_C_EVENT``, and CPython's ``os.kill(pid, 0)`` raises a
-    console Ctrl+C and, when the console refuses, opens the process and TERMINATES it. It
+    probe; on Windows 0 is ``CTRL_C_EVENT``, and CPython 3.11's ``os.kill(pid, 0)`` raises
+    a console Ctrl+C and, when the console refuses, opens the process and TERMINATES it. It
     answered "alive" for every dead pid, so nothing was ever swept there; and for a live
     one it could end the other NanoScope in the middle of the very write this probe exists
     to protect. ``_win32.process_is_running`` asks without touching the process.
@@ -790,12 +790,14 @@ def write_staged(target: str | Path, writer, /, *args, **kwargs):
         return writer(staged, *args, **kwargs)
 
 
-#: What Windows answers when asked to delete a file that something still has OPEN:
-#: ERROR_SHARING_VIOLATION (32) for an open handle, and ERROR_ACCESS_DENIED (5), its
-#: catch-all, which a file that is still mapped can give. ``OSError.winerror`` is set on
+#: What Windows answers when asked to delete a file that a program still has OPEN without
+#: having agreed to share its deletion, which is how Python's ``open`` opens a file:
+#: ERROR_SHARING_VIOLATION (32), seen in one run on a GitHub Windows machine. Nothing
+#: else is listed — ERROR_ACCESS_DENIED (5) is also what a read-only file gives, and
+#: letting go of a failed writer does nothing for that. ``OSError.winerror`` is set on
 #: Windows only, so on macOS and Linux — where an open file is deleted like any other —
 #: :func:`_discard` ends at its first ``unlink``.
-_WINDOWS_STILL_OPEN = frozenset({5, 32})
+_WINDOWS_STILL_OPEN = frozenset({32})
 
 
 def _release_failed_writer(failure: BaseException | None) -> None:
@@ -808,8 +810,15 @@ def _release_failed_writer(failure: BaseException | None) -> None:
 
     Left alone are the frames still running — this module's own and every caller's, which
     ``frame.clear`` refuses — and the frames of generators and coroutines, which ``clear``
-    would close even when they are only paused. A chained exception is followed, because a
-    library that wraps its own failure leaves the open file in the ORIGINAL's frames.
+    closes even when they are only paused (CPython 3.11 and 3.12). A chained exception is
+    followed, because a library that wraps its own failure leaves the open file in the
+    ORIGINAL's frames.
+
+    ``failure`` is whatever exception is being handled when the staging file is discarded.
+    That is the write's own failure, or one it happened inside (a save attempted while
+    another error was being handled): then that error's finished frames lose their locals
+    too. A debugger loses its view of them, and whatever only those frames still held is
+    finalized now rather than when the traceback is dropped.
     """
     from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR
 
@@ -837,10 +846,10 @@ def _release_failed_writer(failure: BaseException | None) -> None:
 def _discard(tmp: Path) -> None:
     """Remove a staging file that is not going to land. Never raises.
 
-    ON WINDOWS A FILE THAT IS STILL OPEN CANNOT BE DELETED, and a writer that failed is
-    exactly the writer that did not get to close it. Measured: ``np.savez_compressed``
-    opens a ``ZipFile`` and closes it on its last line, with no ``finally``; when a member
-    fails to write, the archive stays open for as long as the exception's traceback keeps
+    ON WINDOWS A FILE THAT PYTHON STILL HAS OPEN CANNOT BE DELETED, and a writer that
+    fails part-way may not have closed it. Measured: ``np.savez_compressed`` opens a
+    ``ZipFile`` and closes it on its last line, with no ``finally``; when a member fails
+    to write, the archive stays open for as long as the exception's traceback keeps
     numpy's frame alive — which is the whole time the failure is being handled here. On
     macOS the unlink succeeds all the same. On Windows it was refused, the refusal was
     swallowed, and the half-written ``.arrays.npz.saving-*`` stayed beside the user's file
@@ -855,6 +864,10 @@ def _discard(tmp: Path) -> None:
     No ``gc.collect()`` here, deliberately: it would free a handle held in a reference
     cycle, but a collection that destroys a Qt wrapper is the PySide deadlock the test
     suite switches the collector off to avoid, and this runs wherever a write fails.
+
+    "Never raises" covers the letting go as well: ``StagedSet.commit`` calls this before
+    it has put the backups back, and an exception escaping here would leave the set half
+    replaced and hide the write's own failure.
     """
     failure = sys.exc_info()[1]       # the write's own failure, when this is its cleanup
     try:
@@ -863,10 +876,10 @@ def _discard(tmp: Path) -> None:
     except OSError as refusal:
         if getattr(refusal, "winerror", None) not in _WINDOWS_STILL_OPEN:
             return
-    _release_failed_writer(failure)
     try:
+        _release_failed_writer(failure)
         os.unlink(tmp)
-    except OSError:
+    except Exception:
         pass
 
 

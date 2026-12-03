@@ -150,14 +150,15 @@ tags identify tested development baselines and do not promise a stable file or A
   - *Clearing up after a crash.* Before a save or an export NanoScope removes the staging files
     left behind by a NanoScope that did not shut down cleanly, and keeps the ones whose process is
     still running. On Windows the check it used for "still running" (`os.kill(pid, 0)`) is not a
-    check: Python asks Windows for a console Ctrl+C or, when there is no console to raise it in
-    (NanoScope's Windows build has none), opens the process and ends it. So no leftover
+    check: Python 3.11 asks Windows for a console Ctrl+C or, when there is no console to raise it
+    in (NanoScope's Windows build has none), opens the process and ends it. So no leftover
     was ever removed there, and a process still running under the number in a staging file's name
     could be closed. NanoScope now asks Windows whether the process is running without touching
     it.
-  - *A failed export left its working copy behind.* Windows does not delete a file that is still
-    open, and a writer that fails part-way has not closed it (measured with a compressed `.npz`
-    archive). The working copy is now let go of and removed with the failure, as on macOS.
+  - *A failed export left its working copy behind.* Windows does not delete a file that a program
+    still has open, and a writer that fails part-way may still have it open (numpy's compressed
+    `.npz` writer does). The working copy is now let go of and removed with the failure, as on
+    macOS.
   - *A changed model file could be taken for unchanged.* The model's SHA-256 is kept while the file
     looks unchanged, and "unchanged" included a time that on Windows is the file's creation time.
     A model rewritten at the same size, with its modified time put back, kept its previous SHA.

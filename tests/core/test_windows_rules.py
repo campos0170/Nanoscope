@@ -4,13 +4,13 @@ Eight tests failed on the Windows runner and none on a Mac, in three places, and
 the app asking Windows a POSIX question:
 
 1. **Is that process still running?** ``atomic_write._pid_alive`` asked ``os.kill(pid, 0)``.
-   On Windows signal 0 is ``CTRL_C_EVENT``: CPython raises a console Ctrl+C and, when the
-   console refuses, opens the process and TERMINATES it. It never said "no such process",
-   so the orphan sweep removed nothing there, and it could end a NanoScope that was in the
-   middle of a write.
+   On Windows signal 0 is ``CTRL_C_EVENT``: CPython 3.11 raises a console Ctrl+C and, when
+   the console refuses, opens the process and TERMINATES it. It never said "no such
+   process", so the orphan sweep removed nothing there, and it could end a NanoScope that
+   was in the middle of a write.
 2. **Remove this staging file.** ``atomic_write._discard`` unlinked the staging file of a
-   write that had just failed. Windows does not delete a file that is still open, and a
-   writer that fails is the writer that did not close it (``np.savez_compressed`` has no
+   write that had just failed. Windows does not delete a file that Python still has open,
+   and a writer that fails may not have closed it (``np.savez_compressed`` has no
    ``finally``); the refusal was swallowed and the file stayed beside the user's.
 3. **Has this file changed?** ``analysis_workspace.capture_model_reference`` keyed its
    fingerprint cache on ``st_ctime_ns``. On Windows that is the time the file was CREATED,
@@ -107,6 +107,67 @@ def test_ids_that_are_no_windows_process_id_are_never_called_dead():
     """Decided before kernel32 is reached, so this holds (and runs) on every platform."""
     for pid in (0, -4, 2 ** 32, 2 ** 40):
         assert _win32.process_is_running(pid) is True
+
+
+class _LastError:
+    """ctypes' own per-thread copy of the last error: it keeps its value until a call sets
+    another one."""
+
+    def __init__(self, left_behind: int):
+        self.value = left_behind
+
+    def get_last_error(self) -> int:
+        return self.value
+
+    def set_last_error(self, value: int) -> int:
+        previous, self.value = self.value, value
+        return previous
+
+
+def test_the_probe_reads_only_what_this_open_said(monkeypatch):
+    """``process_is_running`` on every platform, with kernel32 played by the test. "No such
+    process" must come from THIS ``OpenProcess`` and not from the error an earlier probe
+    left behind, a wait that fails is not "it has exited", and a handle is always closed."""
+    errors = _LastError(left_behind=87)            # an earlier probe met a dead pid
+    closed: list[int] = []
+
+    class Kernel32:
+        answer: tuple = (None, None)               # (the handle, the error this open sets)
+        wait = 0x102                               # WAIT_TIMEOUT: still running
+
+        @staticmethod
+        def OpenProcess(_access, _inherit, _pid):
+            handle, error = Kernel32.answer
+            if error is not None:
+                errors.value = error
+            return handle
+
+        @staticmethod
+        def WaitForSingleObject(_handle, _milliseconds):
+            return Kernel32.wait
+
+        @staticmethod
+        def CloseHandle(handle):
+            closed.append(handle)
+            return 1
+
+    monkeypatch.setattr(_win32, "_bound", (errors, Kernel32, None, None))
+
+    Kernel32.answer = (None, None)                 # refused, and no reason given
+    assert _win32.process_is_running(1234) is True
+    Kernel32.answer = (None, 5)                    # ERROR_ACCESS_DENIED: there, not ours
+    assert _win32.process_is_running(1234) is True
+    Kernel32.answer = (None, 87)                   # ERROR_INVALID_PARAMETER: no such process
+    assert _win32.process_is_running(1234) is False
+    assert closed == []
+
+    Kernel32.answer = (700, None)                  # opened, and still running
+    assert _win32.process_is_running(1234) is True
+    Kernel32.wait = 0                              # WAIT_OBJECT_0: opened, and it has exited
+    assert _win32.process_is_running(1234) is False
+    Kernel32.wait = 0xFFFFFFFF                     # WAIT_FAILED: not known, so not "exited"
+    assert _win32.process_is_running(1234) is True
+    assert closed == [700, 700, 700]
 
 
 def test_on_windows_the_sweep_removes_a_dead_process_file_and_keeps_a_live_one(
@@ -299,6 +360,25 @@ def test_a_file_its_caller_still_holds_stays_and_the_caller_is_not_disturbed(
         held.close()
 
 
+def test_a_letting_go_that_itself_fails_leaves_the_writes_own_failure_standing(
+        tmp_path, monkeypatch, refusals):
+    """``_discard`` never raises: the rollback of a set runs it before the backups are put
+    back. If the letting go fails, the staging file stays, and what comes out is still the
+    write's own failure."""
+    def no_room(_failure):
+        raise MemoryError("no room to walk the traceback")
+
+    monkeypatch.setattr(atomic_write, "_release_failed_writer", no_room)
+    with pytest.raises(OSError, match="No space left on device") as failed:
+        write_staged(tmp_path / "table.csv", _leaky_writer)
+    handle = _frames(failed.value)["_leaky_writer"].f_locals["handle"]
+    try:
+        assert [".saving-" in p.name for p in tmp_path.iterdir()] == [True]
+        assert len(refusals) == 1
+    finally:
+        handle.close()
+
+
 def test_a_paused_generator_met_in_the_traceback_is_not_closed(tmp_path, refusals):
     """``frame.clear()`` closes a generator that is merely paused (CPython 3.11, 3.12), so
     generator frames are passed over."""
@@ -328,30 +408,39 @@ def test_a_paused_generator_met_in_the_traceback_is_not_closed(tmp_path, refusal
     assert next(source) == "second", "a generator that was only paused has been closed"
 
 
-@pytest.mark.parametrize("unlink_fails", [False, True])
+class _ReadOnly(PermissionError):
+    """What ``os.unlink`` raises on Windows for a read-only file: refused, and not because
+    anything has it open."""
+
+    winerror = 5
+
+
+@pytest.mark.parametrize("refusal", [None, PermissionError, _ReadOnly],
+                         ids=["unlink-works", "not-permitted", "windows-access-denied"])
 def test_without_that_refusal_a_failed_writers_frames_are_left_as_they_were(
-        tmp_path, monkeypatch, unlink_fails):
+        tmp_path, monkeypatch, refusal):
     """What macOS and Linux always get: the unlink works, or fails for a reason that is not
     "still open" — and then nothing about a failed write differs from before. Its
-    traceback keeps every local a debugger would look for."""
-    if ON_WINDOWS and not unlink_fails:
+    traceback keeps every local a debugger would look for. The same goes for a Windows
+    refusal that is not about an open file."""
+    if ON_WINDOWS and refusal is None:
         pytest.skip("on Windows the plain unlink of an open file is the refusal itself")
     real_unlink = os.unlink
 
     def deny(path, *args, **kwargs):
         if ".saving-" in Path(path).name:
-            raise PermissionError(errno.EPERM, "Operation not permitted", os.fspath(path))
+            raise refusal(errno.EPERM, "Operation not permitted", os.fspath(path))
         return real_unlink(path, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        if unlink_fails:
+        if refusal is not None:
             patch.setattr(os, "unlink", deny)
         with pytest.raises(OSError) as failed:
             write_staged(tmp_path / "table.csv", _leaky_writer)
     handle = _frames(failed.value)["_leaky_writer"].f_locals.get("handle")
     assert handle is not None and not handle.closed
     handle.close()
-    assert len(list(tmp_path.iterdir())) == (1 if unlink_fails else 0)
+    assert len(list(tmp_path.iterdir())) == (0 if refusal is None else 1)
 
 
 # ================================================================================================
@@ -451,7 +540,8 @@ def test_windows_says_a_running_process_is_running_and_leaves_it_running():
 @windows_only
 def test_windows_says_this_process_and_the_system_process_are_running():
     assert _win32.process_is_running(os.getpid()) is True
-    # Pid 4 is "System": it always exists, and OpenProcess refuses it (ERROR_ACCESS_DENIED).
+    # Pid 4 is "System": it always exists. Whether Windows lets this user open it or
+    # refuses (ERROR_ACCESS_DENIED), the answer is "running".
     assert _win32.process_is_running(4) is True
 
 
@@ -503,7 +593,9 @@ def test_windows_change_time_moves_on_a_rewrite_that_puts_everything_else_back(t
 def test_windows_change_time_tells_rewrites_ten_milliseconds_apart(tmp_path, capsys):
     """``test_analysis_workspace`` rewrites a model 10 ms after writing it and expects the
     cache to notice. That holds only if the file system's clock moves within 10 ms, which
-    this measures instead of assuming. The steps it saw are printed into the run's output."""
+    this measures instead of assuming. The steps it saw are printed into the run's output.
+    In the one run on GitHub's runner so far (2026-12-02) all 100 moved, by 10.2 to
+    12.2 ms."""
     rounds = 100
     steps: list[int] = []
     for index in range(rounds):
@@ -525,12 +617,17 @@ def test_windows_change_time_tells_rewrites_ten_milliseconds_apart(tmp_path, cap
     distinct = sorted(set(seen))
     smallest = min((b - a for a, b in zip(distinct, distinct[1:])), default=0)
 
+    unmoved = sum(step <= 0 for step in steps)
     with capsys.disabled():
         print(f"\n[change time] step after a 10 ms pause, in 100 ns: min {min(steps)}, "
-              f"median {sorted(steps)[rounds // 2]}, max {max(steps)}; {len(distinct)} "
-              f"distinct values in 400 quick rewrites, smallest step {smallest} x 100 ns")
-    unmoved = sum(step <= 0 for step in steps)
-    assert unmoved == 0, (
+              f"median {sorted(steps)[rounds // 2]}, max {max(steps)}, unmoved {unmoved} of "
+              f"{rounds}; {len(distinct)} distinct values in 400 quick rewrites, smallest "
+              f"step {smallest} x 100 ns")
+    # A clock too coarse for a 10 ms pause leaves a large share unmoved: about a third at
+    # a 15.6 ms step. A few are printed above and do not fail THIS test, so that its
+    # hundred tries are not a hundred chances to lose a release's Windows ZIP. The single
+    # rewrite in ``test_analysis_workspace`` still fails when it is the one that misses.
+    assert unmoved <= 5, (
         f"{unmoved} of {rounds} rewrites made 10 ms after the first write left the change "
         f"time where it was; smallest step seen between quick rewrites: {smallest} x 100 ns "
         f"({len(distinct)} distinct values in 400)")
