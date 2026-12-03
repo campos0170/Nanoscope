@@ -143,6 +143,142 @@ def test_same_minute_builds_have_fine_grained_id_not_unique_bundle_number(source
     assert first["build_id"] != second["build_id"]
 
 
+#: The two builds of release v49.45.53: the Mac app, and the Windows program GitHub built for it
+#: twelve minutes later, which called itself 49.45.65.
+MAC_BUILD = datetime(2026, 12, 3, 11, 53, 9, 953060, tzinfo=timezone.utc)
+WINDOWS_BUILD = datetime(2026, 12, 3, 12, 5, 8, 264425, tzinfo=timezone.utc)
+
+
+def test_a_build_for_a_release_carries_the_releases_number_and_its_own_identity(source, monkeypatch):
+    monkeypatch.setattr(identity, "_git", lambda *args: None)
+    monkeypatch.setattr(identity, "environment_manifest", lambda root: {})
+    assert identity.bundle_version(MAC_BUILD) == "49.45.53"
+    assert identity.bundle_version(WINDOWS_BUILD) == "49.45.65"
+    plain = identity.create_build_record(source, now=WINDOWS_BUILD)
+    joined = identity.create_build_record(source, now=WINDOWS_BUILD, release_tag="v49.45.53")
+    assert plain["bundle_version"] == "49.45.65"
+    assert "release_tag" not in plain
+    assert joined["bundle_version"] == "49.45.53"
+    assert joined["release_tag"] == "v49.45.53"
+    # Nothing else moves: the build keeps its own time, its own id and its own source digest.
+    assert joined["built_at_utc"] == "2026-12-03T12:05:08.264425Z"
+    assert joined["build_id"].startswith("20261203T120508264425Z-")
+    assert ({key: value for key, value in joined.items() if key not in ("bundle_version", "release_tag")}
+            == {key: value for key, value in plain.items() if key != "bundle_version"})
+    assert identity.create_build_record(source, now=WINDOWS_BUILD, release_tag=None) == plain
+    assert identity.create_build_record(source, now=WINDOWS_BUILD, release_tag="") == plain
+    assert identity.create_build_record(source, now=WINDOWS_BUILD, release_tag="  v49.45.53\n") == joined
+
+
+@pytest.mark.parametrize("tag, number", [
+    ("v49.45.53", "49.45.53"),
+    ("49.45.53", "49.45.53"),          # the tag without its "v"
+    ("  v49.45.53\n", "49.45.53"),
+    ("v49.45.65", "49.45.65"),         # the very minute of this build
+    ("v49.45.09", "49.45.9"),          # zeros a bundle version is never written with
+    ("v1.0.0", "1.0.0"),               # the first minute there is
+    ("v49.45.66", None),               # a minute this build has not reached
+    ("v49.46.0", None),
+    ("v2026.12.3", None),              # a date is not a build number
+    ("v0.2.0", None),                  # before the first minute: a marketing version, say
+    ("V49.45.53", None),               # the workflow strips a lower-case "v" only
+    ("v49.45", None),
+    ("v49.45.53.1", None),
+    ("v49.45.530", None),
+    ("v49.44.530", None),              # an earlier build by its order, but no bundle version
+    ("v48.100.1", None),
+    ("v00049.45.53", None),
+    ("v49.-1.53", None),
+    ("v49.45.53-rc1", None),
+    ("v\u0664\u0669.\u0664\u0665.\u0665\u0663", None),   # digits to Python, but not ASCII ones
+    ("nightly", None),
+    ("", None),
+])
+def test_only_a_tag_that_names_a_build_no_later_than_this_one_is_taken(tag, number):
+    assert identity.release_bundle_version(tag, WINDOWS_BUILD) == number
+
+
+def test_a_tag_that_names_no_build_leaves_the_build_its_own_number(source, monkeypatch):
+    monkeypatch.setattr(identity, "_git", lambda *args: None)
+    monkeypatch.setattr(identity, "environment_manifest", lambda root: {})
+    plain = identity.create_build_record(source, now=WINDOWS_BUILD)
+    for tag in ("nightly", "v49.45.66", "v2026.12.3", "v0.2.0"):
+        assert identity.create_build_record(source, now=WINDOWS_BUILD, release_tag=tag) == plain
+
+
+def test_the_build_reads_the_release_to_join_from_its_environment(source, monkeypatch, capsys):
+    monkeypatch.setattr(identity, "_git", lambda *args: None)
+    monkeypatch.setattr(identity, "environment_manifest", lambda root: {})
+    # "v1.0.0" is the first minute of the epoch, so it is earlier than any clock this can run on.
+    monkeypatch.setenv(identity.RELEASE_TAG_VARIABLE, " v1.0.0 ")
+    record, path = identity.write_build_record(source)
+    assert path == source / "build" / "release-metadata" / "_build_info.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == record
+    assert record["bundle_version"] == "1.0.0"
+    assert record["release_tag"] == "v1.0.0"
+    assert "bundle version 1.0.0, taken from release v1.0.0" in capsys.readouterr().err
+
+    # A tag that names no build is said in the build log, and changes nothing in the record.
+    monkeypatch.setenv(identity.RELEASE_TAG_VARIABLE, "nightly")
+    record, _ = identity.write_build_record(source)
+    assert "release_tag" not in record
+    assert record["bundle_version"] != "1.0.0"
+    said = capsys.readouterr().err
+    assert "this build's own" in said and "'nightly'" in said
+
+    # No release (the macOS build, and a plain Windows build, where the variable is set but
+    # empty): the build's own number, and not a word.
+    for setting in ("", "   ", None):
+        if setting is None:
+            monkeypatch.delenv(identity.RELEASE_TAG_VARIABLE)
+        else:
+            monkeypatch.setenv(identity.RELEASE_TAG_VARIABLE, setting)
+        record, _ = identity.write_build_record(source)
+        assert "release_tag" not in record
+        assert record["bundle_version"] != "1.0.0"
+        captured = capsys.readouterr()
+        assert captured.err == "" and captured.out == ""
+
+
+@pytest.mark.parametrize("failure", [BrokenPipeError(32, "Broken pipe"),
+                                     ValueError("I/O operation on closed file")])
+def test_a_build_log_that_cannot_be_written_does_not_stop_the_build(source, monkeypatch, failure):
+    monkeypatch.setattr(identity, "_git", lambda *args: None)
+    monkeypatch.setattr(identity, "environment_manifest", lambda root: {})
+
+    class Unwritable:
+        def write(self, text):
+            raise failure
+
+        def flush(self):
+            raise failure
+
+    for tag in ("v1.0.0", "nightly"):  # a tag that is taken, and one that is not: both are said
+        monkeypatch.setenv(identity.RELEASE_TAG_VARIABLE, tag)
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "stderr", Unwritable())
+            record, path = identity.write_build_record(source)
+        assert json.loads(path.read_text(encoding="utf-8")) == record
+        assert record.get("release_tag") == ("v1.0.0" if tag == "v1.0.0" else None)
+
+
+def test_the_windows_workflow_names_the_release_to_the_build_and_to_nothing_else():
+    """The build job is told the release; the tests are not, or a release run would test another
+    program than a branch run does."""
+    text = (ROOT / ".github/workflows/windows-build.yml").read_text(encoding="utf-8")
+    jobs = "\n" + text.split("\njobs:\n", 1)[1]
+    assert jobs.index("\n  test:\n") < jobs.index("\n  build:\n") < jobs.index("\n  attach:\n")
+    before_build, rest = jobs.split("\n  build:\n", 1)
+    build, attach = rest.split("\n  attach:\n", 1)
+    setting = f"      {identity.RELEASE_TAG_VARIABLE}: ${{{{ github.event.release.tag_name || inputs.release_tag }}}}\n"
+    assert build.count(setting) == 1
+    # At the job's own level, before its steps: every step of the build sees it.
+    assert build.index("\n    env:\n") < build.index(setting) < build.index("\n    steps:\n")
+    assert text.count(identity.RELEASE_TAG_VARIABLE) == 1
+    # The same release the ZIP is attached to.
+    assert "  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}\n" in text.split("\njobs:\n", 1)[0]
+
+
 def test_unknown_git_is_not_reported_clean(source, monkeypatch):
     monkeypatch.setattr(identity, "_git", lambda *args: None)
     monkeypatch.setattr(identity, "environment_manifest", lambda root: {})

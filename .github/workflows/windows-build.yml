@@ -10,6 +10,8 @@ name: Windows build
 #     branch's app code (nanoscope/ and pyproject.toml) is identical to the tag's, so the ZIP
 #     carries the same app as the release's DMG. Packaging may differ: that is how a release made
 #     before a Windows packaging fix still gets a working Windows build.
+# Either way the program carries the release's build number (the tag without its "v"), not the
+# minute it was built in, so both downloads of a release name the same build.
 #
 # Job logs need a signed-in GitHub account to read. Test and build failures are therefore also
 # written as annotations, which the public API returns without one.
@@ -122,6 +124,11 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      # A program built for a release takes the release's build number, so the ZIP and the DMG of
+      # one release show the same one (packaging/build_identity.py reads this). Empty for a plain
+      # build, which keeps its own number. For this job only: the tests must not see it.
+      NANOSCOPE_RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
     steps:
       - uses: actions/checkout@v6
       - name: Check this commit has the release's app code

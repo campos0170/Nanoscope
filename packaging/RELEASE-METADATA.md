@@ -23,6 +23,17 @@ clock is correct. **Builds in the same minute can share this number**; use the
 full microsecond build ID and source hash to distinguish them. Out-of-range
 dates fail rather than wrapping. This is not a globally allocated release
 sequence, and no uniqueness guarantee is made for simultaneous builds.
+
+A build made to join a GitHub release takes that release's number instead of
+its own minute. The Windows workflow sets `NANOSCOPE_RELEASE_TAG` to the
+release's tag (`v49.45.53`) for its build job; the record then carries the
+tag's number as `bundle_version` and the tag as `release_tag`, so the Windows
+program and the Mac app of one release name the same build. Build time, build
+ID and source hash stay the build's own, so for such a build the number is
+the release's minute, not the minute of `built_at_utc`. A tag that is not a
+bundle version, or that names a later minute than the build, is ignored: the
+build keeps its own number and says so in its log.
+
 The immutable build ID and source SHA are also recorded in Info.plist. Windows
 version resources are generated from the same marketing version and include
 the build ID in their comments. These identify inputs; they do not promise

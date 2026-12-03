@@ -72,6 +72,9 @@ keeps the ZIP as a run artifact for 30 days.
   that branch's app code (`nanoscope/` and `pyproject.toml`) is identical to the tag's, so the ZIP
   carries the same app as the DMG. Only packaging may differ, which is how a release made before
   a Windows packaging fix still gets a working Windows build.
+- Either way the program carries the release's build number (the tag without its `v`), as the
+  DMG's app does, and not the minute it was built in: see `RELEASE-METADATA.md`. A plain build,
+  on a push, keeps its own number.
 
 The tests run under `.github/scripts/run_tests_resumably.py`, which names a test that hangs or
 stops pytest and carries on after it, and every failure is posted as an annotation on the run.

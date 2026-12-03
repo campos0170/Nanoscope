@@ -11,9 +11,12 @@ from datetime import datetime, timezone
 import hashlib
 from importlib import metadata
 import json
+import os
 from pathlib import Path
 import platform
+import re
 import subprocess
+import sys
 import tomllib
 
 from packaging.markers import default_environment
@@ -23,6 +26,10 @@ from packaging.utils import canonicalize_name
 ROOT = Path(__file__).resolve().parent.parent
 OPTIONAL_RUNTIME = ("tensorflow", "tensorflow-macos", "keras", "numba")
 BUILD_TOOLS = ("pyinstaller", "pyinstaller-hooks-contrib", "setuptools", "wheel", "pillow")
+#: The tag of the release a build is made to join (``v49.45.53``). GitHub's Windows build sets it
+#: (.github/workflows/windows-build.yml); a build made before its release exists, as the macOS
+#: one is, leaves it unset.
+RELEASE_TAG_VARIABLE = "NANOSCOPE_RELEASE_TAG"
 
 
 def marketing_version(root=ROOT):
@@ -169,7 +176,35 @@ def bundle_version(now):
     return f"{ordinal // 10000}.{ordinal // 100 % 100}.{ordinal % 100}"
 
 
-def create_build_record(root=ROOT, *, now=None):
+def release_bundle_version(tag, now):
+    """The bundle version that a release's tag names, or None when it names none.
+
+    A release is tagged with the bundle version of the build it was made from (``v49.45.53``).
+    That number counts UTC minutes, so a build made later to join the same release (GitHub
+    builds the Windows program once the release is published) would carry another: release
+    49.45.53 shipped a Windows program that called itself 49.45.65, in its About window and in
+    the projects it saved. Such a build takes the release's number instead.
+
+    None, never an error, for a tag that is not such a number or that names a minute after
+    ``now``. The build then keeps its own number, as every build did before; a refusal would
+    cost the release its Windows download over a label.
+    """
+    match = re.fullmatch(r"v?([0-9]{1,4})\.([0-9]{1,2})\.([0-9]{1,2})", str(tag).strip())
+    if match is None:
+        return None
+    named = tuple(int(part) for part in match.groups())
+    own = tuple(int(part) for part in bundle_version(now).split("."))
+    if named[0] < 1 or named > own:  # before the epoch, or a minute this build has not reached
+        return None
+    return ".".join(str(part) for part in named)
+
+
+def create_build_record(root=ROOT, *, now=None, release_tag=None):
+    """The record of one build. ``release_tag``: the release it is made to join, if any.
+
+    A build for a release carries that release's bundle version and names the tag it took it
+    from (``release_tag``, present only then); ``build_id`` and ``built_at_utc`` stay its own.
+    """
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError("Build time must include a time zone")
@@ -178,21 +213,35 @@ def create_build_record(root=ROOT, *, now=None):
     status = _git(root, "status", "--porcelain", "--untracked-files=normal")
     digest = source_digest(root)
     stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
-    return {"schema_version": 1, "version": marketing_version(root),
-            "build_id": f"{stamp}-{(commit or 'nogit')[:12]}-{'dirty-' if status else ''}{digest[:12]}",
-            "bundle_version": bundle_version(now),
-            "built_at_utc": now.isoformat(timespec="microseconds").replace("+00:00", "Z"),
-            "git_commit": commit, "git_dirty": None if status is None else bool(status),
-            "source_sha256": digest, "environment": environment_manifest(root)}
+    record = {"schema_version": 1, "version": marketing_version(root),
+              "build_id": f"{stamp}-{(commit or 'nogit')[:12]}-{'dirty-' if status else ''}{digest[:12]}",
+              "bundle_version": bundle_version(now),
+              "built_at_utc": now.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+              "git_commit": commit, "git_dirty": None if status is None else bool(status),
+              "source_sha256": digest, "environment": environment_manifest(root)}
+    released = release_bundle_version(release_tag, now) if release_tag else None
+    if released is not None:
+        record["bundle_version"] = released
+        record["release_tag"] = str(release_tag).strip()
+    return record
 
 
 def write_build_record(root=ROOT, destination=None):
+    """Write the record both specs embed. Reads the release to join from the environment."""
     root = Path(root)
     destination = Path(destination) if destination else root / "build" / "release-metadata"
     destination.mkdir(parents=True, exist_ok=True)
-    record = create_build_record(root)
+    release_tag = os.environ.get(RELEASE_TAG_VARIABLE, "").strip()
+    record = create_build_record(root, release_tag=release_tag or None)
     path = destination / "_build_info.json"
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if release_tag:  # one line in the build log, on stderr like PyInstaller's own
+        took = ("taken from release " + release_tag if "release_tag" in record else
+                f"this build's own: {release_tag!r} names no bundle version of this minute or an earlier one")
+        try:
+            print(f"build_identity: bundle version {record['bundle_version']}, {took}", file=sys.stderr)
+        except (OSError, ValueError):  # a log that cannot be written must not stop a build
+            pass
     return record, path
 
 
