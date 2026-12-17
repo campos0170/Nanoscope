@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+from dataclasses import replace
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -172,6 +173,10 @@ class CalibrationPanel(QtWidgets.QWidget):
 
         session.calibrationChanged.connect(self._on_calibration_changed)
         session.documentClosed.connect(self._on_document_closed)
+        # A recording OPENING can make this channel's calibration reach one more file, and the
+        # count is in the button's own label — so it is re-derived there too, not only when the
+        # selection moves.
+        session.documentOpened.connect(lambda _doc_id: self._refresh_apply_all())
         self._show_empty()
 
     # -- UI ---------------------------------------------------------------------------------------
@@ -402,8 +407,14 @@ class CalibrationPanel(QtWidgets.QWidget):
         self._btn_apply.setText("Apply" + PENDING_MARK)
         self._btn_apply.setMinimumWidth(self._btn_apply.sizeHint().width())
         self._btn_apply.setText("Apply")
+        # Beside Apply, never instead of it: Apply keeps meaning exactly "this channel of this
+        # recording", and the one that reaches further says how far in its own label.
+        self._btn_apply_all = QtWidgets.QPushButton("Apply to matching…")
+        self._btn_apply_all.setEnabled(False)
+        self._btn_apply_all.clicked.connect(self._apply_to_matching)
         btns.addWidget(self._btn_reset)
         btns.addStretch(1)
+        btns.addWidget(self._btn_apply_all)
         btns.addWidget(self._btn_apply)
         root.addLayout(btns)
         # The tab's run key (Ctrl/⌘+Return or Ctrl/⌘+keypad Enter) presses this Apply; the
@@ -566,6 +577,9 @@ class CalibrationPanel(QtWidgets.QWidget):
             self._loading = False
         self._update_preview()
         self._refresh_apply_mark()
+        # How many OTHER open recordings this calibration would reach is a fact about the
+        # session, not about the boxes, so it is re-derived wherever the panel repaints.
+        self._refresh_apply_all()
 
     def _set_status(self, text: str) -> None:
         self._status.setText(text)
@@ -952,8 +966,16 @@ class CalibrationPanel(QtWidgets.QWidget):
     # default. *Reset to default* does that by definition; *Apply* does it too, the moment
     # the typed values happen to be the defaults. Fixing only the button that made it obvious
     # would leave the identical silent deletion one keystroke away.
-    def _commit(self, cal: ChannelCalibration, *, action: str = "Apply") -> bool:
+    def _commit(self, cal: ChannelCalibration, *, action: str = "Apply",
+                target: tuple[str, int] | None = None, quiet: bool = False) -> bool:
         """Install ``cal`` on the selected channel. False == the user declined.
+
+        ``target`` names a DIFFERENT (doc_id, channel) to commit to, for "Apply to all
+        matching" — which is the whole reason this parameter exists rather than a second
+        commit path: every write that can delete a user's sidecar goes through this one
+        function, and the AST guard in tests/gui/test_sidecar_safety.py enforces exactly
+        that. ``quiet`` leaves the status line to the caller, so a batch of seven writes
+        reports once instead of overwriting itself seven times.
 
         Asks BEFORE the write whenever it would destroy something the app cannot put back,
         and afterwards states what actually happened to the file, so a loss is never
@@ -979,9 +1001,11 @@ class CalibrationPanel(QtWidgets.QWidget):
         reads as the app talking about something else, and the natural response is to accept
         it without reading.
         """
-        if self._sel is None:
+        if target is None and self._sel is None:
             return False
-        doc_id, ch = self._sel
+        doc_id, ch = target if target is not None else self._sel
+        if not self._session.has_document(doc_id):
+            return False
         effect = self._session.sidecar_effect_of(doc_id, ch, cal)
         path = sidecar_path(self._session.document(doc_id).meta.path)
         if effect == SIDECAR_REMOVED:
@@ -996,7 +1020,8 @@ class CalibrationPanel(QtWidgets.QWidget):
         reason: list[str] = []
         self.commitStarting.emit(doc_id, ch, action)
         outcome = self._session.set_calibration(doc_id, ch, cal, reason=reason)
-        self._set_status(self._outcome_text(outcome, doc_id, reason))
+        if not quiet:
+            self._set_status(self._outcome_text(outcome, doc_id, reason))
         return True
 
     def _confirm_sidecar_removal(self, path, *, action: str = "Apply") -> bool:
@@ -1068,22 +1093,177 @@ class CalibrationPanel(QtWidgets.QWidget):
         :func:`sidecar_outcome_text`, which an undo of the commit speaks through too."""
         return sidecar_outcome_text(outcome, self._session.document(doc_id).meta.path, reason)
 
-    def _apply(self) -> None:
+    def _pending_calibration(self) -> ChannelCalibration | None:
+        """What the boxes say, as a :class:`ChannelCalibration`, or None when there is
+        nothing to commit. Shared by *Apply* and *Apply to all matching* so the two can
+        never commit different things from one set of boxes."""
         if self._sel is None:
-            return
+            return None
         pend = self._pending()
         if pend is None:
-            return
+            return None
         doc_id, ch = self._sel
         gain, offset = pend
         existing = self._session.calibration(doc_id, ch)
-        target_units = self._units.text().strip()
         # A user edit carries no measurement/header evidence -> provenance UNKNOWN, but keep the
         # advisory note (e.g. the IN14 10x explanation) so the reason it existed survives.
-        cal = ChannelCalibration(gain=gain, offset=offset, target_units=target_units,
-                                 provenance=Provenance.UNKNOWN, note=existing.note,
-                                 kind=self._treat_as.currentData())
+        return ChannelCalibration(gain=gain, offset=offset,
+                                  target_units=self._units.text().strip(),
+                                  provenance=Provenance.UNKNOWN, note=existing.note,
+                                  kind=self._treat_as.currentData())
+
+    def _apply(self) -> None:
+        cal = self._pending_calibration()
+        if cal is None:
+            return
         self._commit(cal, action="Apply")
+
+    # -- apply to every open recording of the same shape ------------------------------------------
+    #: What "the same shape" means: the same channels, in the same order, named and declared the
+    #: same way by their own files. NOT the sample rate, the length or the format — a calibration
+    #: converts one channel's numbers and knows nothing about any of those.
+    def _layout_key(self, doc) -> tuple:
+        return tuple((info.index, info.name, info.raw_units, info.kind)
+                     for info in doc.meta.channels)
+
+    def _matching_targets(self) -> list[tuple[str, str]]:
+        """``(doc_id, display name)`` of every OTHER open recording this channel's calibration
+        can be applied to unchanged, in the order they were opened.
+
+        THE CASE THIS EXISTS FOR. A rig writes one file per cell, and the thing the file cannot
+        say is which of its channels is the ionic current — so the user declares it, by hand, on
+        the Calibration tab, once per recording. [MEASURED] 2026-12-16: eight Yokogawa exports of
+        one experiment, identical channel layout (``CH2``/``CH3``, both raw volts), eight
+        identical trips through this panel. Nothing in the app could say "and the other seven".
+
+        Segments are excluded: a segment writes no sidecar (``Session.set_calibration``) and
+        inherits its parent's calibration anyway, so offering it here would promise a file that
+        is never written.
+        """
+        from ..core.segment import SegmentDocument
+
+        if self._sel is None:
+            return []
+        doc_id, ch = self._sel
+        if not self._session.has_document(doc_id):
+            return []
+        here = self._session.document(doc_id)
+        if not isinstance(here, TraceDocument):
+            return []
+        key = self._layout_key(here)
+        out: list[tuple[str, str]] = []
+        for doc in self._session.documents():
+            if doc.doc_id == doc_id or isinstance(doc, SegmentDocument):
+                continue
+            if self._layout_key(doc) == key and ch < len(doc.meta.channels):
+                out.append((doc.doc_id, doc.display_name))
+        return out
+
+    def _refresh_apply_all(self) -> None:
+        """Enable *Apply to all matching* and say in its own label how many it would reach.
+
+        A count in the label, not only in a tooltip: this button writes a file next to the
+        user's data for every recording it touches, and how many that is must be legible
+        before it is pressed, not after.
+        """
+        targets = self._matching_targets()
+        self._btn_apply_all.setEnabled(bool(targets))
+        self._btn_apply_all.setText(
+            f"Apply to {len(targets)} matching…" if targets else "Apply to matching…")
+        self._btn_apply_all.setToolTip(
+            "Applies these gain, offset, unit and “Treat this channel as” settings to the same "
+            "channel of every other open recording whose channels match this one's exactly "
+            "(same order, names, declared units and kinds).\n\nA recording whose saved "
+            "calibration file would be DELETED by it, or whose note would be dropped, is "
+            "skipped and named — do those one at a time.\n\nEach recording gets its own "
+            "undoable “Apply calibration” step."
+            if targets else
+            "No other open recording has exactly these channels.")
+
+    def _apply_to_matching(self) -> None:
+        """Commit the boxes to the same channel of every matching open recording.
+
+        Destructive writes are SKIPPED, not asked about one modal at a time: the two things a
+        commit can destroy (the sidecar file, a note inside it) are explained by confirmations
+        written for one recording the user is looking at, and seven of those in a row is a
+        dialog storm answered by reflex — the exact failure the recovery-prompt habit already
+        taught this project to avoid. What is skipped is named, and doing it per recording,
+        with its confirmation, is still right there.
+        """
+        base = self._pending_calibration()
+        if base is None or self._sel is None:
+            return
+        _, ch = self._sel
+        targets = self._matching_targets()
+        if not targets:
+            return
+        safe: list[tuple[str, str]] = []
+        skipped: list[str] = []
+        for did, name in targets:
+            if self._session.sidecar_effect_of(did, ch, self._for_target(base, did, ch)) \
+                    == SIDECAR_REMOVED:
+                skipped.append(name)
+            else:
+                safe.append((did, name))
+        if not safe:
+            self._set_status(
+                f"Nothing applied: all {len(skipped)} matching recording(s) would lose a saved "
+                f"calibration file or a note. Apply to them one at a time.")
+            return
+        if not self._confirm_apply_to_matching([n for _, n in safe], skipped, ch):
+            self._set_status("Nothing changed.")
+            return
+        done = sum(1 for did, _ in safe
+                   if self._commit(self._for_target(base, did, ch), action="Apply",
+                                   target=(did, ch), quiet=True))
+        text = f"Applied to {done} other recording(s)."
+        if skipped:
+            text += (f" Skipped {len(skipped)} that would lose a saved calibration file: "
+                     f"{', '.join(skipped)}.")
+        self._set_status(text)
+
+    def _for_target(self, base: ChannelCalibration, doc_id: str, ch: int) -> ChannelCalibration:
+        """``base`` as it must be written to ANOTHER recording's channel: the numbers, the
+        units and the kind travel; the NOTE does not.
+
+        A note is evidence about one channel — "measured against the 1 MOhm resistor on
+        2026-02-14" — so copying it onto seven other recordings makes a claim about them that
+        nobody measured, and overwrites whatever each of them had to say for itself. Caught by
+        ``test_a_target_keeps_its_own_note``, which the first draft of this method failed:
+        every target came out carrying the SELECTED channel's note, the other recordings'
+        notes gone from files that were not even reported as changed.
+        """
+        return replace(base, note=self._session.calibration(doc_id, ch).note)
+
+    def _confirm_apply_to_matching(self, names: list[str], skipped: list[str],
+                                   ch: int) -> bool:
+        """Ask before writing a calibration sidecar next to several of the user's recordings.
+
+        A separate method for the same reason as the other two confirmations: a suite that
+        cannot answer it cannot pin what it guards.
+        """
+        channel = ""
+        if self._sel is not None and self._session.has_document(self._sel[0]):
+            info = self._session.document(self._sel[0]).meta.channels[ch]
+            channel = info.name or f"channel {ch}"
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        # PLAIN TEXT: every name below is a file name of the user's.
+        box.setTextFormat(QtCore.Qt.PlainText)
+        box.setWindowTitle("Apply calibration to matching recordings")
+        box.setText(f"Apply this calibration of “{channel}” to {len(names)} other "
+                    f"recording(s)?")
+        detail = ("A calibration file is written next to each one, and each gets its own "
+                  "undoable “Apply calibration” step:\n\n" + "\n".join(f"  • {n}" for n in names))
+        if skipped:
+            detail += ("\n\nSkipped, because the write would delete a saved calibration file "
+                       "or drop a note:\n\n" + "\n".join(f"  • {n}" for n in skipped))
+        box.setInformativeText(detail)
+        go = box.addButton(f"Apply to {len(names)}", QtWidgets.QMessageBox.AcceptRole)
+        box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(go)
+        box.exec()
+        return box.clickedButton() is go
 
     def _reset(self) -> None:
         """Gain, offset and units back to the values the channel OPENED with; the note and
@@ -1139,6 +1319,11 @@ class CalibrationPanel(QtWidgets.QWidget):
     def _on_document_closed(self, doc_id: str) -> None:
         if self._sel is not None and self._sel[0] == doc_id:
             self._show_empty()
+            return
+        # A recording closing does not move the selection, but it can change how many
+        # recordings "Apply to N matching" would reach, and a button that names a stale
+        # count is a button that writes files the user did not expect.
+        self._refresh_apply_all()
 
     def _show_empty(self) -> None:
         self._sel = None
@@ -1174,7 +1359,7 @@ class CalibrationPanel(QtWidgets.QWidget):
             self._cond_note.setText("")
             self._status.setText("")
             for w in (self._gain, self._offset, self._units, self._treat_as,
-                      self._btn_apply, self._btn_reset):
+                      self._btn_apply, self._btn_reset, self._btn_apply_all):
                 w.setEnabled(False)
         finally:
             self._loading = False

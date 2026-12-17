@@ -23,6 +23,19 @@ tags identify tested development baselines and do not promise a stable file or A
   amplifier's current output is volts on the wire, so `VUnit` is `V` for both — and that stays the
   user's declaration to make under **Treat this channel as**.
 
+- **Apply to N matching…**, beside **Apply** on the **Calibration** tab, puts the channel's gain,
+  offset, units and **Treat this channel as** choice on the same channel of every other open
+  recording whose channels match this one's exactly: same order, same names, same declared units and
+  kinds. A rig that writes one file per cell needs the current channel declared once per recording,
+  and eight recordings of one experiment meant eight identical trips through the panel. The button
+  says in its own label how many recordings it would reach, because it writes a calibration file next
+  to each one, and asks once, listing them by name. Each recording gets its own undoable **Apply
+  calibration** step. Three things it will not do: it does not copy the channel's note (a note is
+  evidence about one channel, so every recording keeps its own); it does not touch a recording whose
+  saved calibration file the write would DELETE, naming it instead, so that deletion keeps the
+  confirmation written for one recording in front of you; and it reaches no segment, which writes no
+  calibration file of its own.
+
 - **Edges** and **Rejoin after a step** (Detection tab, CUSUM page, under **Threshold (h)**) are two
   optional settings for where a CUSUM event starts and ends. Both are off by default: with **Edges**
   on *Classic* and **Rejoin after a step** unchecked the detector is called as before and returns
