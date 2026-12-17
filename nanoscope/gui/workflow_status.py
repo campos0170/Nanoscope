@@ -262,12 +262,52 @@ def _overridden_away_note(session: "Session", doc_id: str) -> str:
     return ", ".join(parts)
 
 
-def _no_current_reason(verb: str, note: str) -> str:
+#: THE ONE CONTROL that resolves "no current channel", named in the locked sentence itself.
+#: Worded exactly as ``MeasurePanel._non_current_export_refusal`` names it, because they are the
+#: same instruction about the same combo and a user who met both should not have to work out
+#: that they are.
+DECLARE_THE_CURRENT = ('Set “Treat this channel as: current” on the Calibration tab to say '
+                       'which channel it is.')
+
+
+def _can_declare_a_current(session: "Session", doc_id: str | None) -> bool:
+    """Whether :data:`DECLARE_THE_CURRENT` is advice this recording can act on.
+
+    False with no recording open (there is nothing to declare anything about) and false when
+    every channel is flagged dead at load -- ``Session.is_live_current`` requires a LIVE
+    channel, so on an all-dead recording the override changes the kind and unlocks nothing,
+    and sending the user to a combo that cannot help is worse than the bare statement.
+    """
+    if doc_id is None or not session.has_document(doc_id):
+        return False
+    return any(not info.is_dead for info in session.document(doc_id).meta.channels)
+
+
+def _no_current_reason(verb: str, note: str, fix: bool = False) -> str:
     """THE locked sentence -- "No current channel on this recording to <verb>." -- with the
-    override clause in parentheses when there is one. One builder for the three locked
-    stage reasons and the chip's sentence, so the four can never disagree about why."""
-    return (f"No current channel on this recording to {verb} ({note})." if note
+    override clause in parentheses when there is one, and the REMEDY when there is one.
+
+    One builder for the three locked stage reasons and the chip's sentence, so the four can
+    never disagree about why -- or, now, about what to do.
+
+    WHY THE REMEDY IS HERE. The sentence named the problem and never the control that solves
+    it, on the four surfaces a stuck user reads first. [MEASURED] on the owner's own Yokogawa
+    CSV (2026-12-16): the file declares both of its channels in volts and neither as a
+    current -- which is the truth, an amplifier's current output IS volts on the wire -- so
+    CALIBRATE, FILTER and DETECT all locked with "No current channel on this recording to
+    detect on." and nothing anywhere said that one combo two panels away turns all three back
+    on. The same app already does this properly in
+    ``MeasurePanel._non_current_export_refusal``, which refuses and then names both ways out;
+    this is that courtesy on the surfaces that lock, and in the same words.
+
+    ``fix`` is the caller's answer to "can this recording act on that advice" -- see
+    :func:`_can_declare_a_current`. It is not re-derived here: this builder takes strings and
+    is called four times, and a session lookup inside it would be the fifth place that has to
+    agree about one fact.
+    """
+    head = (f"No current channel on this recording to {verb} ({note})." if note
             else f"No current channel on this recording to {verb}.")
+    return f"{head} {DECLARE_THE_CURRENT}" if fix else head
 
 
 def _is_user_calibrated(session: "Session", doc_id: str, info) -> bool:
@@ -366,6 +406,9 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
     cur_ch: int | None = None
     cur_info = None
     no_current_note = ""
+    # Derived ONCE, beside the note, and handed to every locked sentence: four surfaces
+    # quoting one answer, which is this module's whole rule.
+    can_declare = _can_declare_a_current(session, doc_id)
     if has_doc:
         meta = session.document(doc_id).meta
         cur_ch = _resolve_current_channel(session, doc_id, channel)
@@ -380,8 +423,15 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
             label="No current channel",
             channel=None,
             # The chip's sentence is the strip's CALIBRATE reason, verbatim, when the user's
-            # own override is why; empty when the chip's generic tooltip is exact.
-            issue=_no_current_reason("calibrate", no_current_note) if no_current_note else "",
+            # own override is why; empty when the chip's generic tooltip is exact. It is
+            # ALSO spelled out when this recording cannot act on the remedy, because the
+            # generic tooltip in `status_chip` carries that remedy unconditionally and a
+            # static map cannot know that every channel here is dead. Without this the chip
+            # would send a user to a combo the strip has just, correctly, not mentioned.
+            # `has_doc and` because with NOTHING open this branch is reached too, and
+            # "no current channel on this recording" would name a recording there is none of.
+            issue=(_no_current_reason("calibrate", no_current_note, can_declare)
+                   if no_current_note or (has_doc and not can_declare) else ""),
         )
     elif _is_user_calibrated(session, doc_id, cur_info):
         # A user-set gain that RUINED the channel is reported as damage, never as
@@ -456,7 +506,7 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
             done=cal_done, available=True, reason=cal_reason,
         )
     else:
-        reason = (_no_current_reason("calibrate", no_current_note)
+        reason = (_no_current_reason("calibrate", no_current_note, can_declare)
                   if has_doc else "Open and select a recording first.")
         raw[Stage.CALIBRATE] = StageStatus(
             stage=Stage.CALIBRATE, label=_STAGE_LABELS[Stage.CALIBRATE],
@@ -468,7 +518,7 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
         reason=("Optional: pre-filter the current signal (low-pass, notch, detrend, "
                 "baseline) before detection. Opens the Preprocess workspace."
                 if has_current else
-                _no_current_reason("filter", no_current_note)),
+                _no_current_reason("filter", no_current_note, can_declare)),
     )
 
     if has_current:
@@ -480,7 +530,7 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
                     "Detect candidate events on the current channel with Schmitt, CUSUM or a compatible ML model."),
         )
     else:
-        reason = (_no_current_reason("detect on", no_current_note)
+        reason = (_no_current_reason("detect on", no_current_note, can_declare)
                   if has_doc else "Open and select a recording first.")
         raw[Stage.DETECT] = StageStatus(
             stage=Stage.DETECT, label=_STAGE_LABELS[Stage.DETECT],

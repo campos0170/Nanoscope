@@ -31,7 +31,11 @@ from nanoscope.gui.status_chip import (
     NEUTRAL,
     CalibrationChip,
 )
-from nanoscope.gui.workflow_status import CalibrationState, CalibrationStatus
+from nanoscope.gui.workflow_status import (
+    DECLARE_THE_CURRENT,
+    CalibrationState,
+    CalibrationStatus,
+)
 
 OVERRIDE_REASON = (
     "No current channel on this recording to calibrate (IN15 is declared current by the "
@@ -77,10 +81,15 @@ def test_the_override_tooltip_does_not_tell_the_user_to_lower_a_gain(chip):
 
 def test_a_no_channel_status_with_no_reason_keeps_the_generic_tooltip(chip):
     """The recording genuinely has no current channel and no override is involved: the
-    generic sentence is exact, and inventing a cause would be worse than saying nothing."""
+    generic sentence is exact, and inventing a cause would be worse than saying nothing.
+
+    It still names the control that resolves it (DECLARE_THE_CURRENT, 2026-12-16): saying
+    nothing about the CAUSE is honesty, saying nothing about the REMEDY was a dead end."""
     chip.set_status(CalibrationStatus(state=CalibrationState.NO_CHANNEL,
                                       label="No current channel"))
-    assert chip.toolTip() == "This recording has no live current channel to calibrate."
+    assert chip.toolTip().startswith(
+        "This recording has no live current channel to calibrate.")
+    assert DECLARE_THE_CURRENT in chip.toolTip()
 
 
 def test_the_chip_still_reads_no_current_channel_and_stays_neutral(chip):

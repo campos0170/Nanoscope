@@ -96,7 +96,8 @@ def test_an_undeclared_channel_set_back_to_voltage_locks_the_rail_with_the_overr
         assert "the file says Untitled is unknown" in reason, reason
     assert st.stage(Stage.DETECT).reason == (
         "No current channel on this recording to detect on (the file says Untitled is "
-        "unknown and your Calibration-panel override treats it as voltage).")
+        "unknown and your Calibration-panel override treats it as voltage). "
+        "Set “Treat this channel as: current” on the Calibration tab to say which channel it is.")
 
     strip = WorkflowStrip()
     qtbot.addWidget(strip)
@@ -121,7 +122,8 @@ def test_the_no_channel_status_carries_the_same_override_sentence_as_the_calibra
     st = compute_status(s, did, 1)
     assert st.calibration.state is CalibrationState.NO_CHANNEL
     expected = ("No current channel on this recording to calibrate (IN15 is declared current "
-                "by the file but your Calibration-panel override treats it as voltage).")
+                "by the file but your Calibration-panel override treats it as voltage). "
+                "Set “Treat this channel as: current” on the Calibration tab to say which channel it is.")
     assert st.stage(Stage.CALIBRATE).reason == expected
     assert st.calibration.issue == expected
 
@@ -136,10 +138,17 @@ def test_the_no_channel_status_carries_the_same_override_sentence_as_the_calibra
 
 def test_a_recording_that_simply_has_no_current_channel_carries_no_override_sentence(
         qapp, tmp_path):
-    """When no override is involved the chip's fixed tooltip is exact, so ``issue`` stays
-    empty and the locked reasons carry no parenthetical -- a voltage-only recording, a
-    dead current channel, and a re-declaration between two non-current kinds (which is
-    not why the recording has no current channel, so it is not named as one)."""
+    """When no override is involved the locked reasons carry no parenthetical -- a
+    voltage-only recording, a dead current channel, and a re-declaration between two
+    non-current kinds (which is not why the recording has no current channel, so it is not
+    named as one).
+
+    ``issue`` stays empty where the chip's fixed tooltip is exact. 2026-12-16: that tooltip
+    now ends with the remedy ("Set "Treat this channel as: current"..."), which is exact for
+    a recording that HAS a live channel to declare and wrong for one whose channels are all
+    dead -- so the all-dead recording is the one case where ``compute_status`` spells the
+    sentence out instead (see ``_can_declare_a_current``).
+    """
     s = Session()
     only_voltage = s.add_document(_doc(tmp_path / "v.abf", (
         ChannelInfo(index=0, name="IN14", raw_units="mV", kind=ChannelKind.VOLTAGE),)))
@@ -150,7 +159,11 @@ def test_a_recording_that_simply_has_no_current_channel_carries_no_override_sent
     for did in (only_voltage, dead):
         st = compute_status(s, did, 0)
         assert st.calibration.state is CalibrationState.NO_CHANNEL
-        assert st.calibration.issue == ""
+        if did == only_voltage:
+            assert st.calibration.issue == ""
+        else:
+            assert st.calibration.issue == (
+                "No current channel on this recording to calibrate.")
         for stage in LOCKED:
             assert "override" not in st.stage(stage).reason, st.stage(stage).reason
             assert st.stage(stage).reason.endswith("."), st.stage(stage).reason

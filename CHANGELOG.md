@@ -160,6 +160,15 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Fixed
 
+- **A locked stage now names the control that unlocks it.** With no current channel on a recording —
+  which is every recording whose file declares its channels in volts — **Calibrate**, **Filter** and
+  **Detect** all locked with *"No current channel on this recording to detect on."* and nothing on
+  any of those surfaces said where to fix it. The sentence, and the calibration chip's tooltip, now
+  end with *"Set “Treat this channel as: current” on the Calibration tab to say which channel it
+  is."*, in one spelling shared by the strip and the chip. It is left off where it would be no help:
+  when no recording is open, and when every channel of the recording is dead, since declaring a dead
+  channel the current unlocks nothing.
+
 - **Windows: three faults behind the eight failing Windows tests.** A release gets its Windows ZIP
   only when the Windows tests pass, and they failed in these eight places, so no release before
   49.45.53 carries one. Nothing changes on macOS.

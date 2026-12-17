@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from PySide6 import QtCore, QtWidgets
 
-from .workflow_status import CalibrationState, CalibrationStatus
+from .workflow_status import DECLARE_THE_CURRENT, CalibrationState, CalibrationStatus
 
 __all__ = ["CalibrationChip"]
 
@@ -55,8 +55,11 @@ _TOOLTIPS = {
         "Non-default gain settings have been entered. This does not verify physical calibration. "
         "Confirm gain, offset, units and open-pore reference against the acquisition settings.\n"
         "Click to review the calibration."),
+    # The remedy comes from `workflow_status`, not a second copy of the sentence: the strip's
+    # locked reasons already name that control, and a chip one glance away naming it
+    # differently is the exact drift S7-D3 exists to have ended.
     CalibrationState.NO_CHANNEL: (
-        "This recording has no live current channel to calibrate."),
+        f"This recording has no live current channel to calibrate.\n{DECLARE_THE_CURRENT}"),
     # DAMAGED: the tooltip is the issue sentence itself (see set_status); this is the
     # fallback for a status that somehow carries none.
     CalibrationState.DAMAGED: (
