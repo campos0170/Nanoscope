@@ -22,6 +22,8 @@ from ..core.types import (
     RecordingMeta,
     SampleRange,
     detect_dead,
+    kind_for_units,
+    normalise_units,
 )
 from .base import (
     MIN_PLAUSIBLE_RATE_HZ,
@@ -115,6 +117,138 @@ def _time_unit_from_header(name: str) -> tuple[str, float] | None:
         return None
     return next(iter(hits))
 
+# --- THE INSTRUMENT HEADER BLOCK (Yokogawa Xviewer, and exporters shaped like it) ---------------
+# A keyed preamble ABOVE the table: one row per property, the property's name in field 0 and one
+# value per channel after it. It is not a column header — the table under it has no names of its
+# own — and its rows are not the table's width, which is why the raggedness guard refused the whole
+# file: [MEASURED] on the owner's 'FL993, cell1.csv', `ragged table (2 fields x2, 3 fields x990,
+# 4 fields x8). This looks like an event-table export, not a trace. Event tables land in v2` — 2
+# fields for `"Model","Xviewer"`, 4 for `BlockSize,915230,915230,` and its trailing comma, 3 for
+# every one of the 915,230 data rows. An intact two-channel trace, described as an event table and
+# sent to wait for a feature; the user's way out was a text editor.
+#
+# The block DECLARES what this reader otherwise measures or leaves blank, and that is the reason to
+# read it rather than merely skip it: `HResolution` is the sample interval the instrument itself
+# states (FILE_META, exactly as an ABF header's Hz is), `BlockSize` the exact row count (so the
+# probe stops estimating), `HUnit` the unit the interval AND the time column are written in,
+# `VUnit` the signal columns' unit, `TraceName` their names. What it cannot say is which channel
+# is the ionic current: `CH2`/`CH3` are the recorder's input sockets, and `VUnit` is `V` for both
+# because the amplifier's current output is volts on the wire. That one answer stays the user's,
+# in Calibration ▸ "Treat this channel as".
+_INSTRUMENT_KEYS: frozenset[str] = frozenset({
+    "model", "blocknumber", "groupnumber", "tracename", "tracetotalnumber", "blocksize",
+    "date", "time", "vunit", "vresolution", "voffset", "hresolution", "hoffset", "hunit",
+    "comment",
+})
+#: Without BOTH of these the block declares nothing this reader needs, so it is not treated as one
+#: and the file goes down the ordinary path (where its rows face the guards like any others).
+_INSTRUMENT_REQUIRED: tuple[str, ...] = ("tracename", "hresolution")
+#: A one- or two-row preamble is not an instrument block; it is a column header, or a stray line.
+_INSTRUMENT_MIN_ROWS = 4
+
+
+@dataclass(frozen=True)
+class _InstrumentHeader:
+    """What the keyed block above the table says. Every field is optional except what
+    :data:`_INSTRUMENT_REQUIRED` demands: an exporter that omits one must cost the reader
+    nothing more than the measurement it was already making."""
+    lines: int                  # physical rows the block occupies
+    names: tuple[str, ...]      # TraceName, one per SIGNAL column (the time column is unnamed)
+    units: str                  # VUnit, normalised; "" unless every channel agrees
+    time_unit: str | None       # HUnit, as a _TIME_UNIT_TOKENS name
+    time_scale_s: float         # seconds per unit of HUnit (1.0 when undeclared)
+    dt_s: float | None          # HResolution, in seconds
+    t0_s: float | None          # HOffset, in seconds
+    n_samples: int | None       # BlockSize
+
+
+def _header_key(field: str) -> str:
+    """A block row's property name, normalised. The quotes are the exporter's (`"TraceName"` on
+    one row, bare `BlockSize` on the next, in ONE file), and so is the case."""
+    return field.strip().strip('"').lower().replace(" ", "")
+
+
+def _header_values(row: list[str]) -> list[str]:
+    """A block row's values, with the exporter's trailing delimiter dropped. `TraceName,CH2,CH3,`
+    names two channels, not two and a nameless third."""
+    values = [f.strip().strip('"') for f in row[1:]]
+    while values and values[-1] == "":
+        values.pop()
+    return values
+
+
+def _instrument_header(rows: list[list[str]]) -> _InstrumentHeader | None:
+    """The keyed block at the top of ``rows``, or ``None`` when the file does not open with one.
+
+    Deliberately conservative, because a false positive here DELETES data rows: the leading run of
+    rows whose first field is a KNOWN key and whose fields are not all numeric, accepted only when
+    that run is at least :data:`_INSTRUMENT_MIN_ROWS` long and names both a channel and a sample
+    interval. A data row cannot join the run (its first field is a number, not a key), and an
+    ordinary one-line `time,current` header cannot either — `time` is a key, but one row is not a
+    block, and nothing in it declares an interval.
+    """
+    block: list[list[str]] = []
+    for row in rows:
+        if not row or _header_key(row[0]) not in _INSTRUMENT_KEYS or _looks_numeric(row):
+            break
+        block.append(row)
+    if len(block) < _INSTRUMENT_MIN_ROWS:
+        return None
+    fields: dict[str, list[str]] = {}
+    for row in block:
+        fields.setdefault(_header_key(row[0]), _header_values(row))
+    if any(key not in fields for key in _INSTRUMENT_REQUIRED):
+        return None
+
+    def _first_float(key: str) -> float | None:
+        values = fields.get(key) or []
+        try:
+            value = float(values[0])
+        except (IndexError, ValueError):
+            return None
+        return value if np.isfinite(value) else None
+
+    # HUnit scales BOTH the declared interval and the time column, which are written in the same
+    # unit — so it goes through the same table a `time_ms` column header does.
+    time_unit, time_scale = None, 1.0
+    hunit = (fields.get("hunit") or [""])[0].strip().lower()
+    hunit = hunit.replace("µ", "u").replace("μ", "u")
+    if hunit in _TIME_UNIT_TOKENS:
+        time_unit, time_scale = _TIME_UNIT_TOKENS[hunit]
+
+    dt = _first_float("hresolution")
+    dt_s = dt * time_scale if dt is not None and dt > 0 else None
+    t0 = _first_float("hoffset")
+    t0_s = t0 * time_scale if t0 is not None else None
+
+    n_samples: int | None = None
+    sizes: list[int] = []
+    for value in fields.get("blocksize") or []:
+        try:
+            sizes.append(int(float(value)))
+        except ValueError:
+            continue
+    if sizes and min(sizes) > 0:
+        # The shortest channel is how many rows the TABLE has; a longer one cannot be read past it.
+        n_samples = min(sizes)
+
+    units = ""
+    declared = {normalise_units(v) for v in (fields.get("vunit") or []) if v.strip()}
+    if len(declared) == 1:
+        units = next(iter(declared))
+
+    return _InstrumentHeader(
+        lines=len(block),
+        names=tuple(fields.get("tracename") or ()),
+        units=units,
+        time_unit=time_unit,
+        time_scale_s=time_scale,
+        dt_s=dt_s,
+        t0_s=t0_s,
+        n_samples=n_samples,
+    )
+
+
 # The ONE place a filename is consulted, and only when no VOLTAGE channel exists (which — since
 # every text signal column is kind UNKNOWN — is always). Single match only; 0 or >1 => None.
 _MV_RE = re.compile(r"([-+]?\d+(?:\.\d+)?)\s*mV", re.IGNORECASE)
@@ -160,6 +294,8 @@ class _Scan:
     about delimiter, header presence, column layout, rate, encoding or t0."""
     delimiter: str
     has_header: bool
+    preamble_lines: int             # physical rows of an instrument header block ABOVE the table
+    signal_units: str               # declared by the file's header block; "" == undeclared
     ncols: int
     names: tuple[str, ...]          # per-column display names (header text, or col0/col1/...)
     t0_s: float
@@ -402,6 +538,26 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
     # the table pandas will parse. See `_split_rows`.
     rows = _split_rows([t for t, _ in lines], delim)
 
+    # --- the instrument header block, removed BEFORE any guard runs -------------------------
+    # The guards below describe the TABLE, and these rows are not part of it; leaving them in is
+    # what made the raggedness guard call a two-channel trace an event table (see
+    # `_instrument_header`). The delimiter is re-sniffed on the table alone afterwards, so a
+    # comma'd block cannot decide the delimiter of a tab-separated table or the reverse.
+    instrument = _instrument_header(rows)
+    preamble_lines = 0
+    preamble_bytes = 0
+    if instrument is not None:
+        preamble_lines = instrument.lines
+        preamble_bytes = sum(b for _, b in lines[:preamble_lines])
+        lines = lines[preamble_lines:]
+        if len(lines) < 2:
+            raise UnsupportedFormatError(
+                f"{path.name}: the file is an instrument header block with "
+                f"{len(lines)} data row(s) under it.")
+        sample_text = "\n".join(t for t, _ in lines[:50])
+        delim = _detect_delimiter(path, sample_text)
+        rows = _split_rows([t for t, _ in lines], delim)
+
     # Header detection: a first row whose fields are all numeric is data, not a header.
     first_fields = rows[0]
     has_header = not _looks_numeric(first_fields)
@@ -411,6 +567,12 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
     # every number below — t0, dt, the tail seek, and load()'s per-sample clock audit — is in
     # seconds, and probe() and load() agree through the one _Scan.
     declared = _time_unit_from_header(first_fields[0]) if has_header else None
+    time_source = f"the time column '{first_fields[0].strip()}'"
+    if declared is None and instrument is not None and instrument.time_unit is not None:
+        # HUnit is the block's statement about the same column, and the only one on offer for a
+        # table whose columns are unnamed.
+        declared = (instrument.time_unit, instrument.time_scale_s)
+        time_source = "the HUnit field"
     time_unit, time_scale = declared if declared is not None else (None, 1.0)
 
     # --- RAGGEDNESS GUARD (guard #1) --------------------------------------------------------
@@ -461,9 +623,34 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
     sample_rate_hz: float | None = 1.0 / dt
     rate_provenance = Provenance.MEASURED
 
-    report = ReaderReport(notes=(_UNITS_NOTE,))
+    units_note = _UNITS_NOTE
+    if instrument is not None and instrument.units:
+        units_note = f"Signal units are declared in the file header as {instrument.units}."
+        if kind_for_units(instrument.units) is ChannelKind.RAW_VOLTAGE:
+            # The honest half of what the block says, and the half the user has to finish: the
+            # instrument digitised volts, so which channel is the ionic current — and what one
+            # volt of it is worth — is not in this file at all.
+            units_note += (" Raw ADC volts are not picoamps: set each channel's gain and units, "
+                           "and which one is the current, in the Calibration panel.")
+    report = ReaderReport(notes=(units_note,))
     if why_not_utf8:
         report.note(fallback_encoding_note(encoding, why=why_not_utf8))
+
+    # --- a rate the FILE declares beats one measured off its column -------------------------
+    # The same rule the ABF reader keeps for its header's Hz, for the same reason: HResolution is
+    # the instrument's own statement of the interval it sampled at, while the column is that
+    # statement printed to a finite number of decimals. When they disagree it is worth saying so
+    # — a stripped or spliced file is exactly how they come to — but the declaration still wins.
+    if instrument is not None and instrument.dt_s:
+        declared_hz = 1.0 / instrument.dt_s
+        if abs(instrument.dt_s - dt) > _INTERVAL_TOL * instrument.dt_s:
+            report.issue(
+                f"the file header declares a sample interval of {instrument.dt_s:.6g} s "
+                f"({declared_hz:,.6g} Hz) and its time column steps by {dt:.6g} s "
+                f"({1.0 / dt:,.6g} Hz); the header's rate was used")
+        sample_rate_hz = declared_hz
+        rate_provenance = Provenance.FILE_META
+        dt = instrument.dt_s
 
     # --- IS THIS COLUMN IN SECONDS AT ALL? --------------------------------------------------
     # The same question the HDF5 reader asks of /time, for the same reason and with the same
@@ -479,11 +666,16 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
     #   100 Hz, issues=(), for a 'time_ms' column before the header was read, and the same for
     #   a bare 'time' column in ms today. The rate is KEPT and the question is put to the user
     #   (io.base.SUSPECT_UNDECLARED_RATE_HZ), who can answer it in File Info.
+    #
+    # A rate the FILE declared (HResolution) is in the first case whether or not the block also
+    # named the unit: second-guessing an instrument's own interval is precisely what the first
+    # case exists to not do.
     refused_rate: float | None = None
     if time_unit is not None:
         report.note(declared_time_unit_note(
-            source=f"the time column '{first_fields[0].strip()}'", unit=time_unit,
-            hz=sample_rate_hz))
+            source=time_source, unit=time_unit, hz=sample_rate_hz))
+    elif rate_provenance is Provenance.FILE_META:
+        pass
     elif sample_rate_hz < MIN_PLAUSIBLE_RATE_HZ:
         report.issue(implausible_measured_rate_issue(
             source="this file's time column", dt=dt, hz=sample_rate_hz))
@@ -523,28 +715,42 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
                     hz=sample_rate_hz, measured_over=len(data_lines), source="rows",
                     dt_head=dt, dt_tail=dt_tail))
 
-    # Column names: header text if present, else positional.
+    # Column names: a column header's text if present, else the instrument block's TraceName
+    # (which names the SIGNAL columns only — the time column it describes has no name), else
+    # positional. A block that named fewer channels than the table has columns names the ones it
+    # named and leaves the rest positional; it is not a reason to refuse the file.
     if has_header:
         names = tuple(f.strip() for f in first_fields)
+    elif instrument is not None and instrument.names:
+        named = list(instrument.names[:max(0, ncols - 1)])
+        named += [f"col{i}" for i in range(1 + len(named), ncols)]
+        names = ("time", *named)
     else:
         names = tuple(f"col{i}" for i in range(ncols))
 
-    # n_samples estimate for the probe: file_size / mean_bytes_per_data_row. load() sets exact.
+    # n_samples for the probe: BlockSize when the file states it, else
+    # file_size / mean_bytes_per_data_row. load() sets exact either way.
     data_bytes = [b for _, b in (lines[1:] if has_header else lines)]
     mean_row_bytes = max(1.0, float(np.mean(data_bytes)))
-    header_bytes = lines[0][1] if has_header else 0
+    header_bytes = preamble_bytes + (lines[0][1] if has_header else 0)
     file_size = path.stat().st_size
     est_n = max(len(data_lines), int((file_size - header_bytes) / mean_row_bytes))
     # NOT in `notes`: load() knows the exact count and must not repeat a caveat that has stopped
     # being true. Kept as its own field so the two callers differ by which one adds it, not by a
-    # string match on the note text.
+    # string match on the note text. Empty when the FILE states the count: a declared number is
+    # not an estimate, and saying it is would be a caveat about nothing.
     estimate_note = f"n_samples is an estimate ({est_n:,}) until the file is fully loaded."
+    if instrument is not None and instrument.n_samples:
+        est_n = instrument.n_samples
+        estimate_note = ""
 
     nominal_v, v_prov = _voltage_from_filename(path.stem)
 
     return _Scan(
         delimiter=delim,
         has_header=has_header,
+        preamble_lines=preamble_lines,
+        signal_units=instrument.units if instrument is not None else "",
         ncols=ncols,
         names=names,
         t0_s=t0_s,
@@ -581,11 +787,19 @@ class TextTraceReader(BaseReader):
         for out_idx, file_col in enumerate(range(1, scan.ncols)):
             is_dead, reason = dead.get(out_idx, (False, None)) if dead else (False, None)
             name = scan.names[file_col] if file_col < len(scan.names) else f"col{file_col}"
+            # Units are NEVER inferred from a column NAME — but a header block that states them
+            # is the file declaring them, exactly as a TDMS's are, so they are read when it does.
+            # The name still decides the kind where it says one: it is the more specific claim,
+            # and `VUnit,V` on a channel called `current` means raw volts of a current, not that
+            # the column is a voltage.
+            kind = _kind_from_name(name)
+            if kind is ChannelKind.UNKNOWN and scan.signal_units:
+                kind = kind_for_units(scan.signal_units)
             infos.append(ChannelInfo(
                 index=out_idx,
                 name=name,
-                raw_units="",                 # units are NEVER inferred from a column name
-                kind=_kind_from_name(name),   # kind IS, from an explicit name (like the HDF5 reader)
+                raw_units=scan.signal_units,
+                kind=kind,
                 is_dead=is_dead,
                 dead_reason=reason,
             ))
@@ -604,7 +818,7 @@ class TextTraceReader(BaseReader):
             loaded_range=None,
             nominal_voltage_mV=scan.nominal_voltage_mV,
             voltage_provenance=scan.voltage_provenance,
-            notes=scan.notes + (scan.estimate_note,),
+            notes=scan.notes + ((scan.estimate_note,) if scan.estimate_note else ()),
             issues=scan.issues,
             time_scale_s=scan.time_scale_s,
             refused_rate_hz=scan.refused_rate_hz,
@@ -731,13 +945,13 @@ class TextTraceReader(BaseReader):
         Exists for the zero-overlap refusal in ``load()``, which must name the recording's
         real length the way ``clamp_request`` does for the readers that know theirs up front.
         Counts non-blank lines (pandas' default ``skip_blank_lines`` does the same) minus a
-        header line, in the encoding the scan settled on.
+        header line and minus an instrument header block, in the encoding the scan settled on.
         """
         with _readable(self.path):
             with self.path.open("r", encoding=scan.encoding, errors="replace",
                                 newline="") as fh:
                 total = sum(1 for line in fh if line.strip())
-        return max(0, total - (1 if scan.has_header else 0))
+        return max(0, total - scan.preamble_lines - (1 if scan.has_header else 0))
 
     def _window_start(self, scan: _Scan, start: int) -> tuple[int, float | None]:
         """Where data row ``start`` really begins, and what the file's own clock says there.
@@ -778,6 +992,7 @@ class TextTraceReader(BaseReader):
         """
         skip_lines = 0
         data_seen = 0
+        preamble_pending = scan.preamble_lines
         header_pending = scan.has_header
         t_at_start: float | None = None
         with _readable(self.path):
@@ -786,6 +1001,14 @@ class TextTraceReader(BaseReader):
                 for raw in fh:
                     if raw.strip() == "":
                         skip_lines += 1          # a blank line is not a data row, for either of us
+                        continue
+                    if preamble_pending:
+                        # The instrument header block sits above the table; its rows are no more
+                        # data rows than a column header is, and a window that counted them would
+                        # start `preamble_lines` rows early with issues=() — the same defect this
+                        # method exists to have fixed for blank lines.
+                        preamble_pending -= 1
+                        skip_lines += 1
                         continue
                     if header_pending:
                         header_pending = False
@@ -817,6 +1040,11 @@ class TextTraceReader(BaseReader):
         nrows = None
         start = 0
         header = 0 if scan.has_header else None
+        if scan.preamble_lines:
+            # pandas counts `skiprows` in PHYSICAL lines from the top, which is exactly what the
+            # block occupies; `header` keeps its meaning for the column-name row (if any) that
+            # follows it. Everything below indexes by DATA row and is unaffected.
+            skiprows = range(0, scan.preamble_lines)
         window_t0_read: float | None = None
         if sample_range is not None:
             start = max(0, int(sample_range.start))

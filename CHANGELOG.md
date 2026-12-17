@@ -7,6 +7,22 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Added
 
+- **Yokogawa Xviewer CSV exports open.** A text file whose first rows are the recorder's own keyed
+  header block (`Model`, `TraceName`, `BlockSize`, `HResolution`, `VUnit`, `HUnit` and the rest) is
+  read as the trace it is, instead of being refused as *"an event-table export … Event tables land
+  in v2"* — the block's own rows are ragged (`"Model","Xviewer"` is two fields, `BlockSize,n,n,` is
+  four with its exporter's trailing comma, data rows are three), and the raggedness guard counted
+  them as table rows. The block is now taken off before the guards run and READ: `HResolution` gives
+  the sample rate as declared by the file, `BlockSize` the exact sample count (so no "estimated from
+  file size" note), `HUnit` the unit of both that interval and the time column, `TraceName` the
+  channel names and `VUnit` their units, with a note that raw ADC volts are not picoamps. At least
+  four leading rows, every one keyed with a known field, and both `TraceName` and `HResolution`
+  present, or there is no block and nothing changes: an ordinary CSV, an event table and a file with
+  a two-row preamble all behave exactly as before, and a genuinely ragged event table is still
+  refused in the same words. What the header cannot say is which channel is the ionic current — an
+  amplifier's current output is volts on the wire, so `VUnit` is `V` for both — and that stays the
+  user's declaration to make under **Treat this channel as**.
+
 - **Edges** and **Rejoin after a step** (Detection tab, CUSUM page, under **Threshold (h)**) are two
   optional settings for where a CUSUM event starts and ends. Both are off by default: with **Edges**
   on *Classic* and **Rejoin after a step** unchecked the detector is called as before and returns
