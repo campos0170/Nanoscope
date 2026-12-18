@@ -248,9 +248,24 @@ def test_the_exponentials_own_interval_was_never_printed_either(plots, qtbot):
 
 
 def test_a_family_that_offers_no_interval_stays_silent(plots, qtbot):
-    """The third state. ``exponential + gamma`` reports no CI by design (every replicate
-    is a 12-start optimisation) and SAYS so in its own warnings, which Details already
-    prints. A second, emptier voice on the same subject is not honesty."""
+    """The third state. ``exponential + gamma`` reports no CI on this surface (every
+    replicate is a 12-start optimisation) and SAYS so in its own warnings, which Details
+    already prints. A second, emptier voice on the same subject is not honesty.
+
+    THE QUOTED SENTENCE MOVED (2026-12-18). ``8661d35`` gave ``fit_dwell_exp_gamma`` an
+    optional bootstrap, so "no CI for this family" became "no CI was requested", with
+    the way to ask for one named:
+
+        old  "no bootstrap CIs for this family: ..."
+        new  "no bootstrap CIs requested for this costly family; request a background
+              bootstrap to estimate uncertainty."
+
+    The reason the Plots window does not request it is recorded at
+    ``PlotsWindow._exp_gamma_job``: 200 replicates of this family are 85-112 s of CPU on
+    the -600 mV sample, and a key that carries the sample digest means a curation click
+    supersedes the bootstrap before it can ever land. The three silences asserted below
+    are unchanged -- no ``95% CI`` line, no pending placeholder, no failure placeholder
+    -- which is what makes the one printed sentence a decision rather than an omission."""
     pp = plots
     pp.set_fit(_EXP_GAMMA)
     _drain(pp, qtbot)
@@ -259,7 +274,7 @@ def test_a_family_that_offers_no_interval_stays_silent(plots, qtbot):
     assert "95% CI" not in text
     assert PlotsWindow._CI_PENDING_TEXT not in text
     assert PlotsWindow._CI_FAILED_TEXT not in text
-    assert "no bootstrap CIs for this family" in text, (
+    assert "no bootstrap CIs requested for this costly family" in text, (
         "the family's own explanation is missing, so 'no CI line' now reads as an "
         "omission rather than a decision:\n" + text)
 

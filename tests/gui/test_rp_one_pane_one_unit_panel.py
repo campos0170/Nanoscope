@@ -56,7 +56,7 @@ from nanoscope.analysis import stats
 from nanoscope.core.document import TraceDocument
 from nanoscope.core.types import ChannelInfo, ChannelKind, Provenance, RecordingMeta
 from nanoscope.gui.main_window import MainWindow
-from nanoscope.gui.plots_panel import PlotsWindow, _column_quantity
+from nanoscope.gui.plots_panel import _TIME_UNITS, PlotsWindow, _column_quantity
 
 FS = 100_000.0
 _EXP = "exponential"
@@ -318,52 +318,111 @@ def test_a_mixture_at_k3_states_one_unit_for_one_parameter(plots, qtbot):
 
 
 def test_the_same_pane_in_seconds_says_seconds_on_every_line(plots, qtbot):
-    """PASSES BOTH — a CONTROL, and the one that stops "fix it by hardwiring ms". With
-    the axis in seconds the note and the estimate line must BOTH read seconds."""
+    """A CONTROL, and the one that stops "fix it by hardwiring ms".
+
+    REWRITTEN 2026-12-18 — THE AXIS UNIT IS NO LONGER A CHOICE. This drove
+    ``set_time_unit("s")`` and asserted that the note and the estimate line both read
+    seconds. ``8661d35`` deliberately made the display unit fixed: the combo was built
+    with ``addItems(list(_TIME_UNITS))`` and is now
+
+        self._time_unit.addItem("ms")
+        self._time_unit.setEnabled(False)
+
+    with a tooltip saying time values display in milliseconds and that stored
+    coordinates, fits and CSV columns keep their declared units. So the old body now
+    fails in its THIRD line, before asserting anything about units:
+
+        ValueError: unknown time unit 's'; this window offers ['ms']
+
+    The subject survives the loss of the control, and this keeps it: the pane must read
+    its unit OFF THE WINDOW and print every line in that one unit, so "hardwire ms in
+    the test as well" is still not a way to make this pass. Both halves are asserted
+    against ``pp.time_unit()``, never against the literal ``"ms"``, which is what makes
+    this test follow the window if the list is ever widened again. Restoring the control
+    means restoring the multi-unit body from git history -- the sibling
+    ``test_the_unit_follows_the_axis_when_the_user_changes_it`` carries the tripwire
+    that fires when it is."""
     pp = plots
     pp.set_data({"apo": _apo600_frame()})
     pp.set_histogram_column("dwell_s")
-    pp.set_time_unit("s")
     pp.set_fit(_GMM)
     pp.set_fit_components(3)
     _drain(pp, qtbot)
 
+    unit = pp.time_unit()
+    factor, named = _TIME_UNITS[unit]
+    assert named == unit
+    # A setter that cannot honour its argument must not return quietly: a unit this
+    # window does not offer RAISES, and names what it does offer. Without this the
+    # fixed-unit world could silently ignore every unit request in the app.
+    with pytest.raises(ValueError) as caught:
+        pp.set_time_unit("femtoseconds")
+    assert "femtoseconds" in str(caught.value) and unit in str(caught.value)
+    assert pp.time_unit() == unit, "a refused unit still moved the selection"
+
     fit = pp.fit_result()
     text = pp.details_text()
     notes = " ".join(ln for ln in text.splitlines() if ln.startswith("UNIDENTIFIED"))
+    wrote = 0
     for j in range(1, 4):
-        if f"mu_{j} = " in notes:
-            assert f"mu_{j} = {float(fit.params[f'mu_{j}']):.4g} s" in notes, notes
-            assert " ms" not in notes, notes
+        if f"mu_{j} = " not in notes:
+            continue
+        wrote += 1
+        mu = float(fit.params[f"mu_{j}"])
+        assert f"mu_{j} = {mu * factor:.4g} {unit}" in notes, notes
+        # ...and the same parameter must not appear ANYWHERE in the pane carrying a
+        # unit it is not in. That is the thousandfold disagreement this file exists
+        # for: `mu_2 = 0.02436 s` two lines under an axis reading ms.
+        for other, (f_other, _) in _TIME_UNITS.items():
+            if other == unit:
+                continue
+            assert f"mu_{j} = {mu * f_other:.4g} {other}" not in text, (
+                f"the pane says {unit} on its axis and prints mu_{j} in {other} as "
+                f"well:\n{text}")
+    assert wrote, "k=3 on this sample wrote no identifiability note:\n" + text
 
 
 def test_the_unit_follows_the_axis_when_the_user_changes_it(plots, qtbot):
-    """The display unit is a live control, not a value baked in at fit time: toggling
-    it must move BOTH lines together."""
+    """THE TRIPWIRE FOR A CONTROL THAT WAS REMOVED ON PURPOSE.
+
+    REWRITTEN 2026-12-18. This drove the Time unit combo through ``s``, ``ms`` and
+    ``µs`` and asserted that the identifiability note was re-composed each time — the
+    guard on the cache key, which carries the display unit (``fit_key_of``'s ``_dsp``
+    in ``PlotsWindow._overlay_fit``) precisely so a unit toggle cannot replay the
+    sentences written under the previous one.
+
+    ``8661d35`` removed the choice: the combo holds one item and is disabled, so there
+    is no toggle to drive and the old body raised ``ValueError: unknown time unit 's'``
+    on its first iteration. The cache key still carries the unit, and the code it
+    guards is untouched — it simply cannot be exercised through the public setter while
+    exactly one unit exists.
+
+    So this asserts the state that makes the old body unreachable, and nothing more:
+    one offered unit, the control disabled, and that unit a real member of
+    ``_TIME_UNITS``. THE DAY A SECOND UNIT IS OFFERED THIS FAILS, which is the point —
+    it fails on the window's own configuration rather than letting a widened list ship
+    with no test of the agreement between the two lines. Restore the body from git
+    history (commit ``ea1e559``) when that happens; the sibling
+    ``test_the_same_pane_in_seconds_says_seconds_on_every_line`` already reads its unit
+    off the window and will keep passing either way."""
     pp = plots
     pp.set_data({"apo": _apo600_frame()})
     pp.set_histogram_column("dwell_s")
     pp.set_fit(_GMM)
     pp.set_fit_components(3)
-    seen = {}
-    for unit, factor in (("s", 1.0), ("ms", 1e3), ("µs", 1e6)):
-        pp.set_time_unit(unit)
-        _drain(pp, qtbot)
-        fit = pp.fit_result()
-        notes = " ".join(ln for ln in pp.details_text().splitlines()
-                         if ln.startswith("UNIDENTIFIED"))
-        seen[unit] = notes
-        for j in range(1, 4):
-            if f"mu_{j} = " in notes:
-                assert f"mu_{j} = {float(fit.params[f'mu_{j}']) * factor:.4g} {unit}" \
-                    in notes, f"axis says {unit}; the note says:\n  {notes}"
-    written = [v for v in seen.values() if v]
-    assert len(written) == 3, (
-        f"one of the three axis units produced no identifiability note at all, so this "
-        f"test proved nothing about the other two: {seen}")
-    assert len(set(written)) == 3, (
-        "the note did not change when the axis unit did: it was composed once and "
-        f"cached: {seen}")
+    _drain(pp, qtbot)
+
+    offered = [pp._time_unit.itemText(i) for i in range(pp._time_unit.count())]
+    assert offered == [pp.time_unit()], (
+        "this window now offers more than one time unit, so the agreement between the "
+        "estimate line and the identifiability note is testable again — and untested. "
+        "Restore this test's pre-2026-12-18 body, which drove all three units and "
+        f"asserted the note moved with them. Offered: {offered}")
+    assert not pp._time_unit.isEnabled(), (
+        "the Time unit control is live again; see the message above")
+    assert pp.time_unit() in _TIME_UNITS, (
+        f"the one unit this window offers, {pp.time_unit()!r}, has no entry in "
+        f"_TIME_UNITS, so nothing can convert the stored seconds into it")
 
 
 def test_a_depth_column_keeps_its_own_unit_through_the_same_path(plots, qtbot):

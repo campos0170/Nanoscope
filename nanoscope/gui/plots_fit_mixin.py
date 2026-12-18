@@ -424,9 +424,14 @@ class _PlotsFitMixin:
             ci_jobs = list(getattr(payload, "_gui_deferred_ci_jobs", ()))
             if hasattr(fit, "_gui_deferred_ci_jobs"):
                 del fit._gui_deferred_ci_jobs
-            ci_key = ("ci-expgamma", *fit_key[1:], 200)
+            ci_key = ("ci-expgamma", *fit_key[1:], 0)
+            # `n_boot` matches `_exp_gamma_job`'s for the reason recorded there. It is
+            # not dead either way -- `kk` is ignored by this family, so the ladder in
+            # `_better_component_count` never calls it (`_MULTI_COMPONENT_FITS` gates
+            # that) -- but a rung costing 200 full maximisations is the trap the next
+            # family added to that tuple would fall into.
             _refit = lambda kk, _s=sample, _lo=lo, _hi=hi, _kw=dict(dwell_kw): (   # noqa: E731
-                fit_dwell_exp_gamma(_s, t_min=_lo, t_max=_hi, n_boot=200, **_kw))
+                fit_dwell_exp_gamma(_s, t_min=_lo, t_max=_hi, n_boot=0, **_kw))
             names = ("k", "k")
             sample_for_gof, lo_for_gof, hi_for_gof = sample, lo, hi
         elif kind in (_FIT_GAMMA, _FIT_INVGAUSS):
@@ -1203,11 +1208,49 @@ class _PlotsFitMixin:
             # No `quiet_runtime_warnings` here: the synchronous call this replaces had
             # none, and this move is meant to change WHEN the fit runs, not what it says.
             try:
+                # THIS WINDOW ASKS FOR NO BOOTSTRAP FROM THIS FAMILY, and that is a
+                # statement about the SURFACE, not about the fitter. `n_boot` is a real
+                # option on `fit_dwell_exp_gamma` -- `tests/analysis/
+                # test_fitting_upgrade_statistics.py::test_exp_gamma_optional_deferred_
+                # bootstrap_produces_persisted_bands` pins it, bands and all -- and a
+                # notebook or a batch script may spend what it likes. A curation pane
+                # may not.
+                #
+                # ONE REPLICATE OF THIS FAMILY IS A WHOLE POINT FIT. Every other
+                # bootstrap in this module resamples something cheap beside its own
+                # maximisation; this one re-runs the full twelve-start Nelder-Mead,
+                # under `point_fits_only`, once per replicate. Measured on the -600 mV
+                # merged dwell table embedded in `tests/gui/
+                # test_rk_budget_and_units_panel.py` (n = 240):
+                #
+                #     point fit, no declared t_min      0.42 s   -> 200 boots   85 s
+                #     point fit, detector's t_min       0.56 s   -> 200 boots  112 s
+                #
+                # against the 975-1634 ms the peaked families' deferred bootstrap costs
+                # -- the budget this whole deferral was designed around. The job runs on
+                # a LowestPriority thread that shares the GIL with a live event loop, so
+                # the wall clock is worse than the CPU figure.
+                #
+                # AND IT COULD NEVER LAND. The deferred-note key carries the sample
+                # digest (see `fit_key` in `_overlay_fit`), so each curation click asks
+                # for a bootstrap of a DIFFERENT sample and supersedes the one running.
+                # Requesting it therefore bought no interval at all during curation --
+                # only a permanently unsettled pane under `_CI_PENDING_TEXT`, which
+                # promises the user that the numbers "appear when you stop clicking",
+                # and a GIL-holding worker grinding behind every click.
+                #
+                # So the window asks for the point fit alone. The fitter states the
+                # omission in its own warning, the Details pane prints it, and the
+                # estimates stand on the likelihood -- compared across families by BIC,
+                # which is what `_rival_family_note` is for.
                 with stats.deferred_ci() as jobs:
                     fit = stats.fit_dwell_exp_gamma(sample, t_min=lo, t_max=hi,
-                        quantity=quantity, unit=unit, n_boot=200)
-                # Transient callables stay outside serialized metadata. The point fit
-                # is published first; its expensive bootstrap is another cancellable job.
+                        quantity=quantity, unit=unit, n_boot=0)
+                # Transient callables stay outside serialized metadata. The seam is kept
+                # rather than removed: it is what a future "estimate uncertainty" control
+                # would hand its replicate count to, and it also guarantees that raising
+                # `n_boot` here can only ever produce a DEFERRED bootstrap, never a
+                # synchronous one on this thread. At n_boot = 0 it yields nothing.
                 fit._gui_deferred_ci_jobs = tuple(jobs)
                 return fit
             except OperationCancelled:

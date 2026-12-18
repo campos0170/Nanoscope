@@ -235,6 +235,20 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Fixed
 
+- **The Plots window no longer starts a confidence-interval bootstrap it cannot finish.** With
+  **exponential + gamma (bimodal)** on screen, the window asked its advisory worker for a
+  200-replicate bootstrap of that family. One replicate of this family is a full twelve-start
+  Nelder-Mead — the whole point fit, not a resample of a finished one — so on the -600 mV
+  apo-ferritin dwell table used in the regression tests (n = 240, point fit 0.42–0.56 s) those
+  replicates are 85–112 s of processor time, against 975–1634 ms for the bootstrap the peaked
+  families defer. It also could not arrive: the work is remembered per sample, so each curation
+  click asked for a bootstrap of a different sample and superseded the one running, while Details
+  kept saying *"95% CONFIDENCE INTERVALS: still computing — they appear when you stop clicking."*
+  Nothing in the window asked for that work or could stop it. The window now asks for the point fit
+  alone and prints the fitter's own sentence about the interval it did not request; the family's
+  parameters, BIC, AIC, KS verdict and drawn curve are unchanged, and `fit_dwell_exp_gamma`'s
+  optional bootstrap is untouched for callers that want it.
+
 - **A locked stage now names the control that unlocks it.** With no current channel on a recording —
   which is every recording whose file declares its channels in volts — **Calibrate**, **Filter** and
   **Detect** all locked with *"No current channel on this recording to detect on."* and nothing on
