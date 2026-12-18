@@ -1030,7 +1030,11 @@ def test_the_two_windows_speak_one_dialect(qapp, win):
     line, tip = win._history_note.text(), win._undo_btn.toolTip()
 
     status = inspect.getsource(mw.MainWindow._on_steps_depth_dropped)
-    menu = inspect.getsource(mw.MainWindow._sync_undo_actions)
+    # The menu's wording is the branch and the helper it calls: since 2026-12-17 the clause is
+    # built in `_dropped_note`, which also says it over a press that would otherwise hide the
+    # loss (a table's own run, standing under a spent stack).
+    menu = (inspect.getsource(mw.MainWindow._sync_undo_actions)
+            + inspect.getsource(mw.MainWindow._dropped_note))
 
     # The STANDING LINE is the status-bar sentence with the subject swapped.
     #
@@ -1059,8 +1063,7 @@ def test_the_two_windows_speak_one_dialect(qapp, win):
     # quotes the six labels verbatim, which is the point of it (it used to misquote them
     # and to spell a count "step(s)"), but it means a check against the raw source could
     # be answered by the prose after the branch it describes had gone.
-    head, _doc, *rest = menu.split('"""')
-    menu_code = head + "".join(rest)
+    menu_code = "".join(part for i, part in enumerate(menu.split('"""')) if i % 2 == 0)
     assert "oldest history was dropped at " in tip
     assert "oldest history was dropped at " in menu_code
     assert "-step ceiling (" in tip and "-step ceiling (" in menu_code

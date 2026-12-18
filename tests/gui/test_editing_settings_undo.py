@@ -559,7 +559,13 @@ def test_ctrl_z_takes_back_the_newest_step_of_the_recording_on_screen(window, tm
     assert window._act_undo.text() == "Undo Curate event"
     _undo(window)
     assert _accepted(window, on_a)
-    assert not window._act_undo.isEnabled(), "B's curation was offered on A"
+    # A's own steps are spent, and what is left on A is A'S OWN: the run that made its table
+    # (a step since 2026-12-17). B's curation is still not offered here, which is the leak
+    # this test watches -- before that step existed, this read "nothing to undo".
+    assert window._act_undo.text() == "Undo Schmitt detection"
+    b_df = window._session.results.get(doc_b, 0, "detect.schmitt").payload.df
+    assert not bool(b_df.loc[b_df["event_id"] == on_b, "accepted"].iloc[0]), (
+        "B's curation was taken back from A")
 
     window._on_selection(doc_b, 0)
     assert not _accepted(window, on_b)

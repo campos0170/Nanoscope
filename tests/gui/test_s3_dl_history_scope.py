@@ -354,11 +354,16 @@ def test_an_eviction_is_never_reported_as_a_table_nobody_edited(two, qtbot):
 
 
 def test_nothing_to_undo_still_reads_plainly_when_nothing_was_evicted(two, qtbot):
-    """CONTROL for the wording above — the new sentence must not appear on the ordinary
-    empty table, or it becomes the noise the real one is drowned in."""
+    """CONTROL for the wording above — the ceiling's sentence must not appear on a table that
+    lost nothing, or it becomes the noise the real one is drowned in.
+
+    A's own run is a step since 2026-12-17 (the ``("detection_table", …)`` scope), so the menu
+    names it rather than reading "nothing to undo"; what this control pins is that no ceiling
+    is mentioned where no ceiling bit."""
     w, a, b = two
     _reject_row(w, b, 0)
     w._on_selection(a, 0)
     undo_text, _ = _menu(w)
-    assert "nothing to undo on this event table" in undo_text, undo_text
     assert "memory ceiling" not in undo_text, undo_text
+    assert "ceiling" not in undo_text, undo_text
+    assert "dropped" not in undo_text, undo_text

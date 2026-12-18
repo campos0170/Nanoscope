@@ -213,10 +213,11 @@ def test_undo_follows_a_table_selector_switch_and_cmd_z_works_on_return(make_win
     assert w._act_undo.isEnabled()
 
     _show_table(w, C)
-    assert not w._act_undo.isEnabled(), (
-        f"CUSUM has no history, yet Undo still offers Schmitt's step: {w._act_undo.text()!r}")
-    assert w._act_undo.text() == (
-        "Undo — nothing on this table; the threshold detector (1 step) on this channel")
+    # CUSUM's press is CUSUM's own -- the run that made its table, a step since 2026-12-17 --
+    # and never Schmitt's curation, which is the defect this test watches. Before that step
+    # existed, the menu read "nothing on this table; the threshold detector (1 step)".
+    assert w._act_undo.text() == "Undo CUSUM detection", (
+        f"Undo on CUSUM offers Schmitt's step: {w._act_undo.text()!r}")
 
     _show_table(w, S)
     assert w._act_undo.isEnabled(), (

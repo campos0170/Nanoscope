@@ -529,7 +529,8 @@ Menus: **File** (Open, Open/Save Project, Create segment from selection, Close d
 Panels), and **Analysis**, grouped into **Detect** (Run detection, Batch detect, ML model),
 **Curate** (Event inspector, Measure event, Add event from cursors, Compare baseline estimators —
 §9a), **Explore this recording** (Distributions, Distribution summaries, Comparison figures,
-Event waveforms, Event gallery, Reconcile detector results, Event labels, Noise spectrum),
+Event waveforms, Event gallery, Reconcile detector results, Discard this detection table, Event
+labels, Noise spectrum),
 **Compare recordings** (I-V / conductance, Voltage dependence) and the **Export** submenu (events, training
 data, figures). **Analysis home** and **Guided first analysis** also have menu entries, here and
 under **Help**. **Window** lists the windows NanoScope opens — the main window,
@@ -1013,10 +1014,12 @@ named after the protocol — *"Undo Recall protocol ‘Zn2-insulin (zn_30h)’"*
 protocols of such a file to your library. Import never overwrites: a name you already use comes in
 as *name (imported)*, a protocol identical to one you have is skipped, and a file that is not a
 NanoScope protocol file, or a protocol naming a setting that is not part of the signal chain, is
-refused by name. **Delete** asks first and names the protocol, with **Cancel** as the default: your
-protocols are a preference kept on this computer, not part of a project, so no undo reaches the
-library. Deleting a model preset you saved on the ML tab asks the same way, and says which default
-preset the tab falls back to.
+refused by name. **Delete** asks first and names the protocol, with **Cancel** as the default — and
+since 2026-12-17 the question is not the only way back: your saved protocols and model presets are on
+**Edit ▸ Undo** (§9b), every write of them, so a deletion or an overwrite is one Ctrl/⌘Z. They are
+still a preference kept on this computer rather than part of a project, which is why opening a
+project clears those steps with everything else. Deleting a model preset you saved on the ML tab asks
+the same way, says which default preset the tab falls back to, and is undone the same way.
 
 **Copy as Python** puts a short script on the clipboard that rebuilds the processed trace outside
 NanoScope: it opens the recording with NanoScope's own reader, applies the channel's calibration
@@ -2573,6 +2576,39 @@ screen (see below). It covers every edit that changes what the next number will 
 - **The old measurement list** (§8). Deleting rows is a step like any other — *"Undo Delete 3
   measurements"*. The confirmation before deleting stays, because knowing there is something to
   recover is a different job from being able to recover it.
+- **Saved figures** (§10). Deleting one from the Analysis Explorer is a step — *"Undo Delete 1 saved
+  figure"*, *"Undo Delete 3 saved figures"* — and what comes back is the figure itself, not a redraw
+  of it: the captured picture, its exact plotted numbers and its provenance, under its own name and
+  in its own place in the project. The confirmation before deleting stays, and now says the deletion
+  can be undone. Saving a figure is not a step (nothing is lost by saving one), renaming one is not
+  either (a name can be retyped), and this one history covers the project's figures however many
+  recordings are open, because a saved figure belongs to the project rather than to a recording —
+  which is also why these steps are offered with no recording selected at all.
+- **Whether an event table exists at all** — both halves of it, since 2026-12-17. **A first
+  detection is a step**, so "I ran Trigger and changed my mind" is one Ctrl/⌘Z (*"Undo Schmitt
+  detection"*) — and it is a run like any other, so if you changed settings and then ran, that one
+  press takes the detection AND those settings back together (*"Undo Schmitt detection and 1 setting
+  change"*, as §3.6 above describes for a re-run). **Analysis ▸ Discard this detection table…**
+  throws a table away on purpose
+  (*"Undo Discard the Schmitt table"*). Discarding asks first, names what the table holds — its
+  event count and the work you did by hand — and says what comes back: the table itself, with its
+  curation. What does not come back is that table's own undo history: the steps you took inside it
+  go with it, which is also why the next run there is a first run again. Discard is per table, so a
+  channel with two detectors' tables keeps the other one and shows it.
+- **Your saved libraries** — the preprocessing protocols and the ML model presets (§6). Saving,
+  overwriting, renaming, deleting and importing are each a step, named for what you did (*"Undo
+  Delete protocol ‘mains’"*, *"Undo Overwrite model preset ‘run 3’"*, *"Undo Import 4 protocols"*).
+  Saving under a free name is a step too, and it has to be: the entries are keyed by a name you
+  retype, so only a straight sequence of every write can promise that an undo never puts an older
+  chain on top of one saved later. The confirmations before overwriting and deleting stay, and now
+  say what takes the write back. These steps are the library's, not a recording's, so they are
+  offered with no recording selected at all; opening a project clears them with everything else.
+- **A project source's name and colour** (§11c) — the alias and ink you set in **Project
+  sources…**, from a plot window's source list, or with the File Manager's **Layer colour…**
+  (*"Undo Rename source “Apo −700 mV”"*, *"Undo Recolour source …"*, *"Undo Reset the colour of
+  …"*). The trace follows the step back. An undone colour returns the source to the palette colour
+  of its own slot, which is what clearing a colour means. A project keeps the appearance of sources
+  whose recordings are closed, so these steps are the project's rather than a recording's.
 - **The settings of the table on screen** — the Detection form (the signal chain and the
   thresholds), the ML form and the Baseline form, with one history for each event table. A chain
   or threshold edit, a stage ticked on or off in Filters & drift, notch lines sent from the
@@ -2667,10 +2703,12 @@ editing keeps ⌘Z while its editor is open; press Esc first. Plot windows are t
 (§10), and Edit ▸ Undo never reaches a plot.
 
 **What it does not reach.** The view — zoom, which has its own Back / Forward, layer visibility,
-colour and time offset, Overlay / Stacked; your libraries of protocols, model presets and plot
-presets and templates, which are preferences kept on this computer (a saved project carries a copy
-of the plot presets and templates, §11c; deleting one asks first instead); fits, which a Fit press simply replaces; and the study windows, which keep
-their own records.
+colour and time offset, Overlay / Stacked; your libraries of plot presets and templates, which are
+preferences kept on this computer and are edited from inside a plot window, where ⌘Z is the plot's
+own history (a saved project carries a copy of them, §11c; deleting or replacing one asks first,
+and an **Undo delete** button beside those buttons puts the last one back until NanoScope closes);
+fits, which a Fit press simply replaces; and the study windows, which keep their own records. Your
+protocols and model presets used to be in this list and are now in the one above.
 
 Two things to know:
 
@@ -2687,7 +2725,9 @@ Two things to know:
   matters: a segment is held in memory, not on disk, so there is nothing to reopen and nothing to
   detect again. Save the project first. **Opening a project** clears the session and therefore
   every history, for the same reason. Nothing else in a project is one-way: deleting a hand
-  measurement, which used to be the second door, is now a step like any other.
+  measurement, which used to be the second door, is now a step like any other, and so is deleting a
+  saved figure, which used to be the third, and throwing an event table away, which until
+  2026-12-17 was not a thing the app would do at all.
 
 **How far back it goes.** Each event table keeps up to 30 steps, within a 128 MiB budget for the
 whole session, and the measurement list and each setting — a table's forms, a channel's
@@ -3213,8 +3253,11 @@ tool. Clustering runs on the **first ticked** source.
   Recipes**, **Template:** recalls a saved plot
   template — plot type, columns, fit recipe, axes and style at once, leaving your ticked sources
   alone — and **Save as…**, **Rename** and **Delete** manage them. **Delete** asks first and names
-  the template, with **Cancel** as the default: a template is a preference kept on this computer,
-  so no undo brings it back. A project saved earlier keeps its own copy (§11c).
+  the template, with **Cancel** as the default. A template is a preference kept on this computer, so
+  Edit ▸ Undo does not reach it — in this window that key belongs to the plot's own history — but
+  **Undo delete**, beside these buttons, puts back the last template or appearance preset a Save,
+  Rename or Delete replaced or forgot, one deep and only until NanoScope closes. A project saved
+  earlier keeps its own copy (§11c).
 
 ### Nonlinear curve fitting: Gaussian peaks and logistic models
 
@@ -3707,7 +3750,8 @@ still curates individual events and is a different tool. **Save Project** retain
 Selecting a saved row does not rerun analysis even if its recording is missing. The header describes
 that entry's sources and lineage; expand **Analysis settings and provenance** for the captured recipe.
 **Duplicate** makes and selects another frozen entry. **Rename** changes only its list name.
-**Delete** removes selected entries, leaving unselected snapshots and compositions intact.
+**Delete** removes selected entries, leaving unselected snapshots and compositions intact; it asks
+first, and **Edit ▸ Undo** puts a deleted saved entry back whole (§9b).
 
 With frozen artwork selected, live **Update**, **Undo/Redo** and **Style** are disabled. The common
 **Export ▾** offers **Figure…** with publication sizing/preview, **Data…** for the saved CSV and

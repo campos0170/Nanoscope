@@ -139,14 +139,18 @@ def test_a_runs_press_acts_only_while_its_table_and_form_are_on_screen(window, t
     assert window._act_undo.text() == "Undo Curate event"
     _undo(window)
     assert _table(window).equals(b_before)
-    assert not window._act_undo.isEnabled(), "A's press was offered on B"
+    # What is left on B is B's own: the run that made its table (a step since 2026-12-17).
+    # A's press is still not offered here, which is what this line watches.
+    assert window._act_undo.text() == "Undo Schmitt detection", "A's press was offered on B"
     window._on_selection(doc_a, 0)
     assert _table(window).equals(second_table), "Ctrl+Z on B changed A's table"
 
     assert window._act_undo.text() == "Undo Re-run detection and 1 setting change"
     _undo(window)
     assert _table(window).equals(first_table) and _form(window) == first_form
-    assert not window._act_undo.isEnabled(), "B's curation was offered on A"
+    # ...and on A, the run that made A's first table -- never B's curation.
+    assert window._act_undo.text() == "Undo Schmitt detection", (
+        "B's curation was offered on A")
     window._on_selection(doc_b, 0)
     assert _table(window).equals(b_before), "Ctrl+Z on A changed B's table"
     assert window._act_redo.text() == "Redo Curate event"
@@ -172,6 +176,35 @@ def test_a_step_on_another_recording_leaves_a_pending_press_whole(window, tmp_pa
     _redo(window)
     assert _table(window).equals(second_table) and _form(window) == second_form
     assert not window._act_redo.isEnabled()
+
+
+def test_a_pending_first_run_keeps_its_table_half_when_another_recording_moves(
+        window, tmp_path, qtbot):
+    """THE TABLE HALF OF A FIRST RUN IS NOT IN THE EVENT STACK. ``_split_redo_runs`` asked that
+    stack alone, so an undone first run came apart into its settings and the table half fell
+    out of the redo journal: Redo put k_in back and left the recording with no table."""
+    doc_a = _install(window, tmp_path, "a.dat")
+    det = _det(window)
+    k_in = det.k_in.value()
+    det.k_in.setValue(k_in + 1.0)
+    _commit(window)
+    _run(window, qtbot)                            # A's FIRST table, from that edit
+    born_table = _table(window)
+    assert window._act_undo.text() == "Undo Schmitt detection and 1 setting change"
+    _undo(window)
+    assert window._session.results.get(doc_a, 0, S) is None
+    assert window._act_redo.text() == "Redo Schmitt detection and 1 setting change"
+
+    doc_b = _install(window, tmp_path, "b.dat")    # a step that is nobody else's business
+    _land(window, doc_b, S, min_dwell_s=1e-4)
+    _reject_first(window)
+    window._on_selection(doc_a, 0)
+    assert window._act_redo.text() == "Redo Schmitt detection and 1 setting change", (
+        "a step on another recording split A's pending first run")
+    _redo(window)
+    assert _table(window).equals(born_table), (
+        f"the table half of the press was lost: {window.statusBar().currentMessage()}")
+    assert det.k_in.value() == pytest.approx(k_in + 1.0)
 
 
 def test_a_step_of_another_setting_leaves_a_pending_press_whole(window, tmp_path, qtbot):
@@ -244,10 +277,16 @@ def test_a_hand_measurement_ends_only_the_tables_half_of_a_pending_press(
 # closing a recording
 # ================================================================================================
 
-def test_closing_a_recording_takes_its_runs_and_breaks_with_it(window, tmp_path, qtbot):
-    """B1's lifecycle rule for the entries that came after it: a closed recording's press and
-    the break behind its first table name a recording that is gone, and the redo journal is
-    never trimmed. Everyone else's stay."""
+def test_closing_a_recording_takes_its_presses_with_it(window, tmp_path, qtbot):
+    """B1's lifecycle rule for the entries that came after it: a closed recording's presses
+    name a recording that is gone, and the redo journal is never trimmed. Everyone else's
+    stay.
+
+    THE BREAK IS NO LONGER AMONG THEM: since 2026-12-17 a first run is an undo step, and the
+    break behind its form's steps is consumed by the press that folds them together
+    (``_note_settings_step``) instead of staying in the journal as a barrier. It still
+    survives where no birth step is recorded, and ``_drop_journal_entries_of`` still drops it
+    with its recording; what this test can pin is the press."""
     def settings_then_first_run(name: str) -> str:
         doc_id = _install(window, tmp_path, name)
         det = _det(window)
@@ -264,14 +303,16 @@ def test_closing_a_recording_takes_its_runs_and_breaks_with_it(window, tmp_path,
     doc_b = settings_then_first_run("b.dat")
     kinds = {entry[0] for entry in window._undo_journal + window._redo_journal
              if isinstance(entry, tuple)}
-    assert {mw._UNDO_RUN, mw._UNDO_BREAK} <= kinds, f"setup: {kinds}"
+    assert mw._UNDO_RUN in kinds, f"setup: {kinds}"
+    assert mw._UNDO_BREAK not in kinds, (
+        f"a break outlived the press that was supposed to consume it: {kinds}")
 
     window._session.close_document(doc_a)
     held = [entry for journal in (window._undo_journal, window._redo_journal)
             for entry in journal if doc_a in repr(entry)]
     assert held == [], "the journal kept entries of a recording that is closed"
-    assert any(window._break_of(entry) and window._break_of(entry)[0] == doc_b
-               for entry in window._undo_journal), "B's break went with A's recording"
+    assert any(window._run_of(entry) and window._run_of(entry)[0][1] == doc_b
+               for entry in window._undo_journal), "B's press went with A's recording"
     assert _named(window)
 
 
@@ -337,7 +378,13 @@ def test_the_journal_stays_within_its_bound_and_the_stacks_carry_the_rest(window
     for _ in range(MAX_DEPTH):
         assert window._act_undo.text() == "Undo Curate event"
         _undo(window)
-    assert not window._act_undo.isEnabled()
+    # The stack's thirty are spent, and under them stands the run that made the table (a step
+    # since 2026-12-17). The press names itself AND the loss: the thirty-one curations the
+    # ceiling ate are gone for good, and a press that only said "Undo Schmitt detection" would
+    # let the user take the table away without ever being told (`_dropped_note`).
+    assert window._act_undo.text() == (
+        f"Undo Schmitt detection — this table's oldest history was dropped at the "
+        f"{MAX_DEPTH}-step ceiling ({MAX_DEPTH + 1} steps lost)")
 
 
 def test_a_press_the_journal_no_longer_holds_is_carried_by_its_stacks(window, tmp_path, qtbot):
@@ -354,7 +401,9 @@ def test_a_press_the_journal_no_longer_holds_is_carried_by_its_stacks(window, tm
     assert window._act_undo.text() == f"Undo {step}"
     _undo(window)
     assert _form(window) == first_form
-    assert not window._act_undo.isEnabled()
+    # ...and the run that made the table is the last thing the fallback offers, after every
+    # step standing ON the table (:meth:`_settings_entries`).
+    assert window._act_undo.text() == "Undo Schmitt detection"
 
 
 # ================================================================================================

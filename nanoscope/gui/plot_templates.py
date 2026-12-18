@@ -24,7 +24,7 @@ from typing import Any
 from PySide6 import QtCore, QtWidgets
 
 from ..core.plot_preset_state import NAME_LIMIT
-from .plot_appearance import PlotAppearance, preset_store
+from .plot_appearance import PlotAppearance, preset_store, undo_delete_button
 
 __all__ = [
     "TEMPLATE_FORMAT", "TEMPLATE_VERSION", "WINDOW_KINDS", "TemplateError",
@@ -182,10 +182,12 @@ class WindowTemplateControls(QtWidgets.QGroupBox):
         # Explorer's inspector offers a column under 290 (a minimum of 0 lets the group
         # shrink to what its rows need).
         self.setMinimumWidth(0)
+        self.undo_button = undo_delete_button(self)
         layout.addWidget(self.save_button)
         for button in (self.rename_button, self.delete_button):
             buttons.addWidget(button)
         layout.addLayout(buttons)
+        layout.addWidget(self.undo_button)
         # THE SPLIT, ON SCREEN, as the Distributions template group states its own: what a
         # template carries and what pressing it does are short enough to say where it is used.
         self.note = QtWidgets.QLabel(note)
@@ -237,7 +239,11 @@ class WindowTemplateControls(QtWidgets.QGroupBox):
         if not name or (name in templates and not overwrite):
             return False
         settings, appearance = self._capture()
-        templates[name] = encode_window_template(self._kind, settings, appearance)
+        payload = encode_window_template(self._kind, settings, appearance)
+        preset_store().remember(
+            _settings_key(self._kind), {name: (templates.get(name), payload)},
+            f"Undo overwriting “{name}”" if name in templates else f"Undo saving “{name}”")
+        templates[name] = payload
         ok = store_window_templates(self._kind, templates)
         self.refresh()
         self._select(name)
@@ -263,6 +269,13 @@ class WindowTemplateControls(QtWidgets.QGroupBox):
         templates = load_window_templates(self._kind)
         if old not in templates or not new or new == old or (new in templates and not overwrite):
             return False
+        if new in templates:
+            # BOTH NAMES: the overwritten entry AND the one the rename empties (see
+            # ``PlotsWindow._rename_template``, which this mirrors).
+            preset_store().remember(
+                _settings_key(self._kind),
+                {new: (templates[new], templates[old]), old: (templates[old], None)},
+                f"Undo overwriting “{new}”")
         templates[new] = templates.pop(old)
         ok = store_window_templates(self._kind, templates)
         self.refresh()
@@ -271,8 +284,11 @@ class WindowTemplateControls(QtWidgets.QGroupBox):
 
     def delete_template(self, name: str) -> bool:
         templates = load_window_templates(self._kind)
-        if templates.pop(name, None) is None:
+        gone = templates.pop(name, None)
+        if gone is None:
             return False
+        preset_store().remember(_settings_key(self._kind), {name: (gone, None)},
+                                f"Undo deleting “{name}”")
         ok = store_window_templates(self._kind, templates)
         self.refresh()
         self._select(None)
@@ -295,7 +311,8 @@ class WindowTemplateControls(QtWidgets.QGroupBox):
         answer = QtWidgets.QMessageBox.question(
             self, "Overwrite template?",
             f"A template named “{name}” already exists.\n\n{action} replaces its saved "
-            f"settings. This cannot be undone.",
+            f"settings. Undo delete, beside these buttons, puts the replaced one back "
+            f"until NanoScope closes.",
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
         return answer == QtWidgets.QMessageBox.Yes
 
@@ -328,9 +345,12 @@ class WindowTemplateControls(QtWidgets.QGroupBox):
     def confirm_delete(self, name: str) -> bool:
         """Ask before forgetting ``name``. True to delete. Cancel is the default.
 
-        A template lives in the preferences: no Undo reaches it, so this question is the only
-        thing between a stray click and the saved recipe (the Distributions rule,
-        ``PlotsWindow._confirm_delete_template``). Separate so a test can answer it.
+        A template lives in the preferences: Edit ▸ Undo does not reach it, so this question
+        is the first thing between a stray click and the saved recipe (the Distributions
+        rule, ``PlotsWindow._confirm_delete_template``). Since 2026-12-17 it is not the only
+        one -- Undo delete, beside these buttons, puts the last one back -- and the question
+        stays, because knowing to think twice and being able to go back are different jobs.
+        Separate so a test can answer it.
         """
         box = QtWidgets.QMessageBox(self)
         box.setIcon(QtWidgets.QMessageBox.Question)
@@ -338,8 +358,9 @@ class WindowTemplateControls(QtWidgets.QGroupBox):
         box.setWindowTitle("Delete template")
         box.setText(f"Delete the {WINDOW_KINDS[self._kind]} template “{name}”?")
         box.setInformativeText(
-            "Its saved settings and appearance are forgotten on this computer. The plot on "
-            "screen does not change. A project saved earlier keeps its own copy.")
+            "Its saved settings and appearance are forgotten on this computer. Undo delete, "
+            "beside these buttons, puts it back until NanoScope closes. The plot on screen "
+            "does not change, and a project saved earlier keeps its own copy.")
         delete = box.addButton("Delete template", QtWidgets.QMessageBox.DestructiveRole)
         cancel = box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
         box.setDefaultButton(cancel)

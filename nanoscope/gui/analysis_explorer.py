@@ -455,11 +455,20 @@ class AnalysisExplorer(QtWidgets.QMainWindow):
                  for key, record in zip(ids, records) if record is not None or key in unsupported or key in saved]
         if not names:
             return
+        # WHAT CAN BE PUT BACK, said separately for the two kinds, because they are undone
+        # by different means and for different lengths of time: a live figure by this
+        # window's own history while the project is open, and a saved snapshot by the main
+        # window's Edit ▸ Undo, which holds it for as long as that step is on the stack.
+        # Before 2026-12-17 a saved snapshot could not be put back at all, and this dialog's
+        # silence about it was the honest half of the hole the undo step now closes.
+        restorable = ("\nDeleted live figures can be restored until this project closes."
+                      if any(record is not None for record in records) else "")
+        if any(key in saved for key in ids):
+            restorable += "\nDeleting a saved figure can be undone with Edit ▸ Undo."
         answer = QtWidgets.QMessageBox.question(
             self, "Delete figures?", "Delete " + ", ".join(f"‘{name}’" for name in names)
             + "?\nOnly the selected entries are removed. Unselected snapshots and compositions remain."
-            + ("\nDeleted live figures can be restored until this project closes."
-               if any(record is not None for record in records) else ""),
+            + restorable,
             QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
             QtWidgets.QMessageBox.StandardButton.No)
         if answer == QtWidgets.QMessageBox.StandardButton.Yes and owner is self._figure_workspace:

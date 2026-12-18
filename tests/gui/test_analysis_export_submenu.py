@@ -30,10 +30,10 @@ from PySide6 import QtCore, QtWidgets
 
 from nanoscope.gui.main_window import MainWindow
 
-# The thirteen rows of *Explore this recording*, in the four runs the plain lines make.
+# The fourteen rows of *Explore this recording*, in the four runs the plain lines make.
 _EXPLORE_GROUPS = (
     ("_act_plots", "_act_distribution_summaries", "_act_comparison_figures", "_act_event_plots"),
-    ("_act_event_gallery", "_act_reconcile", "_act_labels"),
+    ("_act_event_gallery", "_act_reconcile", "_act_discard_table", "_act_labels"),
     ("_act_signal_conditioning", "_act_psd", "_act_psd_selection"),
     ("_act_fit_levels", "_act_subpop", "_act_show_saved_subpop"),
 )
@@ -50,7 +50,7 @@ def _rows(menu) -> list:
     return [a for a in menu.actions() if not a.isSeparator()]
 
 
-def test_explore_this_recording_is_split_by_three_plain_lines_into_4_3_3_3(win):
+def test_explore_this_recording_is_split_by_three_plain_lines_into_4_4_3_3(win):
     actions = win._analysis_menu.actions()
     start = next(i for i, a in enumerate(actions)
                  if a.isSeparator() and a.text() == "Explore this recording")
@@ -66,13 +66,14 @@ def test_explore_this_recording_is_split_by_three_plain_lines_into_4_3_3_3(win):
     assert runs == [[getattr(win, a) for a in group] for group in _EXPLORE_GROUPS]
 
 
-def test_the_menu_is_twenty_seven_rows_and_the_plot_surfaces_stay_near_the_top(win):
-    """Forty rows became twenty-seven: the forty actions less the fourteen in Export, plus
-    the one row that opens it. Distributions stays the ninth row (index 8), the submenu sits
-    after the last Compare recordings row, and Analysis home follows it."""
+def test_the_menu_is_twenty_eight_rows_and_the_plot_surfaces_stay_near_the_top(win):
+    """Forty-one rows became twenty-eight: the forty-one actions less the fourteen in Export,
+    plus the one row that opens it. Distributions stays the ninth row (index 8) — which is
+    why *Discard this detection table* was added BELOW it, beside Reconcile — the submenu
+    sits after the last Compare recordings row, and Analysis home follows it."""
     rows = _rows(win._analysis_menu)
     export_row = win._analysis_export_menu.menuAction()
-    assert len(rows) == 27
+    assert len(rows) == 28
     assert rows.index(win._act_plots) == 8
     assert rows.index(export_row) == rows.index(win._act_incubation_study) + 1
     assert rows[rows.index(export_row) + 1] is win._act_analysis_home

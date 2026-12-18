@@ -6572,6 +6572,42 @@ class AnalysisPanel(QtWidgets.QWidget):
             label="levels", color=self._LEVEL_HEX, name="sub-state levels",
         )
 
+    def forget_table(self, doc_id: str, channel: int, module_id: str) -> None:
+        """Public entry point (MainWindow): the stored event table at this key is GONE.
+
+        Needed for the same reason :meth:`redraw_overlays` is -- ``ResultStore.drop`` emits
+        no signal, and ``_on_results_changed`` only ever hears about tables that ARRIVE. A
+        panel left unaware goes on showing a table the project no longer holds, and the
+        first curation click then edits an ``AnalysisResult`` nothing can save.
+
+        Does the repoint the panel would do for a channel that has nothing: drops the choice
+        that named the gone table, clears what belongs to the PANE (overlays, the marker, the
+        threshold lines, the selected event, the confidence track -- the things
+        :meth:`_clear_results` deliberately leaves to its callers), and re-reads the channel,
+        which shows another stored table if there is one and empties the panel if there is
+        not. The form leaves and arrives around it, as on any other repoint, so an unsaved
+        draft is not stranded on a table that no longer exists.
+        """
+        sel = (doc_id, int(channel))
+        if self._chosen_table.get(sel) == module_id:
+            del self._chosen_table[sel]
+        if self._sel != sel:
+            return                      # not the channel on screen: nothing is showing it
+        shown = self._active_detection == module_id or self._stored_detection() is None
+        if not shown:
+            self._sync_result_selector()
+            return
+        self._clear_overlays()
+        self._clear_marker()
+        self._clear_threshold_lines()
+        self._selected_id = None
+        self._sync_confidence_track(None)
+        old = self._form_shown
+        self._leave_form(old, self._form_key_showing(self._stored_to_show(*sel)))
+        self._load_stored_detection(*sel)
+        self._arrive_form(old)
+        self._sync_result_selector()
+
     def redraw_overlays(self) -> None:
         """Public entry point (MainWindow) after the stored level fit changed — fitted
         ("fit.levels" added) or retired (dropped). Needed because resultsChanged only

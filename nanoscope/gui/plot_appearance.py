@@ -908,6 +908,18 @@ class _SizeSpinBox(QtWidgets.QDoubleSpinBox):
         return state, text, pos
 
 
+def _same_entry(a, b) -> bool:
+    """Whether two stored payloads are the same entry, allowing for the JSON round trip these
+    stores make (a tuple comes back a list, a number key a string)."""
+    if a is None or b is None:
+        return a is None and b is None
+    try:
+        return (json.dumps(a, sort_keys=True, default=str)
+                == json.dumps(b, sort_keys=True, default=str))
+    except (TypeError, ValueError):
+        return a == b
+
+
 class _PresetStore(QtCore.QObject):
     """Says the saved presets or templates changed from OUTSIDE the widget that lists them.
 
@@ -919,6 +931,87 @@ class _PresetStore(QtCore.QObject):
 
     changed = QtCore.Signal()
 
+    #: The last destructive write to any of the three stores can be put back.
+    restorable = QtCore.Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        #: ``(QSettings key, entry name, what was there)`` -- the payload that was replaced
+        #: or deleted, or None where the name held nothing.
+        self._undo: tuple | None = None
+        self._undo_label: str = ""
+
+    def remember(self, key: str, changes: dict, label: str) -> None:
+        """Keep what each name in ``changes`` held under ``key``, so the window can offer it
+        back. ``changes`` is ``{name: (what was there, what the write leaves)}``, either half
+        ``None`` where the name holds nothing.
+
+        BOTH HALVES, AND EVERY NAME THE WRITE TOUCHES. A rename onto an existing name
+        remembered the overwritten entry alone, and the restore then wrote it back over the
+        renamed one -- destroying the settings the rename had MOVED there, which after the
+        rename live under that name and nowhere else. And what the write leaves is what
+        :meth:`restore` compares against: without it the restore could not tell its own write
+        from one that reached the store afterwards (a project open installs presets
+        additively through ``gui.plot_preset_sync``, and another window of this application
+        writes the same settings).
+
+        ONE ENTRY, NEVER THE WHOLE KEY. Re-stamping a store's entire JSON would throw away
+        whatever reached it since -- a project open installs presets additively
+        (``gui.plot_preset_sync``), and another window of this application writes the same
+        settings -- which is the hazard the saved figures' ``known`` set exists to avoid,
+        solved here at single-entry granularity for nothing.
+
+        ONE DEEP, and deliberately: this is the way back from the slip the user has just
+        made, not a history of the library. A stack would have to be shown, named and
+        bounded somewhere, and the window these stores are edited from already owns ⌘Z for
+        the plot itself (design §4.2) -- a second stack under the same key is how two
+        intents come to be interleaved by the accident of which was touched last.
+        """
+        self._undo = (str(key), {str(n): (b, a) for n, (b, a) in changes.items()})
+        self._undo_label = str(label)
+        self.restorable.emit()
+
+    def pending(self) -> str:
+        """What the restore would put back, named for a button, or "" when nothing is."""
+        return self._undo_label if self._undo is not None else ""
+
+    def restore(self) -> bool:
+        """Put the remembered entries back. False when there is nothing to put back, or when
+        any of those names no longer holds what the remembered write left -- something newer
+        has taken it, which is not this restore's to overwrite. Either way the memory is
+        spent: this is one deep, and a refusal is not a reason to keep offering it.
+
+        ALL OR NOTHING. A rename onto an existing name is two entries (the one it replaced
+        and the one it emptied) and putting one back without the other is the loss this
+        restore exists to undo."""
+        if self._undo is None:
+            return False
+        key, changes = self._undo
+        settings = QtCore.QSettings()
+        raw = settings.value(key, "", type=str)
+        try:
+            entries = json.loads(raw) if raw else {}
+            if not isinstance(entries, dict):
+                entries = {}
+        except (TypeError, ValueError):
+            entries = {}
+        self._undo = None
+        self._undo_label = ""
+        if not all(_same_entry(entries.get(name), after)
+                   for name, (_before, after) in changes.items()):
+            self.restorable.emit()
+            return False
+        for name, (before, _after) in changes.items():
+            if before is None:
+                entries.pop(name, None)   # the name held nothing: putting it back is a drop
+            else:
+                entries[name] = before
+        settings.setValue(key, json.dumps(entries))
+        settings.sync()
+        self.restorable.emit()
+        self.changed.emit()
+        return True
+
 
 _PRESET_STORE: _PresetStore | None = None
 
@@ -929,6 +1022,56 @@ def preset_store() -> _PresetStore:
     if _PRESET_STORE is None:
         _PRESET_STORE = _PresetStore()
     return _PRESET_STORE
+
+
+class UndoDeleteButton(QtWidgets.QPushButton):
+    """The way back from the last destructive write to a saved template or preset.
+
+    WHERE THE USER IS STANDING. All eight destructive writes to these stores (a save, a
+    rename onto a name and a delete, in each of the three stores, and the appearance presets
+    have no rename) are fired from inside a plot window, and in those windows ⌘Z is the PLOT's own history (design §4.2,
+    stated three times in the guide); a step on the main window's Edit ▸ Undo would be one
+    the reflex keypress cannot reach, while that keypress would silently undo an unrelated
+    plot edit instead. So the way back sits beside the buttons that took it away, named by
+    what it would put back, and dead when there is nothing to put back.
+
+    A CLASS, not a closure over a button: ``restorable`` belongs to the one process-wide
+    store and outlives every window that listens to it, and Qt can only drop a connection
+    whose slot is a bound method of the dying object -- a plain function would go on calling
+    ``setEnabled`` on a deleted C++ button, which is the crash this module's
+    :class:`_PresetStore` docstring already records for ``allWidgets()``.
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__("Undo delete", parent)
+        self.setToolTip("Put back the saved template or preset the last Save, Rename or "
+                        "Delete replaced or forgot. One deep, and only until NanoScope "
+                        "closes.")
+        self.clicked.connect(self._restore)
+        preset_store().restorable.connect(self._sync)
+        self._sync()
+
+    def _sync(self) -> None:
+        pending = preset_store().pending()
+        self.setEnabled(bool(pending))
+        self.setText(pending or "Undo delete")
+
+    def _restore(self) -> None:
+        """Press it — and say so when the restore refuses, which it does when the name has
+        been taken since (a project opened, another window saved over it). Silence there
+        would read as "put back", with the button going dead to prove it."""
+        label = preset_store().pending()
+        if not preset_store().restore() and label:
+            QtWidgets.QMessageBox.information(
+                self, "Nothing was put back",
+                f"“{label[len('Undo '):] if label.startswith('Undo ') else label}” could "
+                f"not be taken back: that name holds something newer now, saved since, or "
+                f"brought in with a project. Overwriting it is not this button's to do.")
+
+
+def undo_delete_button(parent=None) -> UndoDeleteButton:
+    """One button in three places, all reading the one :func:`preset_store`."""
+    return UndoDeleteButton(parent)
 
 
 def _delete_all(objects, *_args) -> None:
@@ -1229,8 +1372,10 @@ class PlotAppearanceWidget(QtWidgets.QWidget):
         self.delete_preset_button = QtWidgets.QPushButton("Delete selected preset")
         self.save_preset_button.clicked.connect(self._ask_save_preset)
         self.delete_preset_button.clicked.connect(self._delete_selected_preset)
+        self.undo_preset_button = undo_delete_button(self)
         layout.addWidget(self.save_preset_button, row, 0, 1, columns)
         layout.addWidget(self.delete_preset_button, row + 1, 0, 1, columns)
+        layout.addWidget(self.undo_preset_button, row + 2, 0, 1, columns)
         self.refresh_user_presets()
         preset_store().changed.connect(self.refresh_user_presets)
         self.set_state(self._state)
@@ -1474,7 +1619,11 @@ class PlotAppearanceWidget(QtWidgets.QWidget):
         # A preset is a LOOK (owner, Q-T2): a preset made on I-V used to stamp its title onto
         # the noise spectrum. The wording stays with the figure it was typed on.
         # Older builds share this local-preset wire format: keep a detached look.
-        values[name] = replace(self.state().style_only(), style_binding=None).to_dict()
+        payload = replace(self.state().style_only(), style_binding=None).to_dict()
+        preset_store().remember(
+            self._PRESETS_KEY, {name: (values.get(name), payload)},
+            f"Undo overwriting ‘{name}’" if name in values else f"Undo saving ‘{name}’")
+        values[name] = payload
         settings = QtCore.QSettings()
         settings.setValue(self._PRESETS_KEY, json.dumps(values, sort_keys=True, allow_nan=False))
         settings.sync()
@@ -1561,6 +1710,8 @@ class PlotAppearanceWidget(QtWidgets.QWidget):
         values = self.user_preset_states()
         if name not in values:
             return False
+        preset_store().remember(self._PRESETS_KEY, {name: (values[name], None)},
+                                f"Undo deleting ‘{name}’")
         del values[name]
         settings = QtCore.QSettings()
         settings.setValue(self._PRESETS_KEY, json.dumps(values, sort_keys=True, allow_nan=False))
@@ -1573,20 +1724,44 @@ class PlotAppearanceWidget(QtWidgets.QWidget):
         if name:
             self.apply_user_preset(name)
 
+    def _ask_preset(self, title: str, text: str, verb: str) -> bool:
+        """The shape both saved-appearance questions take, and the shape the two template
+        families already had: the name in PLAIN TEXT (it is the user's own typing), the
+        destructive answer on its own button, and Cancel as the default -- a bare
+        ``QMessageBox.question`` defaults to Yes, so Return used to delete a saved
+        appearance. Separate so a test can answer it without a live modal."""
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setTextFormat(QtCore.Qt.PlainText)
+        box.setWindowTitle(title)
+        box.setText(text)
+        box.setInformativeText(
+            "Undo delete, beside these buttons, puts the last one back until NanoScope "
+            "closes.")
+        go = box.addButton(verb, QtWidgets.QMessageBox.DestructiveRole)
+        cancel = box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is go
+
     def _ask_save_preset(self) -> None:
         name, accepted = QtWidgets.QInputDialog.getText(self, "Save appearance", "Preset name:")
         if not accepted or not name.strip():
             return
-        overwrite = name.strip()[:100] in self.user_preset_states()
-        if overwrite and QtWidgets.QMessageBox.question(
-                self, "Replace appearance preset?", f"Replace the saved appearance ‘{name.strip()[:100]}’?") != QtWidgets.QMessageBox.Yes:
+        name = name.strip()[:100]
+        overwrite = name in self.user_preset_states()
+        if overwrite and not self._ask_preset(
+                "Replace appearance preset?",
+                f"Replace the saved appearance ‘{name}’?", "Replace preset"):
             return
         self.save_user_preset(name, overwrite=overwrite)
 
     def _delete_selected_preset(self) -> None:
         name = self.user_presets.currentData()
-        if name and QtWidgets.QMessageBox.question(
-                self, "Delete appearance preset?", f"Delete the saved appearance ‘{name}’?") == QtWidgets.QMessageBox.Yes:
+        if name and self._ask_preset(
+                "Delete appearance preset?",
+                f"Delete the saved appearance ‘{name}’?", "Delete preset"):
             self.delete_user_preset(name)
 
     def _edit(self, key, value):

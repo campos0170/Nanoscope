@@ -170,7 +170,7 @@ from .font_picker import (DEFAULT_ROW_LABEL, FontPicker, figure_family, figure_q
                           html_font_family)
 from .key_sequences import redo_sequences, undo_sequences
 from .plot_appearance import (PlotAppearance, PlotAppearanceWidget, apply_legend_family,
-                              preset_store)
+                              preset_store, undo_delete_button)
 from .plot_interaction import (image_value, install_plot_interaction, keep_plot_history,
                                reset_plot_history, view_button, window_readout)
 from .plot_lasso import PlotLasso, RowIdentityIndex, toggled_rows, unique_rows
@@ -5746,6 +5746,8 @@ class PlotsWindow(
                   self._template_delete_btn):
             brow.addWidget(b)
         lay.addLayout(brow)
+        self._template_undo_btn = undo_delete_button(self)
+        lay.addWidget(self._template_undo_btn)
 
         # THE SPLIT, ON SCREEN. A template that quietly did or did not move the tick
         # boxes would be found out by experiment, once, on somebody's real figure; the
@@ -6520,13 +6522,18 @@ class PlotsWindow(
             answer = QtWidgets.QMessageBox.question(
                 self, "Overwrite template?",
                 f"A template named “{name}” already exists.\n\n"
-                f"Overwriting replaces its saved settings with the ones on screen. This "
-                f"cannot be undone.",
+                f"Overwriting replaces its saved settings with the ones on screen. "
+                f"Undo delete, beside the template buttons, puts the old one back until "
+                f"NanoScope closes.",
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
                 QtWidgets.QMessageBox.No)
             if answer != QtWidgets.QMessageBox.Yes:
                 return
-        templates[name] = plot_config_to_json(self.config().as_template())
+        payload = plot_config_to_json(self.config().as_template())
+        preset_store().remember(
+            self._TPL_SETTINGS_KEY, {name: (templates.get(name), payload)},
+            f"Undo overwriting “{name}”" if name in templates else f"Undo saving “{name}”")
+        templates[name] = payload
         self._store_templates(templates)
         self._load_templates_into_combo()
         self._select_template(name)
@@ -6554,12 +6561,21 @@ class PlotsWindow(
             answer = QtWidgets.QMessageBox.question(
                 self, "Overwrite template?",
                 f"A template named “{new}” already exists.\n\n"
-                f"Renaming “{old}” onto it replaces its saved settings. This cannot be "
-                f"undone.",
+                f"Renaming “{old}” onto it replaces its saved settings. Undo delete, "
+                f"beside the template buttons, puts the replaced one back until NanoScope "
+                f"closes.",
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
                 QtWidgets.QMessageBox.No)
             if answer != QtWidgets.QMessageBox.Yes:
                 return
+        if new in templates:
+            # BOTH NAMES: the overwritten entry AND the one the rename empties. Remembering
+            # the overwritten one alone, the restore wrote it back over the settings the
+            # rename had just moved there -- the only copy of them.
+            preset_store().remember(
+                self._TPL_SETTINGS_KEY,
+                {new: (templates[new], templates[old]), old: (templates[old], None)},
+                f"Undo overwriting “{new}”")
         templates[new] = templates.pop(old)
         self._store_templates(templates)
         self._load_templates_into_combo()
@@ -6568,9 +6584,12 @@ class PlotsWindow(
     def _confirm_delete_template(self, name: str) -> bool:
         """Ask before forgetting the template ``name``. True to delete.
 
-        A template lives in the preferences, not the project, so no undo reaches it
-        (design §3.8) and this question is the only thing between a stray click and the
-        saved recipe. A separate method so a test can answer it without a live modal.
+        A template lives in the preferences, not the project, so Edit ▸ Undo does not
+        reach it (design §3.8) and this question is the first thing between a stray click
+        and the saved recipe. Since 2026-12-17 it is not the only one: the window offers
+        Undo delete for the last of these writes, which is the way BACK rather than the way
+        to think twice -- the two jobs are different and the question stays. A separate
+        method so a test can answer it without a live modal.
         """
         box = QtWidgets.QMessageBox(self)
         box.setIcon(QtWidgets.QMessageBox.Question)
@@ -6581,8 +6600,9 @@ class PlotsWindow(
         # The name goes in the body: macOS does not show a message box's window title.
         box.setText(f"Delete the plot template “{name}”?")
         box.setInformativeText(
-            "Its saved recipe and style are forgotten, and this cannot be undone. The plot "
-            "on screen does not change.")
+            "Its saved recipe and style are forgotten. Undo delete, beside the template "
+            "buttons, puts it back until NanoScope closes. The plot on screen does not "
+            "change.")
         delete = box.addButton("Delete template", QtWidgets.QMessageBox.DestructiveRole)
         cancel = box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
         # Named, never indexed (docs/ARCHITECTURE.md): Return and Esc both keep it.
@@ -6598,6 +6618,8 @@ class PlotsWindow(
         if not self._confirm_delete_template(name):
             return
         templates = self._load_templates()
+        preset_store().remember(self._TPL_SETTINGS_KEY, {name: (templates.get(name), None)},
+                                f"Undo deleting “{name}”")
         templates.pop(name, None)
         self._store_templates(templates)
         self._load_templates_into_combo()

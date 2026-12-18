@@ -582,6 +582,17 @@ class DetectionPanel(QWidget):
     #: A protocol recall has been applied to the form (the protocol's name): once per
     #: recall, after the form has settled, so the window can name that step.
     protocolRecalled = Signal(str)
+    #: ONE OF THIS PANEL'S TWO SAVED LIBRARIES WAS WRITTEN: ``(kind, label)``, where kind
+    #: is "protocols" or "ml_presets" and label NAMES the step for Edit ▸ Undo ("Delete
+    #: protocol ‘mains’"). EVERY write names one, saves and imports included: the entries are
+    #: keyed by a name the user retypes, so only a straight sequence of every write can
+    #: promise that an undo never puts an older chain on top of one saved later
+    #: (:class:`MainWindow._LibraryState`).
+    #:
+    #: A SIGNAL AND NOT A CALL, because this panel may not touch the undo recorders:
+    #: ``test_main_window_is_the_only_gui_module_that_touches_the_history`` reads modules,
+    #: so every other module asks MainWindow, which is the one place that records.
+    libraryWritten = Signal(str, str)
     #: The Detect gate moved (``set_runnable``): True when detection can run now.
     runGateChanged = Signal(bool)
     #: After every re-range to a recording's Nyquist (``set_recording``): the sentence
@@ -3379,7 +3390,7 @@ class DetectionPanel(QWidget):
                 self, "Overwrite preset?",
                 f"A saved preset named “{name}” already exists.\n\n"
                 f"Overwriting replaces its stored pipeline with the settings currently "
-                f"on this tab. This cannot be undone.",
+                f"on this tab. Edit ▸ Undo takes it back.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return
@@ -3388,9 +3399,13 @@ class DetectionPanel(QWidget):
         # edited — so without this a saved preset would claim to be the shipped one it
         # was derived from, and a run stored under it would resolve back to that one's
         # numbers. (`deviations_from` ignores `preset`, so the indicator is unaffected.)
+        overwriting = name in presets
         presets[name] = {"preprocess": pre.replace(preset=name).to_dict(),
                          "decode": dec.replace(preset=name).to_dict()}
         self._store_ml_user_presets(presets)
+        self.libraryWritten.emit(
+            "ml_presets", f"Overwrite model preset ‘{name}’" if overwriting
+            else f"Save model preset ‘{name}’")
         self._reload_ml_user_presets()
         idx = self.ml_preset.findData(name)
         if idx >= 0:
@@ -3406,6 +3421,7 @@ class DetectionPanel(QWidget):
             return
         presets.pop(name, None)
         self._store_ml_user_presets(presets)
+        self.libraryWritten.emit("ml_presets", f"Delete model preset ‘{name}’")
         # The deleted entry was selected, so fall back to the app default rather than
         # leave the form describing a preset that no longer exists.
         self._reload_ml_user_presets()
@@ -3425,8 +3441,8 @@ class DetectionPanel(QWidget):
             f"Delete your saved preset “{name}”?\n\n"
             f"Its stored pipeline is forgotten, and this tab's model preprocessing and "
             f"decode settings change to the default preset, "
-            f"“{self._ml_preset_label(DEFAULT_PRESET)}”. Deleting the preset cannot be "
-            f"undone.")
+            f"“{self._ml_preset_label(DEFAULT_PRESET)}”. Edit ▸ Undo takes the deletion "
+            f"back.")
 
     # -- ML preset <-> widgets ---------------------------------------------
     def ml_preset_name(self) -> str:
@@ -4145,6 +4161,10 @@ class DetectionPanel(QWidget):
             self._load_protocols_into_combo()
             self._select_protocol(current if self.protocol_combo.findText(current) >= 0
                                   else self._PROTO_MANUAL)
+            added = len(report.added) + len(report.renamed)
+            self.libraryWritten.emit(
+                "protocols",
+                f"Import {added} protocol{'s' if added != 1 else ''}")
         return report
 
     def current_protocol(self) -> tuple[str | None, dict[str, Any] | None]:
@@ -5950,6 +5970,52 @@ class DetectionPanel(QWidget):
         import json
         QSettings().setValue(DetectionPanel._PROTO_SETTINGS_KEY, json.dumps(protocols))
 
+    #: ``kind`` -> the pair of static doors to that library's single JSON blob in
+    #: QSettings. Edit ▸ Undo reads and writes a library through :meth:`library_store` and
+    #: :meth:`set_library_store`, which dispatch on this; the kinds are also the second
+    #: element of the undo scope (``("library", kind)``).
+    _LIBRARIES = {
+        "protocols": ("_load_protocols", "_store_protocols"),
+        "ml_presets": ("_load_ml_user_presets", "_store_ml_user_presets"),
+    }
+
+    @classmethod
+    def library_store(cls, kind: str) -> dict[str, dict]:
+        """``kind``'s saved library, exactly as QSettings holds it.
+
+        RAW, including an entry this build cannot read: the undo state is the stored
+        bytes, so a step puts back what was there rather than a repaired version of it.
+        A classmethod because both loaders are static -- the libraries are the user's,
+        process-wide, and readable before any panel exists.
+        """
+        return dict(getattr(cls, cls._LIBRARIES[kind][0])())
+
+    def set_library_store(self, kind: str, entries: Mapping[str, Any]) -> None:
+        """Write ``kind``'s library back and re-list whatever shows it.
+
+        THE DOOR AN UNDO COMES THROUGH, and the reason it announces nothing: a write-back
+        that emitted :attr:`libraryWritten` would be recorded as the user's next edit, and
+        the press that caused it would be undone twice.
+
+        Re-listing is not cosmetic. After an overwrite is undone, the combo still names the
+        protocol while the form holds the chain that overwrote it, and the combo may only
+        name a protocol the form still IS (:meth:`_protocol_drop_to_manual`) -- so the name
+        comes off rather than lying about what produced the settings on screen.
+        """
+        getattr(self, self._LIBRARIES[kind][1])(dict(entries))
+        if kind == "protocols":
+            current = self.protocol_combo.currentText()
+            self._load_protocols_into_combo()
+            # A SHIPPED protocol is in the combo and not in ``entries`` (which is the user's
+            # store alone), so testing membership there knocked a built-in's name off the
+            # combo on any library undo -- the selection has nothing to do with the write.
+            kept = current in entries or current in self._BUILTIN_PROTOCOLS
+            self._select_protocol(current if kept else self._PROTO_MANUAL)
+            self._protocol_drop_to_manual()
+        else:
+            self._reload_ml_user_presets()
+            self._refresh_ml_preset_buttons()
+
     def _load_protocols_into_combo(self) -> None:
         self._protocol_updating = True
         try:
@@ -6081,15 +6147,22 @@ class DetectionPanel(QWidget):
                 self._protocol_dialog_parent(), "Overwrite protocol?",
                 f"A protocol named “{name}” already exists.\n\n"
                 f"Overwriting replaces its saved chain with the settings currently on "
-                f"screen. This cannot be undone.",
+                f"screen. Edit ▸ Undo takes it back.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return
         params = self.params()
+        overwriting = name in protocols
         protocols[name] = {k: params[k] for k in self._PROTOCOL_KEYS if k in params}
         self._store_protocols(protocols)
         self._load_protocols_into_combo()
         self._select_protocol(name)
+        # EVERY write is a step, a save under a free name included: the library is keyed
+        # by a name the user retypes, and only a linear history can promise that an undo
+        # never lands the chain it restores on top of one saved since (``_LibraryState``).
+        self.libraryWritten.emit(
+            "protocols",
+            f"Overwrite protocol ‘{name}’" if overwriting else f"Save protocol ‘{name}’")
 
     def _rename_protocol(self) -> None:
         """Rename the selected protocol, MOVING its stored settings unchanged.
@@ -6117,15 +6190,22 @@ class DetectionPanel(QWidget):
             answer = QMessageBox.question(
                 self._protocol_dialog_parent(), "Overwrite protocol?",
                 f"A protocol named “{new}” already exists.\n\n"
-                f"Renaming “{old}” onto it replaces its saved chain. This cannot be "
-                f"undone.",
+                f"Renaming “{old}” onto it replaces its saved chain. Edit ▸ Undo takes "
+                f"it back.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return
+        replaced = new in protocols
         protocols[new] = protocols.pop(old)
         self._store_protocols(protocols)
         self._load_protocols_into_combo()
         self._select_protocol(new)
+        # A rename is a step whether or not it landed on an occupied name: unannounced, it
+        # would be folded into whatever the NEXT overwrite or deletion records, and one
+        # press would take both back.
+        self.libraryWritten.emit(
+            "protocols", f"Rename protocol ‘{old}’ to ‘{new}’"
+            + (" over the one saved there" if replaced else ""))
 
     def _delete_protocol(self) -> None:
         """Forget the selected protocol, once :meth:`_confirm_delete_protocol` says so."""
@@ -6138,19 +6218,23 @@ class DetectionPanel(QWidget):
         protocols.pop(name)
         self._store_protocols(protocols)
         self._load_protocols_into_combo()
+        self.libraryWritten.emit("protocols", f"Delete protocol ‘{name}’")
 
     def _confirm_delete_protocol(self, name: str) -> bool:
         """Ask before forgetting the saved protocol ``name``; True to go ahead.
 
-        Edit ▸ Undo does not reach the protocol library -- it is a preference kept in
-        QSettings, not part of the project -- so this question is all that stands between
-        a stray click on Delete and a chain the user can only rebuild from memory. It used
+        Edit ▸ Undo DOES reach the library as of 2026-12-17 (``libraryWritten`` carries
+        every write of it to MainWindow), so this question no longer stands between a
+        stray click and a chain the user could only rebuild from memory. It stays because
+        it answers the other half: the names are typed from memory and the combo is small,
+        so a click on Delete is as often a mis-click as an intention -- and knowing there
+        is something to recover is a different job from being able to recover it. It used
         to be one click with nothing asked. A method so a test can answer it."""
         return self._ask_to_delete(
             self._protocol_dialog_parent(), "Delete protocol?",
             f"Delete the protocol “{name}”?\n\n"
-            f"Its saved chain is forgotten. The settings on screen stay as they are. "
-            f"This cannot be undone.")
+            f"Its saved chain is forgotten. The settings on screen stay as they are, and "
+            f"Edit ▸ Undo puts the chain back.")
 
     @staticmethod
     def _ask_to_delete(parent: QWidget, title: str, text: str) -> bool:

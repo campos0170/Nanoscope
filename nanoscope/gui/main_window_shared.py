@@ -73,6 +73,97 @@ def _write_recovery_snapshot(store, snapshot: _RecoverySnapshot,
         covered_explicit_save_revision=int(snapshot.covered_explicit_save_revision),
     )
 
+#: The one PROJECT-level settings scope: which saved figures the analytical workspace holds,
+#: in their saved order. Deleting a saved figure used to drop the artifacts and mark the
+#: project dirty with no step anywhere -- the Analysis Explorer's own dialog said as much,
+#: promising that "deleted LIVE figures can be restored" and nothing at all for the saved
+#: ones, because nothing could restore them. A finished figure is the most expensive thing
+#: in a project to lose, so this scope exists to put it back.
+#:
+#: It carries no doc_id (``history._scope_doc`` reads element [1]) and must not: these
+#: artifacts belong to the project, not to a recording, so closing a recording leaves them
+#: and their steps alone. Anything that reads a scope's recording has to cope with that --
+#: see ``MainWindow._on_steps_depth_dropped``'s ``subject``.
+#:
+#: It tracks WHICH figures exist, not what is in them: a rename edits an artifact's payload
+#: in place and makes no step, because a name is retypeable and a deleted figure is not.
+_SAVED_FIGURES_SCOPE = ("saved_figures",)
+
+#: A PROJECT SOURCE'S NAME AND COLOUR, as one Edit ▸ Undo scope: ``("source_appearance",)``.
+#:
+#: No doc_id, and it must not have one. Both registries are keyed by the PERSISTENT source
+#: key, and a project deliberately keeps the alias and the ink of a recording that is not
+#: open -- the Project sources table lists exactly those as "Saved default (unavailable)",
+#: and a scope per recording could not hold them.
+#:
+#: BOTH REGISTRIES IN ONE STATE, rather than a scope per source key: ``SettingsHistory``
+#: adopts a scope it has never seen in silence, and the keys cannot be enumerated in advance
+#: (a ``@detector`` key, ``manual-measurements``, a closed recording's key), so a per-key
+#: scope would swallow each key's first edit -- the very edit the user wants back.
+_SOURCE_APPEARANCE_SCOPE = ("source_appearance",)
+
+#: The user's two saved LIBRARIES, as Edit ▸ Undo scopes: ``("library", kind)`` for kind
+#: "protocols" (the preprocessing chains) and "ml_presets" (the model pipelines). Both are
+#: single JSON blobs in QSettings, written through ``DetectionPanel._LIBRARIES``.
+#:
+#: NOT THE PROJECT'S AND NOT A RECORDING'S. Until 2026-12-17 an overwrite or a deletion of
+#: one was permanent -- design §3.8 put the libraries outside undo because they are
+#: preferences kept on this computer, and the four dialogs said "This cannot be undone" out
+#: loud. A chain the user tuned over a week is worth as much as the figure made from it, and
+#: a name typed from memory collides as often by typo as by intent, so the owner asked for
+#: them back (2026-12-17). Element [1] is a kind, never a doc_id, so ``history._scope_doc``
+#: reads a string no recording answers to and ``drop_doc`` leaves these scopes alone --
+#: which is right: closing a recording takes nothing from the user's library.
+#:
+#: A library step does NOT survive opening a project: ``_settings_history.clear()`` empties
+#: every scope there (``main_window_project``), which is why the window re-adopts the
+#: libraries at that moment -- an unseen scope's next checkpoint is adopted in silence, and
+#: that silence is the loss this exists to end.
+_LIBRARY_KINDS = ("protocols", "ml_presets")
+
+
+def _library_scope(kind: str) -> tuple:
+    """The settings scope of one saved library."""
+    return ("library", kind)
+
+
+#: What the 30-step ceiling's status line calls a scope that has NO recording to look a name
+#: up by. ``MainWindow._on_steps_depth_dropped`` reads a doc_id out of element [1]; these
+#: scopes do not carry one, and before this table every one of them was announced as the
+#: project's saved figures -- which, for a protocol dropped at the ceiling, was simply false.
+_SCOPE_SUBJECTS = {
+    _SAVED_FIGURES_SCOPE: "the project\u2019s saved figures",
+    _library_scope("protocols"): "your saved preprocessing protocols",
+    _library_scope("ml_presets"): "your saved model presets",
+    _SOURCE_APPEARANCE_SCOPE: "the project\u2019s source names and colours",
+}
+
+#: ONE EVENT TABLE'S EXISTENCE, as an Edit ▸ Undo scope: ``("detection_table", doc_id,
+#: channel, module_id)``. Shaped like ``("form", doc, channel, module_id)`` and for the same
+#: reason -- one stack per table, so a discard never reaches another table's history -- with
+#: the doc_id at element [1], where ``history._scope_doc`` finds it, so closing a recording
+#: drops its tables' steps with everything else of that recording's.
+#:
+#: WHY NOT ``EventHistory``, which owns everything else about an event table: a table that is
+#: not in the store cannot be recorded there at all. ``EventHistory.checkpoint`` returns
+#: False when the key holds nothing, and ``_move`` drops a key's whole branch rather than
+#: install onto a key the session no longer holds -- "no table" is not a state that stack can
+#: hold. ``SettingsHistory`` compares a freshly read state with a pristine copy and writes
+#: the state back, which is exactly what "the table was there, then it was not" needs.
+_DETECTION_TABLE_KIND = "detection_table"
+
+
+def _detection_table_scope(key) -> tuple:
+    """The settings scope of the event table at ``(doc_id, channel, module_id)``."""
+    return (_DETECTION_TABLE_KIND, key[0], int(key[1]), key[2])
+
+
+#: The detectors a RUN produces, and so the tables whose birth is an undo step of its own.
+#: The imported study table, the Manual table and the reconciled table are left out: each is
+#: born by a command with its own undo story, and seeding a scope for every one of them would
+#: put six scopes per channel on the stack to catch a case nobody asked for.
+_RUNNABLE_DETECTION_MODULES = ("detect.schmitt", "detect.cusum", "detect.keras")
+
 #: How a detector's ``module_id`` is spelled in a sentence the user reads. Used by the
 #: Edit menu to say WHICH other table holds the undo history it does not have here.
 _DETECTOR_LABELS = {

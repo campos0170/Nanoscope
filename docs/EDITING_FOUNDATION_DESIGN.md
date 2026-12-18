@@ -73,7 +73,7 @@ Phase 1 fixes each one, with a regression test that fails on today's code.
 - **Time base:** the sample-rate declaration and the acquisition-bandwidth override.
 - **Plot appearance** in Event plots, Noise spectrum, I-V, V-dependence, Distributions, Comparison figures, Subpopulations and the study figures. All of them use the shared `gui/plot_appearance.py:70` widget.
 
-Some edits are deliberately left out of this design (3.8): fits; layer colour, offset and visibility; view mode; the saved protocol and preset libraries; and the study windows.
+Some edits are deliberately left out of this design (3.8): fits; layer colour, offset and visibility; view mode; the saved protocol and preset libraries; and the study windows. Three of those were taken back in on 2026-12-17 — the protocol and ML-preset libraries, a project source's name and colour, and (never written down here at all) whether an event table exists; see the amendment in 3.8.
 
 ### 1.4 Dependencies nothing checks
 
@@ -203,8 +203,13 @@ Decision 3.
 
 ### 3.8 What stays out
 
-- **View state:** zoom (which has its own Back/Forward), layer visibility, colour and time offset, view mode, window layout and column order.
+- **View state:** zoom (which has its own Back/Forward), layer visibility, time offset, view mode, window layout and column order. **Colour left this list on 2026-12-17:** a layer's colour is a project SOURCE's colour, written through the same registry as its name, so the File Manager's Layer colour door is an undo step of the `("source_appearance",)` scope below. The rest of the view state stays out.
 - **Library edits stored in QSettings:** saving, renaming and deleting protocols and presets. These are preferences, not the project. Instead of undo, deleting a protocol or a Plots template will ask first; today neither asks (`gui/panels.py:5346-5353`, `gui/plots_panel.py:6742-6752`).
+  - **Amended 2026-12-17, after an audit of what Edit ▸ Undo does not cover.** The asking landed as designed, and was not enough: a protocol tuned over a week is worth as much as the figure made from it, and the names are typed from memory, so a collision is a typo at least as often as an intent. The libraries are now split by WHERE THEY ARE EDITED, not by where they are stored.
+    - **The preprocessing protocols and the ML model presets** are edited in the Detection panel and the Signal Conditioning window, where ⌘Z *is* Edit ▸ Undo, so they joined it: one `("library", kind)` scope each, and EVERY write is a step — a save under a free name included, because an entry keyed by a name the user retypes can only be restored safely by a straight sequence of writes (`main_window.py`: `_LibraryState`). `DetectionPanel` reports them with `libraryWritten(kind, label)` and never touches a recorder itself (the rule pinned by `test_main_window_is_the_only_gui_module_that_touches_the_history`).
+    - **The plot templates and appearance presets** stayed out, and the reason is 4.2 rather than storage: every one of their eight destructive writes (a save, a rename onto a name and a delete, in each of the three stores, and the appearance presets have no rename) is fired from inside a plot window, where ⌘Z is the plot's own history. A step on the main window's Edit ▸ Undo would be one the reflex keypress cannot reach, while that keypress would undo an unrelated plot edit instead. They got a one-deep restore of their own in `plot_appearance._PresetStore`, offered as an **Undo delete** button beside the buttons that took the entry away, one entry rather than the whole store (a project open adds entries additively, and another window writes the same key).
+- **An event table's existence** was not written down here at all, which is how the gap survived: `EventHistory` holds versions of a table that exists and structurally cannot hold its absence (`checkpoint` refuses a key the store does not hold; `_move` drops a branch rather than install onto an absent key). As of 2026-12-17 the window keeps one `("detection_table", doc, channel, module_id)` scope whose compared half is a single bool, which makes **a first run undoable** and gives the app the **Discard this detection table…** command it never had. `ResultStore.drop` announces nothing, so the removal fans out by hand through `MainWindow._after_table_discarded`; `EventHistory.forget(key)` takes the discarded table's own history with it, so the next run there is a first run again rather than a re-run whose undo resurrects it.
+- **A project source's name and colour** likewise: one `("source_appearance",)` scope over both registries, written back per key through `Session.set_source_appearance` so the trace follows the step. Project-wide and not per recording, because a project deliberately keeps the appearance of sources whose recordings are closed.
 - **Fits.** A Fit press replaces the pair, and a figure refits when it needs to (7.2). Undo of a fit is not proposed.
 - **One-way actions that already ask first:** closing a recording, Open Project, and creating a segment.
 - **Study and incubation windows,** which keep their own audit records.
@@ -509,9 +514,21 @@ Each item says what the build does where this design says something else, or not
   stood in front of the newest step on this one (B1's review). Closing a recording takes its entries
   out of both journals.
 - **Five kinds of entry, not three.** A press for a run is `(_UNDO_RUN, form scope, n)`, and
-  `(_UNDO_BREAK, key)` only separates: a table's first run is no undo step, so without a break the
-  settings that produced it joined the second run's press. The break lives in the undo journal only
-  and nothing undoes it. The journal's bound has one door, `_journal_undo`.
+  `(_UNDO_BREAK, key)` separates: without it the settings that produced a table joined the NEXT
+  run's press as well. The break lives in the undo journal only and nothing undoes it. The journal's
+  bound has one door, `_journal_undo`.
+- **A first run is a run (2026-12-17).** Now that a table's existence is a scope of its own (§3.8),
+  the press that made it is whole, and it folds: `_note_settings_step` reads the break behind the
+  form's steps as "these produced this table", turns them and the birth into one `(_UNDO_RUN, …)`
+  entry and consumes the break, so one Ctrl+Z takes the detection and the settings that led to it, as
+  §3.6 promises for every other run. The press goes the other way round from a re-run's — the
+  settings go back onto the form first, then the table goes, because taking the table away takes its
+  form with it and a step written afterwards would land in a draft nobody is looking at. A birth with
+  no break (a batch, or a run that landed while another recording was on screen) is nobody's press
+  but its own and is journalled BEHIND its form's steps, never at the newest end: in front of them it
+  would split the press of the recording on screen, and in front of the steps waiting for that
+  table's next run it would split that one. The fallback past the journal's bound asks a table's
+  existence last of all the settings scopes, since every other step of that table stands on it.
 - **One press for a run (3.6) rebases the form between its halves.** Undo takes the table back,
   rebases the form (its re-seed must not become a step), then undoes the settings steps newest
   first; redo replays them oldest first, then the table. A write that raises puts back what the press

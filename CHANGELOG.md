@@ -7,6 +7,68 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Added
 
+- **A detection you did not mean to run can be taken back, and a table you no longer want can be
+  thrown away.** A FIRST detection is now one ⌘Z (*Undo Schmitt detection*), where before it was the
+  baseline the undo stack measured everything else against: "I ran Trigger and changed my mind" had
+  no answer but running something else over it. It is a run like any other, so settings changed
+  before it come back with it in one press (*Undo Schmitt detection and 1 setting change*), and a
+  table that landed from a batch or while another recording was on screen keeps the steps waiting
+  for its next run where they are. And **Analysis ▸ Discard this detection table…**
+  removes a table on purpose — the command the application never had. It asks first, names the
+  events and the work done by hand that would go, and says what comes back: the table itself, with
+  its curation. What does not come back is that table's own undo history, which goes with the table,
+  and is why the next run there is a first run again rather than a re-run whose undo would resurrect
+  what was discarded. Discard is per table, so a channel carrying two detectors' tables keeps the
+  other one and shows it; every surface that read the table — the panel, the Inspector, the gallery,
+  the plot and figure sources, the level fit, the exports — is told, because the result store's own
+  removal announces nothing.
+
+- **Your saved protocols and model presets can be put back.** Saving, overwriting, renaming,
+  deleting and importing a preprocessing protocol or an ML model preset is now a step of **Edit ▸
+  Undo**, named for what you did (*Undo Delete protocol ‘mains’*, *Undo Overwrite model preset ‘run
+  3’*). They were left out of the editing design on purpose, as preferences rather than project
+  state, and the four dialogs said *"This cannot be undone"* out loud; a chain tuned over a week is
+  worth as much as the figure made from it, and the names are typed from memory, so a collision is a
+  typo at least as often as an intent. Saving under a name nobody was using is a step too — the
+  entries are keyed by a name you retype, and only a straight sequence of every write can promise
+  that an undo never lays an older chain over one saved later. The confirmations stay and now say
+  what takes the write back.
+
+- **A project source's name and colour can be undone**, whether you set it in **Project sources…**,
+  from a plot window's source list, or with the File Manager's **Layer colour…** (*Undo Rename
+  source “Apo −700 mV”*). The trace follows the step back, because the undo goes through the same
+  door the change did. An undone colour returns the source to the palette colour of its own slot,
+  which is what clearing a colour means — a slot is assignment order, not appearance, and putting an
+  old one back would hand a recording a different colour from the one it has.
+
+- **Undo delete, for a saved plot template or appearance preset.** The eight writes that replace or
+  forget one — a save, a rename onto an existing name and a delete, in Distributions, in the five
+  analytical windows and in the shared appearance controls — now keep the entries they overwrote,
+  and a button beside Save/Rename/Delete puts the last one back, named for what it would restore
+  (*Undo deleting “Zn 30 h”*). A rename onto a name keeps both halves, the entry it replaced and the
+  name it emptied, so the press cannot destroy the settings the rename just moved. One deep, those
+  entries rather than the whole library (a project you open adds templates alongside yours, and
+  another window writes the same store), and only until NanoScope closes. If the name holds something
+  newer by then — a project brought one in, another window saved over it — the press says so and
+  changes nothing rather than overwriting it. It is not **Edit ▸ Undo**, deliberately:
+  these are edited from inside a plot window, where ⌘Z is the plot's own history, so the way back
+  sits where the user is standing rather than on a menu that keypress cannot reach. While there, the
+  two saved-appearance questions lost their Yes default — Return used to delete a saved appearance —
+  and now match the shape the template dialogs already had.
+
+- **Deleting a saved figure can be undone.** **Edit ▸ Undo** (⌘Z) now offers *Undo Delete 1 saved
+  figure* after the Analysis Explorer removes one, and puts the artifacts back whole — the same ids,
+  the same captured snapshot, data and provenance bytes, in the same places in the project. It was
+  the last path in the application that destroyed finished work with no step anywhere: the Explorer
+  dropped the artifacts and marked the project dirty, and its own dialog was careful to promise
+  restoration for *live* figures only, because a saved snapshot could not be put back at all. That
+  dialog now says a saved figure can be undone too. The step knows which figures the project held
+  when it was recorded, so an undo restores only what that deletion took: a figure saved since is
+  left where it is, and every other artifact the workspace holds — analyses, plots, a plugin's own
+  kinds this build has never heard of — keeps its place. Saving a figure is still no step (nothing
+  is lost by it), a rename is not either (a name can be retyped), and a project restore reconstructs
+  rather than edits, so opening a project leaves nothing to undo.
+
 - **Yokogawa Xviewer CSV exports open.** A text file whose first rows are the recorder's own keyed
   header block (`Model`, `TraceName`, `BlockSize`, `HResolution`, `VUnit`, `HUnit` and the rest) is
   read as the trace it is, instead of being refused as *"an event-table export … Event tables land

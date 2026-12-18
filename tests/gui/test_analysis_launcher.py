@@ -839,7 +839,9 @@ _ANALYSIS_ACTION_ATTRS = (
     "_act_run_detection", "_act_batch_detect", "_act_load_ml_model", "_act_run_ml_detection",
     "_act_event_inspector", "_act_measure", "_act_add_event", "_act_export_event_statistics", "_act_include_hand_made", "_act_copy_hand_made", "_act_convert_measurements",
     "_act_compare_baseline",
-    "_act_plots", "_act_event_plots", "_act_event_gallery", "_act_reconcile", "_act_labels",
+    "_act_plots", "_act_event_plots", "_act_event_gallery", "_act_reconcile",
+    # Beside Reconcile: the two commands that decide WHICH event tables a recording has.
+    "_act_discard_table", "_act_labels",
     # Change D: Signal conditioning… joins Explore this recording just before the PSD,
     # after _act_plots (which must stay item 8).
     "_act_signal_conditioning",

@@ -422,8 +422,10 @@ def test_undo_is_offered_per_event_table_not_globally(window, tmp_path, qtbot):
     doc_b, _ = _install(window, _doc(tmp_path, sig_b, name="b.dat"))
     _detect_into(window, doc_b, sig_b)
     qtbot.wait(5)
-    assert not window._act_undo.isEnabled()
-    assert window._act_undo.text().endswith("on this event table")
+    # What is offered on B is B'S OWN first run -- undoable since 2026-12-17, as the table
+    # appearing (main_window: ``_DetectionTableState``) -- and never A's curation, which is
+    # the rule this test exists for.
+    assert window._act_undo.text() == "Undo Schmitt detection"
 
     window._on_selection(doc_a, 0)
     assert window._act_undo.isEnabled()

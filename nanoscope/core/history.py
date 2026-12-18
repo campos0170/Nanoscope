@@ -1204,6 +1204,41 @@ class EventHistory(QObject):
         return self._applying
 
     # -- lifetime -------------------------------------------------------------------------------
+    def forget(self, key: EventKey) -> None:
+        """Drop everything this stack holds about ONE table: its pristine copy and its steps.
+
+        FOR A TABLE THAT IS GONE, not for one that changed -- ``MainWindow`` calls it when a
+        table is discarded, and the discard itself is recorded elsewhere (the window's
+        ``("detection_table", …)`` scope, the only stack that can hold "no table"; see
+        :meth:`checkpoint`, which refuses a key the store does not hold).
+
+        Returns how many steps went, so the caller can say so: an undone FIRST RUN takes the
+        table away with every curation step made on it, and silence about that is the loss
+        the discard dialog's own sentence exists to prevent.
+
+        Without it the two stacks disagree about one key: the pristine copy left behind is
+        the discarded table, so the NEXT run there reads as a re-run and pushes a step whose
+        undo RESURRECTS a table the user explicitly threw away. With it the next run is a
+        first run again, which is what it is. The price is the honest one -- a table's
+        curation steps go with the table, so bringing the table back brings back the table,
+        not the history of how it was curated.
+        """
+        # Two pops, not ``a or b``: ``or`` short-circuits, so whenever a pristine copy
+        # existed -- every case this is called in -- the ``_seen`` entry survived the forget.
+        had_pristine = self._pristine.pop(key, None) is not None
+        had_seen = self._seen.pop(key, None) is not None
+        before = (len(self._undo), len(self._redo))
+        dropped = self._drop(lambda e: e.key == key)
+        # THE CEILING LEDGERS STAY. They count what this table LOST and are never decremented
+        # (``evicted``/``depth_dropped``), and the Edit menu reads them to say "this table's
+        # oldest history was dropped" instead of "nothing to undo". Zeroed here, a table whose
+        # history a ceiling had taken came back from an undone discard looking untouched.
+        if self.last_step_key == key:
+            self.last_step_key = None
+        if had_pristine or had_seen or before != (len(self._undo), len(self._redo)):
+            self.changed.emit()
+        return dropped
+
     def drop_doc(self, doc_id: str) -> None:
         """Forget everything about a closed recording, including its pristine state."""
         before = (len(self._undo), len(self._redo), len(self._pristine))
@@ -1294,9 +1329,13 @@ class EventHistory(QObject):
         """
         return int(self._depth_dropped.get(key, 0)) if key is not None else 0
 
-    def _drop(self, predicate) -> None:
+    def _drop(self, predicate) -> int:
+        """Drop every step the predicate names, from both stacks. Returns how many went, for
+        the callers that say so (:meth:`forget`)."""
+        before = len(self._undo) + len(self._redo)
         self._undo = [e for e in self._undo if not predicate(e)]
         self._redo = [e for e in self._redo if not predicate(e)]
+        return before - len(self._undo) - len(self._redo)
 
     def _trim(self) -> None:
         """Enforce :data:`MAX_DEPTH` **per event table** and :data:`MAX_BYTES` for the session.
@@ -2004,6 +2043,21 @@ class SettingsHistory(QObject):
                     del self._redo[scope]
                 return dropped
         return 0
+
+    def clear_redo(self, scope: SettingsScope) -> bool:
+        """Drop ``scope``'s whole redo branch, silently, as :meth:`EventHistory.clear_redo`
+        does. ``True`` when there was one.
+
+        For a branch whose future is no longer about the thing the scope now holds, which no
+        step and no state comparison can tell apart. The case it was written for: a table's
+        existence scope compares one bool, so a fresh run after an undone DISCARD pushes no
+        step -- absent to present is the only change it can see, and the table was already
+        present -- and the pending "Redo Discard the … table" stayed live, aimed at a table
+        that no longer exists. Pressing it dropped the NEW table and, with
+        ``EventHistory.forget``, the only copy of it. Unlike :meth:`drop_redo_reached`, which
+        drops the part of a branch the state has already reached, this is for a branch that
+        was never about this state at all."""
+        return self._redo.pop(scope, None) is not None
 
     def carry(self, scope: SettingsScope, amend) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """Pass a change that is no step through every state ``scope`` holds: each step's two

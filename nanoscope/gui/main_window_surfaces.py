@@ -610,6 +610,11 @@ class _SurfacesMixin:
             self._subpop_signal_pending = None
             self._subpop_accepted_ids_pending = None
             self._analytical_workspace = AnalyticalWorkspace()
+            # Adopt the blank list at once (a rebase is adoption, not a checkpoint, so this
+            # keeps the promise above that none of this records an edit). Left as it was, the
+            # outgoing project's figures would still be this scope's starting point and the
+            # next deletion in the NEW project would offer to put them back.
+            self._adopt_saved_figures()
             if self._figure_library is not None:
                 self._figure_library.refresh()
             self._workspace_pending.clear()

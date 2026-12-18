@@ -783,6 +783,11 @@ class _FiguresMixin:
             return
         self._analytical_workspace.artifacts[:] = [entry for entry in self._analytical_workspace.artifacts
                                                    if entry.artifact_id not in selected]
+        # UNDOABLE, as of 2026-12-17. A saved figure is a finished piece of work and this
+        # was the one path that destroyed one with no step anywhere: the artifacts went and
+        # the project was marked dirty. The step is named here rather than left to
+        # ``_describe_saved_figures`` so the Edit menu says it in the Explorer's own terms.
+        self._checkpoint_saved_figures(len(selected))
         self._mark_dirty()
         if self._analysis_explorer is not None:
             self._analysis_explorer.refresh_figures()
@@ -1027,6 +1032,10 @@ class _FiguresMixin:
 
     def _append_figure(self, entry) -> None:
         self._analytical_workspace.artifacts.append(entry)
+        # Saving a figure is no undo step -- nothing is lost by it -- but it DOES move this
+        # scope, so it is adopted at once. Left unadopted, the next deletion's one press
+        # would take this figure back out with the deleted one.
+        self._adopt_saved_figures()
         if self._analysis_explorer is not None:
             self._analysis_explorer.refresh_figures()
 
@@ -1037,6 +1046,12 @@ class _FiguresMixin:
                 self._ensure_analysis_explorer(), entries=self._figure_entries, status=self._figure_status,
                 append=self._append_figure, project_token=lambda: self._figure_project_epoch)
             self._figure_library.changed.connect(self._mark_dirty)
+            # A rename, a duplicate, a composition or an export writes into the artifacts and
+            # may replace the objects outright (a worker clones them inside a modal dialog).
+            # None of that changes WHICH figures the project holds, so it is no step -- but a
+            # deletion step recorded later must hand back the current objects, with the name
+            # the user typed, so the scope adopts them here.
+            self._figure_library.changed.connect(self._adopt_saved_figures)
             self._figure_library.changed.connect(lambda: self._analysis_explorer.refresh_figures()
                 if self._analysis_explorer is not None else None)
             self._figure_library.entryCreated.connect(self._show_saved_figure)

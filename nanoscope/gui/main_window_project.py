@@ -32,6 +32,7 @@ from ..core.project_guard import (
 )
 from ..core.types import SampleRange
 from .main_window_shared import (
+    _LIBRARY_KINDS,
     _MAX_RECENT,
     _CLOSE_SAVE,
     _CLOSE_CANCEL,
@@ -905,6 +906,11 @@ class _ProjectMixin:
         self._measure_history.clear()
         self._form_pause.stop()
         self._settings_history.clear()
+        # ...which empties the user's library scopes along with the project's, so they take
+        # their starting point again here. Left unseen, the first overwrite or deletion in
+        # the incoming project would be adopted in silence and lost.
+        for kind in _LIBRARY_KINDS:
+            self._adopt_library(kind)
         self._settings_labels.clear()
         self._sidecar_moves.clear()
         self._sidecar_found.clear()
@@ -928,6 +934,11 @@ class _ProjectMixin:
         self._session.colours = ColourRegistry()
         from ..core.source_style import SourceLabelRegistry
         self._session.source_labels = SourceLabelRegistry()
+        # ...and the scope that remembers them: both registries were just replaced by
+        # assignment, which announces nothing, so what the stack holds is the outgoing
+        # project's. Left unadopted, the first colour chosen in the incoming project would
+        # be measured against the one that went and its undo would restore a stranger's.
+        self._adopt_source_appearance()
         self._project_path = None
         self._project_disk_stamp = None   # no project held -> nothing to conflict with
         self._recovery_suggested_project_path = None

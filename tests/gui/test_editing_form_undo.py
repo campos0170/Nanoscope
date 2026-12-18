@@ -143,8 +143,19 @@ def _show_table(w: MainWindow, module_id: str) -> None:
 
 
 def _settings_steps(w: MainWindow) -> int:
+    """How many FORM steps the window holds. This file is about the forms, and since
+    2026-12-17 a table's own appearance is a step too (``("detection_table", …)``, which is
+    what makes a first run undoable) -- counting those here would measure the other feature."""
     history = w._settings_history
-    return sum(history.undo_depth(s) for s in history.scopes_with_history())
+    return sum(history.undo_depth(s) for s in history.scopes_with_history()
+               if s[0] == "form")
+
+
+def _table_steps(w: MainWindow) -> int:
+    """...and how many of the other kind: one per table that appeared or was discarded."""
+    history = w._settings_history
+    return sum(history.undo_depth(s) for s in history.scopes_with_history()
+               if s[0] == "detection_table")
 
 
 # ================================================================================================
@@ -376,7 +387,10 @@ def test_a_settings_step_separated_from_the_run_by_curation_stays_its_own(
     assert window._act_undo.text() == f"Undo {step}"
     _undo(window)
     assert det.k_in.value() == pytest.approx(k_in)
-    assert not window._act_undo.isEnabled()
+    # ...and what is left is the run that MADE this table, undoable since 2026-12-17 (the
+    # table's own ("detection_table", …) scope). Before that it was the baseline every other
+    # step was measured against, and this read "nothing to undo".
+    assert window._act_undo.text() == "Undo Schmitt detection"
 
     assert window._act_redo.text() == f"Redo {step}"
     _redo(window)
@@ -407,7 +421,12 @@ def test_switching_recordings_and_tables_pushes_no_step(window, tmp_path):
     _commit(window)
     assert _settings_steps(window) == 0, (
         f"a seed was recorded as an edit: {window._act_undo.text()!r}")
-    assert not window._act_undo.isEnabled()
+    # The only steps in the session are the three tables' own births (each landing is a first
+    # run, undoable since 2026-12-17), and the one offered is the one belonging to the table
+    # on screen -- never a seed, and never another recording's.
+    assert _table_steps(window) == 3
+    assert window._act_undo.text() == "Undo Schmitt detection"
+    assert window._undo_key() == (doc_b, 0, S)
 
 
 def test_the_re_seed_of_an_undone_run_pushes_no_step(window, tmp_path, qtbot):
@@ -449,9 +468,14 @@ def test_the_first_table_takes_over_the_settings_steps_made_before_it(window, tm
     assert window._analysis_panel.form_key() == (doc_id, 0, S)
     assert window._settings_history.undo_depth(("form", doc_id, 0, None)) == 0
     assert window._settings_history.undo_depth(("form", doc_id, 0, S)) == 1
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    # They produced THIS table, and since 2026-12-17 the table's own appearance is a step too,
+    # so the press is a run's press like any other: one Ctrl+Z takes back the detection AND
+    # the setting that led to it (§3.6). Before that a first run had no table half, so the
+    # press took the setting alone and left the table standing.
+    assert window._act_undo.text() == (
+        f"Undo Schmitt detection and 1 setting change")
 
-    # ...and they produced THAT table, so the table's next run does not take them with it.
+    # ...and they are the FIRST run's, so the table's NEXT run does not take them with it.
     k_out = det.k_out.value()
     det.k_out.setValue(k_out + 0.5)
     _run(window, qtbot)
@@ -460,8 +484,9 @@ def test_the_first_table_takes_over_the_settings_steps_made_before_it(window, tm
     assert det.k_out.value() == pytest.approx(k_out)
     assert det.k_in.value() == pytest.approx(k_in + 1.0), (
         "the first run's settings went with the second run")
-    _undo(window)
+    _undo(window)                                  # the first run, and its setting with it
     assert det.k_in.value() == pytest.approx(k_in)
+    assert window._session.results.get(doc_id, 0, S) is None
 
 
 # ================================================================================================
@@ -535,7 +560,14 @@ def test_a_run_that_lands_after_a_look_away_hands_its_form_over_too(window, tmp_
     assert window._settings_history.undo_depth(("form", doc_b, 0, None)) == 0
     assert (doc_b, 0, None) not in window._analysis_panel.form_drafts()
     window._on_selection(doc_b, 0)
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 2.0:g}"
+    # The user pressed Detect with those settings, so they produced this table -- and since
+    # 2026-12-17 the table's appearance is a step too, which makes this a run's press like any
+    # other: one Ctrl+Z takes the detection and the setting that led to it (§3.6). The press
+    # is B's, whichever recording the run landed behind.
+    assert window._act_undo.text() == "Undo Schmitt detection and 1 setting change"
+    _undo(window)
+    assert det.k_in.value() == pytest.approx(k_in)
+    assert window._session.results.get(doc_b, 0, S) is None
 
 
 def test_a_table_born_off_screen_does_not_split_the_press_of_the_recording_on_screen(
@@ -576,8 +608,14 @@ def test_the_real_batch_detect_hands_over_the_steps_of_a_recording_not_on_screen
                 if s[1] == doc_b and s[3] is None]
     assert not stranded, f"B's steps are filed under {stranded}, unreachable from its table"
     window._on_selection(doc_b, 0)
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 2.0:g}", (
+    # The batch ran from that form with nothing changed since, so its settings produced B's
+    # table -- and the table's appearance is a step since 2026-12-17, so one press takes the
+    # detection and the setting together (§3.6), on the recording the batch gave it to.
+    assert window._act_undo.text() == "Undo Schmitt detection and 1 setting change", (
         window._act_undo.text())
+    _undo(window)
+    assert det.k_in.value() == pytest.approx(k_in)
+    assert window._session.results.get(doc_b, 0, S) is None
 
 
 def test_a_table_born_on_screen_by_a_batch_hands_over_without_a_draft_left_behind(
@@ -622,9 +660,12 @@ def test_the_edit_menu_names_the_step_of_the_table_on_screen(window, tmp_path):
     window._on_selection(doc_b, 0)
     assert window._act_undo.text() == b_step
     _undo(window)
-    assert window._act_undo.text() == "Undo — nothing on this recording", (
-        "B's form history is spent; A's step is not B's to undo")
+    # B's form history is spent, and what is left on B is B'S OWN: the run that made its
+    # table, undoable since 2026-12-17. A's step is still not B's to undo, which is what this
+    # test is for -- before that step existed this read "nothing on this recording".
+    assert window._act_undo.text() == "Undo Schmitt detection"
     window._undo_events()                          # what ⌘Z from another window reaches
+    assert window._session.results.get(doc_b, 0, S) is None, "it took B's table, not A's step"
     window._on_selection(doc_a, 0)
     assert det.k_in.value() == pytest.approx(k_in + 1.0), (
         "Ctrl+Z on B changed A's form")
@@ -632,18 +673,29 @@ def test_the_edit_menu_names_the_step_of_the_table_on_screen(window, tmp_path):
 
 
 def test_another_tables_form_steps_are_named_where_they_are(window, tmp_path):
-    """On the same channel, another table's form steps are one table switch away; the menu
-    points at them as it points at that table's curation."""
+    """On the same channel, another table's steps are one table switch away; the menu points
+    at them as it points at that table's curation.
+
+    THE TABLE ON SCREEN HOLDS NOTHING HERE, and since 2026-12-17 that takes a table whose
+    appearance is nobody's step: an imported study candidate table, a Manual table or a
+    reconciled one, each born by a command with its own undo story. A table a RUN made holds
+    at least that run (the assertion below), which is why this test's own table is an imported
+    one."""
     doc_id = _install(window, tmp_path)
     _land(window, doc_id, S, min_dwell_s=1e-4)
-    _land(window, doc_id, C, min_dwell_s=2e-3)
-    _show_table(window, C)
     det = _det(window)
     det.k_in.setValue(det.k_in.value() + 1.0)
     _commit(window)
-    _show_table(window, S)
+    assert window._act_undo.text().startswith("Undo Change k_in")
+
+    _land(window, doc_id, "detect.study", min_dwell_s=2e-3)
+    _show_table(window, "detect.study")
     assert window._act_undo.text() == (
-        "Undo — nothing on this table; the CUSUM detector (1 step) on this channel")
+        "Undo — nothing on this table; the threshold detector (2 steps) on this channel")
+
+    # ...and they are reached by switching back to the table they belong to.
+    _show_table(window, S)
+    assert window._act_undo.text().startswith("Undo Change k_in")
 
 
 # ================================================================================================

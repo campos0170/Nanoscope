@@ -111,6 +111,14 @@ __all__ = ["MainWindow"]
 
 
 from .main_window_shared import (  # noqa: F401  (moved verbatim; still importable from here)
+    _SAVED_FIGURES_SCOPE,
+    _LIBRARY_KINDS,
+    _library_scope,
+    _DETECTION_TABLE_KIND,
+    _detection_table_scope,
+    _RUNNABLE_DETECTION_MODULES,
+    _SOURCE_APPEARANCE_SCOPE,
+    _SCOPE_SUBJECTS,
     _OPEN_FILTER,
     _MAX_RECENT,
     _TEARDOWN_DRAIN_MS,
@@ -458,6 +466,18 @@ def _setting_changes(n: int) -> str:
     return f" and {n} setting change{'s' if n != 1 else ''}" if n else ""
 
 
+def _ceiling_note(subject: str, n: int) -> str:
+    """"<subject> was dropped at the 30-step ceiling (3 steps lost)", or "" for ``n`` of 0.
+
+    One spelling for every subject the Edit menu can name: a recording's settings, and the
+    four scopes that are nobody's recording (``_SCOPE_SUBJECTS``), which used to be counted
+    into the recording's sentence and blamed on it."""
+    if not n:
+        return ""
+    return (f"{subject} was dropped at the {MAX_DEPTH}-step ceiling "
+            f"({n} step{'s' if n != 1 else ''} lost)")
+
+
 #: ML form fields that are not settings of their own: the deviation list and its flag are
 #: DERIVED from the two configs, and the top-level enter/exit repeat the decode config's
 #: thresholds. Counting them would make one edit read as three.
@@ -609,6 +629,110 @@ class _CalibrationState:
 
     calibration: ChannelCalibration
     sidecar: Any = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class _SavedFiguresState:
+    """Which saved figures the project holds, as Edit ▸ Undo holds them, plus every figure id
+    the step that carries this state was AWARE OF.
+
+    EQUAL BY THE FIGURE LIST ALONE (``compare=False``, as :class:`_CalibrationState` is): the
+    awareness rides along to be read on the way back and must never make a step by itself --
+    it grows every time a figure is saved, and a step that takes nothing back is not a step.
+
+    WHY AWARENESS TRAVELS AT ALL. A snapshot written back blindly is a second destructive
+    action: save “A”, delete it, save “B”, press ⌘Z, and restoring the list ``[A]`` over a
+    live ``[B]`` would delete the figure saved since -- an undo that destroys work, in the one
+    feature whose whole purpose is that figures are not lost. ``known`` is every id the scope
+    had seen when the step was recorded, so :meth:`MainWindow._write_saved_figures` can tell
+    the two apart: a live figure the step knew about and the state omits was deleted by the
+    step (take it out, which is what a redo of the deletion means), while one it never knew
+    about appeared afterwards and is left exactly where it is.
+    """
+
+    #: The compared half: which figures, by id, in their saved order. NOT the artifacts
+    #: themselves -- a rename or an export writes into an artifact's payload, and the app
+    #: replaces the object outright when a worker clones the artifacts mid-dialog, so
+    #: comparing the artifacts would read a retyped name as a deletion-and-save and push a
+    #: step that takes nothing back.
+    ids: tuple = ()
+    figures: tuple = field(default=(), compare=False)
+    known: frozenset = field(default=frozenset(), compare=False)
+    #: Where each of ``figures`` sat in the workspace's whole artifact list, so a figure put
+    #: back lands where it was even when every figure was deleted and no slot is left to
+    #: read the interleaving from.
+    positions: tuple = field(default=(), compare=False)
+
+    def __deepcopy__(self, memo):
+        """THE FIGURES TRAVEL SHARED, as :class:`_DetectionTableState`'s table does.
+
+        ``SettingsHistory._detached`` deep-copies a state on every push AND every rebase, and
+        a saved figure carries the numbers it was plotted from -- a captured event table per
+        figure, re-copied for every figure in the project each time any scope adopts. Sharing
+        is also the more correct of the two: a rename writes into the artifact's payload and
+        is deliberately NOT a step ("a name can be retyped"), so the figure a press puts back
+        should carry the name it has now rather than the one it had when the step was pushed.
+        The compared half is ``ids``, a tuple of strings, which no copy protects anyway."""
+        return self
+
+
+@dataclass(frozen=True)
+class _SourceAppearanceState:
+    """Every project source's NAME and COLOUR at once: the two registries as sorted pairs.
+
+    ``slots`` IS DELIBERATELY NOT HERE. ``ColourRegistry`` keeps a source's palette slot when
+    its ink is cleared, on purpose: a slot is assignment order, not appearance, and putting an
+    old slot back would hand a recording a different palette colour from the one it has -- the
+    exact drift that registry was built to stop. An undo of a colour therefore returns the
+    source to ITS palette ink, which is what clearing a colour means.
+    """
+
+    labels: tuple = ()
+    inks: tuple = ()
+
+
+@dataclass(frozen=True)
+class _DetectionTableState:
+    """WHETHER an event table exists at one key, and the table itself to put back.
+
+    COMPARED BY PRESENCE ALONE. Everything that happens INSIDE a table -- a re-run, curation,
+    a re-measure -- belongs to ``EventHistory``, which snapshots the events themselves and
+    accounts for their bytes; this scope exists for the one thing that stack cannot hold,
+    which is the table not being there. Were the table compared too, every run and every
+    accepted event would push a second, redundant step here.
+
+    THE TABLE TRAVELS SHARED, not copied (``__deepcopy__``). It is the session's own
+    ``AnalysisResult``, and three reasons say to share it: the step's whole purpose is to
+    hand back THAT table; a copy would double the memory of a table that can reach a gigabyte
+    (``core/history.py``: MAX_BYTES), with none of the byte accounting that keeps the event
+    stack bounded; and the curation a user does after the run is then still on the table the
+    undo brings back, where a copy taken at the last adopt would quietly lose it.
+    """
+
+    present: bool = False
+    table: Any = field(default=None, compare=False)
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+@dataclass(frozen=True)
+class _LibraryState:
+    """One saved library (protocols, model presets) as Edit ▸ Undo holds it: the entries
+    exactly as QSettings holds them -- raw, an entry this build cannot read included, so a
+    step puts the stored bytes back rather than a repaired version of them.
+
+    EVERY WRITE OF A LIBRARY IS A STEP, including a save under a name nobody was using, and
+    that is the whole of the design. The saved figures can afford to adopt an addition
+    silently because an artifact id is unique, so a restore can never land on something
+    else; a library is keyed by a NAME THE USER RETYPES. Delete ‘mains’, save a different
+    chain under ‘mains’, and a stack that had not recorded the second save could not tell
+    the chain it was asked to restore from the chain the user has now -- it would overwrite
+    work. With every write on the stack the history is linear: the press takes back the last
+    write, whatever it was, and the state before it is exactly the library to restore.
+    """
+
+    entries: dict = field(default_factory=dict)
 
 
 def _on_screen(window: QtWidgets.QWidget | None) -> bool:
@@ -769,6 +893,22 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             # ("form", doc_id, channel, module_id or None): the form of the event table on
             # screen, keyed as Edit ▸ Undo keys the table (design §3.4).
             "form": (self._read_form, self._write_form, self._describe_form),
+            # ("saved_figures",): the project's saved figures, the one scope with no
+            # recording of its own (:data:`_SAVED_FIGURES_SCOPE`).
+            "saved_figures": (self._read_saved_figures, self._write_saved_figures,
+                              self._describe_saved_figures),
+            # ("library", kind): one of the user's saved libraries, which belong to neither
+            # a recording nor the project (:data:`_LIBRARY_KINDS`).
+            "library": (self._read_library, self._write_library, self._describe_library),
+            # ("source_appearance",): every project source's name and colour, which belong
+            # to the project and not to a recording (:data:`_SOURCE_APPEARANCE_SCOPE`).
+            "source_appearance": (self._read_source_appearance,
+                                  self._write_source_appearance,
+                                  self._describe_source_appearance),
+            # ("detection_table", doc, channel, module_id): whether that event table exists
+            # at all -- the one thing EventHistory cannot hold (:func:`_detection_table_scope`).
+            "detection_table": (self._read_detection_table, self._write_detection_table,
+                                self._describe_detection_table),
         }
         #: The pause a form edit waits for the next one before it is committed as a step
         #: of its own (design §3.2), so a burst of typing is one step, as in the Plots
@@ -1071,6 +1211,22 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # top-level widget happens to be alive.  Widgets are deliberately lazy and may
         # blank themselves on close; this cache is therefore the durable in-memory copy.
         self._analytical_workspace = AnalyticalWorkspace()
+        #: Every saved-figure id this window has ever read -- see :class:`_SavedFiguresState`.
+        self._figures_seen: set[str] = set()
+        #: Every ``(doc, channel, module_id)`` whose event table this window has seen or has
+        #: been told to expect. KEYS ONLY, never the tables: it is what lets a read answer
+        #: "there is no table here" (a state to return to) rather than "this key is not mine"
+        #: (nothing to record), and a table itself is held by the step that needs it.
+        self._tables_seen: set[tuple] = set()
+        #: How many steps ``EventHistory.forget`` dropped inside the press being applied, for
+        #: that press's own sentence to carry (:meth:`_take_step`).
+        self._forgot_with_table = 0
+        # Adopt its (empty) figure list as this scope's starting point NOW. SettingsHistory
+        # adopts a scope it has never seen silently, with no step, so a first deletion
+        # measured against an unseen scope would be lost -- the exact failure this feature
+        # exists to end. A project restore adopts it again once the real figures are in.
+        self._adopt_saved_figures()
+        self._adopt_source_appearance()
         self._figure_project_epoch = 0  # Lifecycle identity, unchanged by ordinary checkpoints.
         # Built-in artifacts adopted from a project are installed only when their surface
         # is opened.  Keeping the ids (rather than opening the windows) is what prevents a
@@ -1758,6 +1914,21 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_reconcile.setEnabled(False)
         self._act_reconcile.triggered.connect(self._reconcile_detections)
 
+        # Beside Reconcile, because these two are the commands that decide WHICH event
+        # tables a recording has -- one derives a table, the other takes one away. No
+        # shortcut: a destructive command does not get a key that can be hit by accident,
+        # and Edit ▸ Undo (which does have one) is the way back. The placement is also
+        # forced: anything inserted earlier pushes the plot surfaces further down this menu,
+        # and their position here is a product invariant with a test of its own.
+        self._act_discard_table = analysis_menu.addAction("&Discard this detection table…")
+        self._act_discard_table.setToolTip(
+            "Throw away the event table on screen: its events leave the project, and so do "
+            "the plots, figures and exports that read them. Edit ▸ Undo puts it back, with "
+            "the curation it carries.")
+        self._discard_table_tooltip = self._act_discard_table.toolTip()
+        self._act_discard_table.setEnabled(False)
+        self._act_discard_table.triggered.connect(self._discard_detection_table)
+
         # Beside the gallery because the gallery is where labelling happens. NOT earlier in
         # the menu: anything ahead of `_act_plots` pushes the five plot surfaces to item 10,
         # which `test_the_five_plot_surfaces_are_no_longer_buried_at_the_end` forbids.
@@ -2101,6 +2272,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # would be a greyed item that ungreys itself while the pointer is over it.
         analysis_menu.aboutToShow.connect(self._sync_processed_export_action)
         analysis_menu.aboutToShow.connect(self._sync_reconcile_action)
+        analysis_menu.aboutToShow.connect(self._sync_discard_table_action)
 
         # Last, because it walks the finished menu tree: make the sentences readable.
         self._install_menu_hover_help()
@@ -2529,6 +2701,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._session.resultsChanged.connect(lambda *_: self._mark_dirty())
         self._session.calibrationChanged.connect(lambda *_: self._mark_dirty())
         self._session.sourceAppearanceChanged.connect(lambda *_: self._mark_dirty())
+        # ...and it is an undo step: a project source's name and colour are the project's
+        # (:data:`_SOURCE_APPEARANCE_SCOPE`).
+        self._session.sourceAppearanceChanged.connect(
+            lambda *_: self._checkpoint_source_appearance())
         self._session.acquisitionBandwidthChanged.connect(lambda *_: self._mark_dirty())
         # A sample-rate / time-unit declaration is ProjectState (core/sample_rate_state.py),
         # and the status bar's rate label reads the document it describes.
@@ -2550,6 +2726,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # rebuild the "open a file, look at it, quit, answer a modal" nag that B3 and C29
         # removed. Edits are work; navigation is not.
         self._file_dock.viewStateEdited.connect(lambda *_: self._mark_dirty())
+        # The File Manager's own "Layer colour…" writes the same ink registry WITHOUT going
+        # through ``set_source_appearance``, so it announces nothing -- this is how that
+        # colour becomes a step too. Free for the rest of what this signal carries: a
+        # checkpoint compares, and a visibility tick or a Δt drag moves nothing here.
+        self._file_dock.viewStateEdited.connect(
+            lambda *_: self._checkpoint_source_appearance())
         # ...and mask edits reach the dirty flag through the HISTORY, not through
         # their own signals. That is the fix for the measured hole: a mask resize fired
         # ``eventEdited`` alone, ``_mark_dirty`` was connected to ``curationBatchChanged``
@@ -2600,9 +2782,18 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # that `_mark_dirty_for_document_set` exists to keep clean.
         self._settings_history.changed.connect(self._sync_undo_actions)
         self._settings_history.stepRecorded.connect(
-            lambda scope, _label: self._note_step((_UNDO_SETTINGS, scope)))
+            lambda scope, _label: self._note_settings_step(scope))
         self._settings_history.stepsDepthDropped.connect(
-            lambda scope, total: self._on_steps_depth_dropped(scope[1], total))
+            lambda scope, total: self._on_steps_depth_dropped(
+                "" if tuple(scope) in _SCOPE_SUBJECTS else scope[1], total,
+                subject=_SCOPE_SUBJECTS.get(tuple(scope), "")))
+        # Every write of a saved library, named by the panel that made it. Adopted here
+        # too: QSettings is readable from the moment the application exists, so unlike the
+        # figure list these scopes can and must take their starting point at once -- a
+        # first overwrite measured against an unseen scope would be adopted in silence.
+        self._analysis_panel.detection_panel.libraryWritten.connect(self._on_library_written)
+        for kind in _LIBRARY_KINDS:
+            self._adopt_library(kind)
         self._session.calibrationChanged.connect(self._checkpoint_calibration)
         self._session.sampleRateChanged.connect(
             lambda doc_id: self._settings_history.checkpoint(("time_base", doc_id)))
@@ -2665,6 +2856,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # A closed recording's history can no longer be applied to anything.
         self._session.documentClosed.connect(self._history.drop_doc)
         self._session.documentClosed.connect(self._settings_history.drop_doc)
+        # ...and the ledger of which keys HAD a table, which outlives no recording: a
+        # reopened file gets fresh doc_ids (core/identity.py), so an entry kept here would
+        # never be asked about again, and the memory would only grow.
+        self._session.documentClosed.connect(
+            lambda doc_id: self._tables_seen.difference_update(
+                {k for k in self._tables_seen if k[0] == doc_id}))
         self._session.documentClosed.connect(self._drop_journal_entries_of)
         # ...and neither can a closed recording's refusal record: its lineage is gone.
         self._session.documentClosed.connect(self._drop_refusals_for_doc)
@@ -4671,6 +4868,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._apply_surface_gate(SURFACE_FIGURES)
         self._apply_surface_gate(SURFACE_GALLERY)
         self._sync_reconcile_action()
+        self._sync_discard_table_action()
 
     def _reconcile_sources(self) -> tuple:
         """Compatible source detector results on the Analysis panel's resolved target.
@@ -7968,6 +8166,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._settings_history.set_suspended(False)
         for doc in self._session.documents():
             self._rebase_settings_of(doc.doc_id)
+        # ...and the project's own scope, which no document carries. Without this the first
+        # deletion after opening a project would be measured against whatever the workspace
+        # held when this window was built -- an empty project -- and undoing it would wipe
+        # every figure the project was opened with.
+        self._adopt_saved_figures()
+        self._adopt_source_appearance()
         self._sync_undo_actions()
 
         self._sync_export_action()
@@ -8353,7 +8557,13 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         table, for its recording — ends the table's. The stacks have already pruned
         themselves by the time this runs, so it asks them rather than working the scopes out
         a second time, and the press comes apart into what is left: the table's step, or the
-        form's ``n`` steps. A step anywhere else leaves it whole."""
+        form's ``n`` steps. A step anywhere else leaves it whole.
+
+        EITHER STACK MAY HOLD THE TABLE HALF since 2026-12-17 (:meth:`_run_table_can`): a FIRST
+        run's is the table's own existence scope, which the event stack structurally cannot
+        hold. Asked of the event stack alone, an undone first run came apart into its settings
+        alone -- the table half dropped out of the journal, and Redo put the settings back
+        without the table they belong to."""
         parts: list[str | tuple] = []
         for entry in self._redo_journal:
             run = self._run_of(entry)
@@ -8362,11 +8572,13 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                 continue
             scope, n = run
             key = tuple(scope[1:])
-            table, form = self._history.can_redo(key), self._settings_history.can_redo(scope)
+            table = self._run_table_can(key, undo=False)
+            form = self._settings_history.can_redo(scope)
             if table and form:
                 parts.append(entry)
             elif table:
-                parts.append((_UNDO_EVENTS, key))
+                parts.append((_UNDO_EVENTS, key) if self._history.can_redo(key)
+                             else (_UNDO_SETTINGS, _detection_table_scope(key)))
             elif form:
                 parts.extend([(_UNDO_SETTINGS, scope)] * n)
         self._redo_journal[:] = parts
@@ -8437,6 +8649,100 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if n:
             journal[first:] = [(_UNDO_RUN, entry[1], n)]
 
+    def _note_settings_step(self, scope: tuple) -> None:
+        """Journal a settings step — and when it is a table APPEARING, take the settings steps
+        that produced it into the same press, as a re-run's step does (:meth:`_note_event_step`).
+
+        A FIRST RUN IS A RUN. "Change the settings, press Detect, Ctrl+Z" has always restored
+        the table and the form in ONE press (design §3.6); until 2026-12-17 a first run had no
+        table half to restore, so the press took the settings alone and the table stayed. Now
+        that the table's appearance is a step of its own, the press is whole -- and it must
+        fold, or the user would have to press twice for one action.
+
+        THE BREAK IS THE DISCRIMINATOR, and it is consumed. ``_break_behind_form_steps`` drops
+        an :data:`_UNDO_BREAK` exactly when the journal ends in the steps of the form that
+        produced THIS table; a table born off screen or by a batch gets none, because its
+        handed-over steps legitimately belong to its NEXT run (the owner's 13.4 Q6). So: a
+        break behind the form steps means they led to this birth and the press takes them
+        with it, and the break goes with them -- nothing is left for a later run to reach
+        past. With no break the birth is nobody's press but its own, and goes behind the
+        steps that are waiting for the next run rather than in front of them.
+        """
+        scope = tuple(scope)
+        self._note_step((_UNDO_SETTINGS, scope))
+        if scope[0] != "detection_table":
+            return
+        key = (scope[1], int(scope[2]), scope[3])
+        if self._session.results.get(*key) is None:
+            return                              # a DISCARD, which leads to no settings
+        journal = self._undo_journal
+        if len(journal) < 2 or self._break_of(journal[-2]) != key:
+            # The steps standing at the end are not the ones that produced this table (or
+            # there are none): the birth goes behind that table's own, out of everybody's
+            # press (:meth:`_place_birth_with_its_own_form`).
+            self._place_birth_with_its_own_form(key)
+            return
+        form = (_UNDO_SETTINGS, ("form", *key))
+        first = len(journal) - 2                # the break itself
+        while first > 0 and journal[first - 1] == form:
+            first -= 1
+        n = len(journal) - 2 - first
+        if n:
+            journal[first:] = [(_UNDO_RUN, form[1], n)]
+
+    def _place_birth_with_its_own_form(self, key) -> None:
+        """Move the birth entry of a table nobody is looking at to where that table's own
+        steps are, instead of the newest end of the journal.
+
+        A TABLE BORN OFF SCREEN MUST NOT SPLIT A PRESS, and there are two of those. The
+        recording ON SCREEN: an entry of another recording's standing between a form's steps
+        and the run they led to turns "change settings, run, Ctrl+Z" into two presses, which
+        is why the break that guards those steps is dropped only behind them. And the born
+        table's OWN: the steps handed over to it did not produce it (the owner's 13.4 Q6 --
+        they stay its form's draft and belong to its NEXT run), so they must stay contiguous
+        at the newest end of the journal, where that run's fold can reach them.
+
+        So the birth goes BEHIND its own form's steps, and at the oldest end when it has
+        none. Either way it is reached by selecting its table, which is what reaches
+        everything else of that table's; what it is never allowed to do is stand in the
+        middle of somebody's press.
+        """
+        journal = self._undo_journal
+        if not journal:
+            return
+        entry = journal.pop()
+        mine = {("form", *key), ("form", key[0], int(key[1]), None)}
+        at = 0
+        for index, other in enumerate(journal):
+            run = self._run_of(other)
+            scope = run[0] if run is not None else self._settings_scope_of(other)
+            if scope is not None and tuple(scope) in mine:
+                at = index
+                break
+        journal.insert(at, entry)
+
+    def _run_table_can(self, key, *, undo: bool) -> bool:
+        """Can the TABLE half of a run's press move? Either stack may hold it: the event stack
+        for a re-run, and the table's own existence scope for a first run -- the only stack
+        that can hold the table not being there (:func:`_detection_table_scope`)."""
+        scope = _detection_table_scope(key)
+        if undo:
+            return self._history.can_undo(key) or self._settings_history.can_undo(scope)
+        return self._history.can_redo(key) or self._settings_history.can_redo(scope)
+
+    def _run_table_move(self, key, *, undo: bool) -> str:
+        """Move the table half of a run's press, and name what moved. The event stack first:
+        a re-run's press must never read as a birth because the table's own scope happens to
+        hold an older step."""
+        if self._history.can_undo(key) if undo else self._history.can_redo(key):
+            return self._keeping_curation_place(
+                lambda: (self._history.undo if undo else self._history.redo)(key))
+        scope = _detection_table_scope(key)
+        history = self._settings_history
+        label = history.undo_label(scope) if undo else history.redo_label(scope)
+        done = history.undo(scope) if undo else history.redo(scope)
+        return label if done else ""
+
     def _drop_journal_entries_of(self, doc_id: str) -> None:
         """``documentClosed``: forget the journal entries of a closed recording's tables and
         settings — a run's press and the break behind a table's birth with them — and what its
@@ -8447,7 +8753,11 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             run = self._run_of(entry)
             scope = run[0] if run is not None else self._settings_scope_of(entry)
             if scope is not None:
-                return scope[1]
+                # A scope with no recording of its own (the saved figures, a saved library)
+                # belongs to no document, so no close takes its entry away. Reading
+                # ``scope[1]`` blindly used to raise IndexError inside a ``documentClosed``
+                # slot -- delete a saved figure, then close a recording.
+                return scope[1] if len(scope) > 1 else None
             key = self._events_key_of(entry) or self._break_of(entry)
             return key[0] if key is not None else None   # the measurement table: nobody's
 
@@ -8524,7 +8834,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             return self._measure_history.can_undo()
         run = self._run_of(kind)
         if run is not None:
-            return self._run_on_screen(run[0]) and self._history.can_undo(tuple(run[0][1:]))
+            return (self._run_on_screen(run[0])
+                    and self._run_table_can(tuple(run[0][1:]), undo=True))
         scope = self._settings_scope_of(kind)
         if scope is not None:
             return self._settings_on_screen(scope) and self._settings_history.can_undo(scope)
@@ -8538,7 +8849,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             return self._measure_history.can_redo()
         run = self._run_of(kind)
         if run is not None:
-            return self._run_on_screen(run[0]) and self._history.can_redo(tuple(run[0][1:]))
+            return (self._run_on_screen(run[0])
+                    and self._run_table_can(tuple(run[0][1:]), undo=False))
         scope = self._settings_scope_of(kind)
         if scope is not None:
             return (self._settings_on_screen(scope) and self._settings_history.can_redo(scope)
@@ -8558,13 +8870,50 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if scope[0] == "form":
             key = self._analysis_panel.form_key()
             return key is not None and tuple(scope[1:]) == tuple(key)
+        if scope[0] == "detection_table":
+            # WHETHER A TABLE EXISTS follows the table while there is one to follow: it is as
+            # narrow as that table's form, so a press from another table of the same
+            # recording cannot discard it behind the user's back. With the table GONE -- a
+            # discard, or a first run just taken back -- there is no table to select, and the
+            # rule falls back to the recording: gated any harder, the Redo of the discard the
+            # user just undid would be unreachable and unnamed, which is the trap that made
+            # the event stack unable to hold this in the first place.
+            key = (scope[1], int(scope[2]), scope[3])
+            if self._session.results.get(*key) is None:
+                # ...and the fallback is the recording AND THE CHANNEL. A recording's channels
+                # are one combo apart and each carries its own tables, so the recording alone
+                # let a press put a table onto -- or take one off -- a channel nobody was
+                # looking at, which is the silence design §3.1 forbids.
+                target = self._analysis_panel.current_target()
+                return target is not None and (key[0], key[1]) == (target[0], int(target[1]))
+            return key == self._undo_key()
+        if (scope in (_SAVED_FIGURES_SCOPE, _SOURCE_APPEARANCE_SCOPE)
+                or scope[0] == "library"):
+            # ALWAYS, and these are the only scopes that may answer so. The rule below
+            # protects a RECORDING that is not shown; the project's saved figures and the
+            # user's saved libraries are not a recording's at all -- the Analysis Explorer
+            # lists the figures and the Signal Conditioning window lists the protocols
+            # whichever recording is selected, and with none selected at all -- so there is
+            # no hidden recording for a press to change behind the user's back. Neither
+            # carries a ``scope[1]`` a recording answers to either, which is why this test
+            # comes before the comparison below rather than after it.
+            return True
         target = self._analysis_panel.current_target()
         return target is not None and scope[1] == target[0]
 
     def _run_on_screen(self, scope: tuple) -> bool:
         """Can a run's press act now? Its table must be the one Edit ▸ Undo walks, and its
-        form the one shown: the press moves both."""
-        return self._settings_on_screen(scope) and tuple(scope[1:]) == self._undo_key()
+        form the one shown: the press moves both.
+
+        A FIRST RUN'S PRESS IS JUDGED BY ITS RECORDING, because undoing it leaves no table to
+        be on screen: gated on the form the table no longer has, the Redo of a run the user
+        just took back would be unreachable and unnamed. The recording is still the rule that
+        matters -- Ctrl+Z never silently changes one that is not shown."""
+        key = tuple(scope[1:])
+        if (self._session.results.get(*key) is None
+                and self._settings_history.can_redo(_detection_table_scope(key))):
+            return self._settings_on_screen(_detection_table_scope(key))
+        return self._settings_on_screen(scope) and key == self._undo_key()
 
     def _form_edit_waits(self, scope: tuple) -> bool:
         """Is ``scope`` the form on screen, with an edit of it still in its pause? That edit
@@ -8578,9 +8927,16 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
     def _settings_entries(self) -> list[tuple]:
         """A journal entry for every settings scope holding a step — the settings half of
-        the fallback, for when the bounded journal has run out."""
-        return [(_UNDO_SETTINGS, scope)
-                for scope in self._settings_history.scopes_with_history()]
+        the fallback, for when the bounded journal has run out.
+
+        A TABLE'S OWN EXISTENCE COMES LAST of the settings scopes. The fallback has no
+        recency to go by, so it goes by what the scopes are: the run that made a table is,
+        by construction, older than everything else that table holds -- its form's steps and
+        its curation all happened after it -- so asking it before them would offer to delete
+        a table under steps that are still standing on it."""
+        scopes = list(self._settings_history.scopes_with_history())
+        scopes.sort(key=lambda scope: scope[0] == _DETECTION_TABLE_KIND)
+        return [(_UNDO_SETTINGS, scope) for scope in scopes]
 
     def _undo_target(self) -> str | tuple | None:
         """Which stack the next Undo acts on: the most recent step that CAN be undone.
@@ -8826,6 +9182,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                 # fingerprint, and the diff alone named it a re-run that lost the curation.
                 self._history.checkpoint(
                     key, label="Re-measure depths" if key == remeasured else None)
+                # ...and whether the table EXISTS, which that stack cannot hold: a first run
+                # has no previous events to return to, so its step is the table appearing.
+                # A re-run leaves ``present`` true and pushes nothing here.
+                self._checkpoint_detection_table(key)
 
     def _on_step_recorded(self, label: str, summary: dict) -> None:
         """Say out loud when a click just replaced curated events.
@@ -8886,9 +9246,16 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             f"ceiling — {lost}", 12000)
 
     @QtCore.Slot(str, int)
-    def _on_steps_depth_dropped(self, doc_id: str, total: int) -> None:
+    def _on_steps_depth_dropped(self, doc_id: str, total: int, *, subject: str = "") -> None:
         """Say that undo history was thrown away at the DEPTH ceiling — the same loss as
         :meth:`_on_steps_evicted`, refused by its own name.
+
+        ``subject`` names what the history belongs to when it is not a recording. There are
+        four such scopes, none with a doc_id to look a name up by: the project's saved
+        figures, each saved library, and the project's source names and colours
+        (:data:`_SCOPE_SUBJECTS` spells all four for the Edit menu).
+        The two sentences stay HERE, in one spelling: the Plots window carries them verbatim
+        and ``test_the_two_windows_speak_one_dialect`` reads them out of this function.
 
         This was the silent half: only the byte path counted and announced its drops, so
         an ordinary curation sprint past the 30-step cap began discarding the oldest
@@ -8898,8 +9265,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         notice is never silent, and 20 events left rejected after a full undo walk-back
         is a loss the user notices.
         """
-        name = (self._session.document(doc_id).display_name
-                if self._session.has_document(doc_id) else Path(source_of(doc_id)).name)
+        name = subject or (self._session.document(doc_id).display_name
+                           if self._session.has_document(doc_id)
+                           else Path(source_of(doc_id)).name)
         # PLURALISED RATHER THAN PARENTHESISED, here and in the Plots window's standing
         # line (`plots_panel._sync_config_buttons`), which borrows this exact clause. The
         # old spelling read "1 of its oldest step(s) HAVE been dropped" at the first drop
@@ -8960,8 +9328,15 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         settings = self._settings_history
         for module_id, n in self._form_siblings(key).items():
             siblings[module_id] = siblings.get(module_id, 0) + n
+        # WHOSE HISTORY THE CEILING TOOK, said in the right name. Summed over every scope
+        # `_settings_on_screen` accepts, the sentence blamed "this recording" for the four
+        # scopes that belong to no recording at all -- the project's saved figures, your
+        # saved libraries, the project's source names and colours (`_SCOPE_SUBJECTS`).
         settings_dropped = sum(settings.depth_dropped(s) for s in settings.scopes_with_history()
-                               if self._settings_on_screen(s))
+                               if s not in _SCOPE_SUBJECTS and self._settings_on_screen(s))
+        elsewhere = [(_SCOPE_SUBJECTS[s], settings.depth_dropped(s))
+                     for s in settings.scopes_with_history()
+                     if s in _SCOPE_SUBJECTS and settings.depth_dropped(s)]
         shown = self._analysis_panel.current_target()
         undo_target, redo_target = self._undo_target(), self._redo_target()
         for act, target, verb in ((self._act_undo, undo_target, "Undo"),
@@ -8989,7 +9364,18 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             waiting = verb == "Undo" and target is None and self._form_pause.isActive()
             act.setEnabled(target is not None or waiting)
             if target is not None and label:
-                act.setText(f"{verb} {label}")
+                # A CEILING'S LOSS IS SAID EVEN WHEN THERE IS SOMETHING TO PRESS. The two
+                # branches below say it where nothing is left, which was every time a ceiling
+                # bound -- until a table's own run became a step (2026-12-17) and stood under
+                # the spent stack, naming itself and saying nothing about the curation the
+                # ceiling had eaten. A user who presses that one loses the table and is told
+                # about the loss afterwards, which is the wrong way round.
+                note = (self._dropped_note(key, undo=verb == "Undo")
+                        or _ceiling_note("this recording's oldest settings history",
+                                         settings_dropped)
+                        or next((_ceiling_note(f"the oldest history of {subject}", n)
+                                 for subject, n in elsewhere), ""))
+                act.setText(f"{verb} {label}" + (f" — {note}" if note else ""))
             elif target is not None or waiting:
                 act.setText(verb)
             elif siblings:
@@ -8999,34 +9385,18 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                 act.setText(
                     f"{verb} — nothing on this table; {where} on this channel")
             elif self._history.evicted(key) or self._history.depth_dropped(key):
-                # NOT the same statement as "nothing to undo", and the old wording made the
-                # two indistinguishable: this table HAD history and the app threw it away —
-                # to stay under the memory ceiling, or past the 30-step depth ceiling (the
-                # one an ordinary curation sprint reaches, and the one that used to keep
-                # the never-edited wording). A user told their table is untouched has no
-                # reason to look for the work; one told the history was dropped does.
-                # Each ceiling is named by its own name, and both when both bound.
-                lost = []
-                n_mem = self._history.evicted(key)
-                if n_mem:
-                    lost.append(f"the memory ceiling ({n_mem} step"
-                                f"{'s' if n_mem != 1 else ''} lost)")
-                n_depth = self._history.depth_dropped(key)
-                if n_depth:
-                    lost.append(f"the {MAX_DEPTH}-step ceiling ({n_depth} step"
-                                f"{'s' if n_depth != 1 else ''} lost)")
-                act.setText(
-                    f"{verb} — this table's oldest history was dropped at "
-                    + " and ".join(lost))
-            elif settings_dropped:
-                # The same statement for the settings of the recording on screen, at the one
-                # ceiling they have: they HAD history and the app threw it away.
-                act.setText(
-                    f"{verb} — this recording's oldest settings history was dropped at the "
-                    f"{MAX_DEPTH}-step ceiling ({settings_dropped} step"
-                    f"{'s' if settings_dropped != 1 else ''} lost)")
+                act.setText(f"{verb} — {self._dropped_note(key, undo=True, always=True)}")
+            elif settings_dropped or elsewhere:
+                # The same statement for the settings at the one ceiling they have: they HAD
+                # history and the app threw it away. Named for whose they are -- a recording's,
+                # or one of the four that are nobody's recording.
+                subject, n = (("this recording's oldest settings history", settings_dropped)
+                              if settings_dropped
+                              else (f"the oldest history of {elsewhere[0][0]}",
+                                    elsewhere[0][1]))
+                act.setText(f"{verb} — {_ceiling_note(subject, n)}")
             elif self._history.has_any() or any(
-                    shown is not None and s[1] == shown[0] for s in held):
+                    shown is not None and len(s) > 1 and s[1] == shown[0] for s in held):
                 # A form's steps wait for ITS table, so the recording on screen can hold
                 # steps that are not the target (another channel's table, say) while
                 # "nothing on this recording" would be false about them.
@@ -9045,25 +9415,74 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         ceiling has already taken."""
         key = tuple(scope[1:])
         settings = self._settings_history
+        table_scope = _detection_table_scope(key)
         if undo:
             table, held = self._history.undo_label(key), settings.undo_depth(scope)
+            table = table or settings.undo_label(table_scope)
         else:
             table, held = self._history.redo_label(key), settings.redo_depth(scope)
+            table = table or settings.redo_label(table_scope)
             if self._form_edit_waits(scope):
                 held = 0           # the form's half ends when the edit is committed
+        # The table half is named by whichever stack holds it: the event stack for a re-run,
+        # the table's own existence scope for a FIRST run ("Schmitt detection"), which that
+        # stack cannot hold (:meth:`_run_table_move`).
         return table + _setting_changes(min(n, held)) if table else ""
 
+    def _dropped_note(self, key, *, undo: bool, always: bool = False) -> str:
+        """"this table's oldest history was dropped at the 30-step ceiling (3 steps lost)", or
+        "" when no ceiling has taken anything from the table on screen.
+
+        NOT the same statement as "nothing to undo", and the old wording made the two
+        indistinguishable: this table HAD history and the app threw it away — to stay under
+        the memory ceiling, or past the 30-step depth ceiling (the one an ordinary curation
+        sprint reaches, and the one that used to keep the never-edited wording). A user told
+        their table is untouched has no reason to look for the work; one told the history was
+        dropped does. Each ceiling is named by its own name, and both when both bound.
+
+        ``always`` is for the branch that has nothing else to say. Otherwise the note is for a
+        press that would hide the loss — one the event stack is not holding, which is any
+        press once that stack is spent."""
+        if key is None:
+            return ""
+        if not always and (self._history.can_undo(key) if undo
+                           else self._history.can_redo(key)):
+            return ""
+        lost = []
+        n_mem = self._history.evicted(key)
+        if n_mem:
+            lost.append(f"the memory ceiling ({n_mem} step{'s' if n_mem != 1 else ''} lost)")
+        n_depth = self._history.depth_dropped(key)
+        if n_depth:
+            lost.append(f"the {MAX_DEPTH}-step ceiling ({n_depth} step"
+                        f"{'s' if n_depth != 1 else ''} lost)")
+        if not lost:
+            return ""
+        return "this table's oldest history was dropped at " + " and ".join(lost)
+
     def _form_siblings(self, key) -> dict[str, int]:
-        """``{module_id: n}`` — the other tables of this recording and channel whose FORM
-        holds undo steps, for the detector-switch wording of :meth:`_sync_undo_actions`."""
+        """``{module_id: n}`` — the other tables of this recording and channel whose SETTINGS
+        hold undo steps, for the detector-switch wording of :meth:`_sync_undo_actions`.
+
+        Their forms and their own existence both count: since 2026-12-17 the run that made a
+        table is a step of that table's (``("detection_table", …)``), and it is one table
+        switch away exactly as its form's steps and its curation are. Left out, the menu would
+        say "nothing to undo on this event table" about a channel whose other detector holds
+        the only thing in the session a press could take -- the loss this wording exists to
+        stop being silent about."""
         if key is None:
             return {}
         doc_id, channel, module_id = key
         settings = self._settings_history
-        return {scope[3]: settings.undo_depth(scope)
-                for scope in settings.scopes_with_history()
-                if scope[0] == "form" and scope[1] == doc_id and scope[2] == channel
-                and scope[3] not in (None, module_id) and settings.undo_depth(scope)}
+        out: dict[str, int] = {}
+        for scope in settings.scopes_with_history():
+            if (scope[0] not in ("form", "detection_table") or scope[1] != doc_id
+                    or scope[2] != channel or scope[3] in (None, module_id)):
+                continue
+            depth = settings.undo_depth(scope)
+            if depth:
+                out[scope[3]] = out.get(scope[3], 0) + depth
+        return out
 
     def _undo_events(self) -> None:
         """Edit ▸ Undo — on whichever stack moved most recently.
@@ -9099,7 +9518,21 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
     def _take_step(self, target: str | tuple, verb: str) -> str:
         """Undo (``verb`` "Undone") or redo ("Redone") the newest step of ``target``'s
         stack. Returns the status line that says so, or ``""`` when nothing moved, which
-        leaves the journal as it was."""
+        leaves the journal as it was.
+
+        A press that takes a table away says what went with it: ``EventHistory.forget``
+        drops that table's own steps, and a user who is not told looks for curation that no
+        longer exists."""
+        self._forgot_with_table = 0
+        said = self._take_step_itself(target, verb)
+        gone = self._forgot_with_table
+        self._forgot_with_table = 0
+        if said and gone:
+            said += (f" The {gone} step{'s' if gone != 1 else ''} taken on that table went "
+                     f"with it; the table comes back, its curation does not.")
+        return said
+
+    def _take_step_itself(self, target: str | tuple, verb: str) -> str:
         undo = verb == "Undone"
         scope = self._settings_scope_of(target)
         if scope is not None:
@@ -9197,20 +9630,45 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         settings = self._settings_history
 
         def table(back: bool) -> str:
-            move = self._history.undo if back else self._history.redo
-            return self._keeping_curation_place(lambda: move(key))
+            return self._run_table_move(key, undo=back)
 
-        label = self._history.undo_label(key) if undo else self._history.redo_label(key)
-        if undo:
-            if not table(True):
+        # The name comes from whichever stack holds this press's table half: the event stack
+        # for a re-run, the table's own existence scope for a first run.
+        label = (self._history.undo_label(key) if undo else self._history.redo_label(key))
+        if not label:
+            table_scope = _detection_table_scope(key)
+            label = (settings.undo_label(table_scope) if undo
+                     else settings.redo_label(table_scope))
+        # THE TABLE HAS TO BE THERE WHILE THE FORM'S STEPS MOVE, which decides the order of
+        # the two halves. A form only accepts a step while ITS table is the one on screen
+        # (`_write_form`), so each direction moves the table half on the side of the press
+        # where the table exists:
+        #
+        #   a re-run  undo: table back (the older run), then the settings -- and the re-seed
+        #                   that restore makes is adopted first, or SettingsHistory's leading
+        #                   checkpoint would record it as a step of its own and undo that
+        #                   phantom instead;
+        #             redo: the settings, then the table forward (it exists throughout);
+        #   a FIRST   undo: the settings back onto the form, THEN the table away -- taking it
+        #     run           away takes its form with it, and a step written after that lands
+        #                   in a draft nobody is looking at;
+        #             redo: the table back FIRST, then the settings -- until it is there the
+        #                   form those steps belong to is not on screen and the write is
+        #                   refused ("its event table is no longer on screen").
+        #
+        # Which comes to: the table half goes first unless this is a first run being undone.
+        birth = not (self._history.can_undo(key) if undo else self._history.can_redo(key))
+        table_first = not (undo and birth)
+        if table_first:
+            if not table(undo):
                 return ""
             settings.rebase(scope)
         moved = 0
         try:
             while moved < n and (settings.undo(scope) if undo else settings.redo(scope)):
                 moved += 1
-            if not undo and not table(False):
-                raise RuntimeError("the table could not be put back")
+            if not table_first and not table(undo):
+                raise RuntimeError("the table could not be taken away")
         except Exception as exc:               # noqa: BLE001 - a slot must never raise into Qt
             # What the failed write left on screen is adopted first, so putting the press
             # back does not record it as a step of its own.
@@ -9221,8 +9679,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                         settings.redo(scope)
                     else:
                         settings.undo(scope)
-                if undo:
-                    table(False)
+                if table_first:
+                    table(not undo)            # whichever direction it went, back again
                     settings.rebase(scope)
             except Exception:                  # noqa: BLE001 - said below either way
                 pass
@@ -9297,6 +9755,477 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if before.note != after.note:
             return "Edit calibration note"
         return "Change calibration"
+
+    # -- the project's saved figures ---------------------------------------------------------
+    def _adopt_saved_figures(self) -> None:
+        """Adopt the project's figure list as this scope's starting point, with no step.
+
+        A DOOR FOR THE OTHER HALVES OF THIS CLASS. ``main_window_figures`` and
+        ``main_window_surfaces`` hold methods of MainWindow, but they are separate modules and
+        ``test_main_window_is_the_only_gui_module_that_touches_the_history`` reads modules, not
+        classes: the recorders are reached from this file and nowhere else. Called wherever the
+        figure list moves for a reason that is not an edit -- a figure saved, a project closed.
+        """
+        self._settings_history.rebase(_SAVED_FIGURES_SCOPE)
+
+    def _checkpoint_saved_figures(self, deleted: int) -> None:
+        """Record a deletion of ``deleted`` saved figures as one step, named in the Analysis
+        Explorer's own terms. The other door described in :meth:`_adopt_saved_figures`."""
+        self._settings_history.checkpoint(
+            _SAVED_FIGURES_SCOPE,
+            label=f"Delete {deleted} saved figure{'s' if deleted != 1 else ''}")
+
+    @staticmethod
+    def _is_saved_figure(artifact) -> bool:
+        """``figure_library.figures``'s own predicate, which is the definition of what the
+        Analysis Explorer deletes (``_delete_saved_figures`` filters by exactly that list)."""
+        from ..core.figure_library import FIGURE_KIND, FIGURE_SCHEMA
+
+        return (artifact.kind == FIGURE_KIND and artifact.schema_version == FIGURE_SCHEMA
+                and isinstance(artifact.payload, dict))
+
+    def _live_saved_figures(self) -> list:
+        ws = getattr(self, "_analytical_workspace", None)
+        if ws is None or not hasattr(ws, "artifacts"):
+            return []
+        return [a for a in ws.artifacts if self._is_saved_figure(a)]
+
+    def _read_saved_figures(self, _scope: tuple):
+        """WHICH saved figures the project holds, in order -- not what is inside them.
+
+        A rename edits an artifact's payload in place, so it never changes this state and
+        never makes a step: a name can be retyped and a deleted figure cannot, and this scope
+        is for the loss that cannot be repaired by hand. ``None`` (not tracked) while there is
+        no analytical workspace to read, since a scope with no recording of its own is read
+        at any time and must not invent an empty project.
+        """
+        ws = getattr(self, "_analytical_workspace", None)
+        if ws is None or not hasattr(ws, "artifacts"):
+            return None
+        found = [(i, a) for i, a in enumerate(ws.artifacts) if self._is_saved_figure(a)]
+        # Every id ever seen here, which is what a step needs to know what it is unaware of
+        # (:class:`_SavedFiguresState`). Reading is the one moment that sees them all.
+        self._figures_seen.update(a.artifact_id for _i, a in found)
+        return _SavedFiguresState(tuple(a.artifact_id for _i, a in found),
+                                  tuple(a for _i, a in found),
+                                  frozenset(self._figures_seen),
+                                  tuple(i for i, _a in found))
+
+    def _write_saved_figures(self, _scope: tuple, state: _SavedFiguresState) -> None:
+        """Put the state's figures back where they sat, take out the ones it deleted, and
+        leave everything else exactly as it is -- a figure saved after the step was recorded
+        (``known``) and every artifact that is not a figure at all.
+        """
+        ws = self._analytical_workspace
+        wanted = list(state.figures)
+        wanted_ids = {a.artifact_id for a in wanted}
+        # Out go the figures this step deleted -- the ones it knew about and does not list.
+        # A figure it never knew about appeared after it and is not its business.
+        out = [a for a in ws.artifacts
+               if not (self._is_saved_figure(a) and a.artifact_id in state.known
+                       and a.artifact_id not in wanted_ids)]
+        live_ids = {a.artifact_id for a in out if self._is_saved_figure(a)}
+        positions = state.positions or tuple(range(len(wanted)))
+        # ...and back in go the missing ones, at the index each was read at, lowest first so
+        # that every insertion leaves the ones after it still landing where they belong. A
+        # project that has changed around them clamps to the end rather than refusing.
+        for index, artifact in sorted(zip(positions, wanted), key=lambda pair: pair[0]):
+            if artifact.artifact_id not in live_ids:
+                out.insert(min(index, len(out)), artifact)
+        if list(ws.artifacts) == out:
+            return
+        ws.artifacts[:] = out
+        self._figures_seen.update(a.artifact_id for a in wanted)
+        self._mark_dirty()
+        if self._analysis_explorer is not None:
+            self._analysis_explorer.refresh_figures()
+        if self._figure_library is not None:
+            self._figure_library.schedule_refresh()
+
+    @staticmethod
+    def _describe_saved_figures(_scope: tuple, before: _SavedFiguresState,
+                                after: _SavedFiguresState) -> str:
+        """The fallback name, for a change that arrived without one (``checkpoint_all``).
+        ``_delete_saved_figures`` names its own step, in the Explorer's words."""
+        gone = len(before.ids) - len(after.ids)
+        if gone > 0:
+            return f"Delete {gone} saved figure{'s' if gone != 1 else ''}"
+        if gone < 0:
+            return f"Save {-gone} figure{'s' if gone != -1 else ''}"
+        return "Reorder saved figures"
+
+    # -- every project source's name and colour -------------------------------------------
+    def _adopt_source_appearance(self) -> None:
+        """Take the project's source names and colours as the scope's starting point, with no
+        step: they ARRIVED (a project restore, a cleared session) rather than being edited."""
+        self._settings_history.rebase(_SOURCE_APPEARANCE_SCOPE)
+
+    def _checkpoint_source_appearance(self) -> None:
+        """Record an edit of a project source's name or colour as one step. Free when nothing
+        moved, which is why the File Manager's own view signal may call it too."""
+        self._settings_history.checkpoint(_SOURCE_APPEARANCE_SCOPE)
+
+    def _read_source_appearance(self, _scope: tuple) -> _SourceAppearanceState:
+        """Both registries, sorted so two reads of the same project compare equal. Never
+        ``None``: the registries exist for the life of the session, and a project-wide scope
+        can be read whether or not a recording is open."""
+        return _SourceAppearanceState(
+            tuple(sorted(self._session.source_labels.labels.items())),
+            tuple(sorted(self._session.colours.inks.items())))
+
+    def _write_source_appearance(self, _scope: tuple, state: _SourceAppearanceState) -> None:
+        """Move back only the SOURCES the step moved, one at a time through
+        ``Session.set_source_appearance``.
+
+        Per key, not by assignment, for two reasons. The session's own door is what pushes an
+        ink into the live layers and announces the change, so a trace drawn in the undone
+        colour is not left standing; and a source whose colour was chosen AFTER the step is
+        not in the step's difference, so it keeps what the user gave it.
+        """
+        want_labels = dict(state.labels)
+        want_inks = dict(state.inks)
+        live_labels = dict(self._session.source_labels.labels)
+        live_inks = dict(self._session.colours.inks)
+        for key in sorted(set(want_labels) | set(want_inks)
+                          | set(live_labels) | set(live_inks)):
+            was = (live_labels.get(key, ""), live_inks.get(key))
+            goal = (want_labels.get(key, ""), want_inks.get(key))
+            if was == goal:
+                continue
+            self._session.set_source_appearance(
+                key, label=goal[0], color=goal[1], reset_color=goal[1] is None)
+
+    @staticmethod
+    def _describe_source_appearance(_scope: tuple, before: _SourceAppearanceState,
+                                    after: _SourceAppearanceState) -> str:
+        """Name the one source that moved, and say which half of its appearance moved."""
+        was_labels, now_labels = dict(before.labels), dict(after.labels)
+        was_inks, now_inks = dict(before.inks), dict(after.inks)
+        moved = sorted(
+            {k for k in set(was_labels) | set(now_labels)
+             if was_labels.get(k, "") != now_labels.get(k, "")}
+            | {k for k in set(was_inks) | set(now_inks)
+               if was_inks.get(k) != now_inks.get(k)})
+        if len(moved) != 1:
+            return f"Change {len(moved)} source appearances" if moved else "Source appearance"
+        key = moved[0]
+        name = now_labels.get(key) or was_labels.get(key) or key
+        renamed = was_labels.get(key, "") != now_labels.get(key, "")
+        recoloured = was_inks.get(key) != now_inks.get(key)
+        if renamed and not recoloured:
+            if not now_labels.get(key, ""):
+                return f"Clear the name of \u201c{was_labels.get(key) or key}\u201d"
+            return f"Rename source \u201c{now_labels[key]}\u201d"
+        if recoloured and not renamed:
+            if now_inks.get(key) is None:
+                return f"Reset the colour of \u201c{name}\u201d"
+            return f"Recolour source \u201c{name}\u201d"
+        return f"Change the appearance of \u201c{name}\u201d"
+
+    # -- whether an event table exists (design §3.8, amended 2026-12-17) ------------------
+    def _adopt_detection_table(self, key) -> None:
+        """Take the table at ``key`` as it stands -- there or not there -- as its scope's
+        starting point, with no step. The door the other halves of this class call."""
+        self._tables_seen.add((key[0], int(key[1]), key[2]))
+        self._settings_history.rebase(_detection_table_scope(key))
+
+    def _checkpoint_detection_table(self, key, label: str | None = None) -> bool:
+        """Record that the table at ``key`` appeared or went, as one named step.
+
+        A TABLE THAT LANDS ENDS A PENDING REMOVAL. The scope compares one bool, so a re-run
+        over a table that is already there pushes nothing -- and an undone discard's "Redo
+        Discard the … table" stayed live behind it, aimed at the table that WAS there.
+        Pressed, it dropped the new table instead, and ``EventHistory.forget`` took that
+        table's own history with it, so the next Undo installed the older table and the fresh
+        one existed in no stack at all. A replay is not new work: while either stack is
+        applying, the branch is the press's own and stays."""
+        pushed = self._settings_history.checkpoint(
+            _detection_table_scope(key), label=label)
+        if (not pushed and self._session.results.get(*key) is not None
+                and not self._history.is_applying()
+                and not self._settings_history.is_applying()):
+            self._settings_history.clear_redo(_detection_table_scope(key))
+        return pushed
+
+    def _read_detection_table(self, scope: tuple):
+        """Whether ``scope``'s table exists, and the table if it does.
+
+        ``None`` -- not a state to return to -- for a recording that is not open, and for a
+        key this window has never seen a table at and was never told to expect one at. That
+        second refusal is what keeps a table's FIRST appearance silent for the tables nobody
+        asked about (the Manual table, an imported study, the reconciled table): their births
+        are commands of their own with their own undo stories, while the three detectors a RUN
+        produces are seeded as absent when the recording opens, so that a first run has a
+        state to return to (:data:`_RUNNABLE_DETECTION_MODULES`).
+        """
+        from ..analysis.events import EventSet
+
+        key = (scope[1], int(scope[2]), scope[3])
+        if not self._session.has_document(key[0]):
+            return None
+        res = self._session.results.get(*key)
+        if res is not None and isinstance(res.payload, EventSet):
+            self._tables_seen.add(key)
+            return _DetectionTableState(True, res)
+        if key in self._tables_seen:
+            return _DetectionTableState(False, None)
+        return None
+
+    def _write_detection_table(self, scope: tuple, state: _DetectionTableState) -> None:
+        """Put ``scope``'s table back, or take it away again.
+
+        THE INSTALL IS GUARDED BY WHAT IS THERE NOW. A press that would restore a table onto
+        a key that already holds one is dropped: a run has landed since (undo the discard,
+        run again, redo the discard, undo it once more), and the table the user has now is
+        never replaced by an older one the stack remembers. Installing goes through
+        ``Session.add_result``, the one door that announces, so every surface re-reads itself;
+        the removal has to fan out by hand, because ``ResultStore.drop`` announces nothing.
+        """
+        key = (scope[1], int(scope[2]), scope[3])
+        if not self._session.has_document(key[0]):
+            return
+        live = self._session.results.get(*key)
+        if state.present:
+            if live is None and state.table is not None:
+                # The channel shows the table that came back, not whichever other one
+                # it would fall to: the choice is recorded BEFORE the install, because
+                # ``resultsChanged`` is what re-reads it.
+                self._analysis_panel.apply_chosen_table(*key)
+                self._session.add_result(state.table)
+        elif live is not None:
+            self._session.results.drop(*key)
+            gone = self._history.forget(key)
+            self._after_table_discarded(key)
+            # The press's own sentence carries this, because the press reports LAST and a
+            # status line written here is overwritten by it. The discard DIALOG says it
+            # before the fact; an undone first run has no dialog, and the steps go just the
+            # same (:meth:`_take_step`).
+            if gone:
+                self._forgot_with_table = gone
+
+    @staticmethod
+    def _describe_detection_table(scope: tuple, before: _DetectionTableState,
+                                  after: _DetectionTableState) -> str:
+        """The step's name when the caller gave none: a table that appeared was a run (the
+        word ``EventHistory`` uses for a first one), and one that went was discarded."""
+        from ..core.sources import detector_name
+
+        name = detector_name(scope[3])
+        if before.present and not after.present:
+            return f"Discard the {name} table" if name else "Discard the event table"
+        return f"{name} detection" if name else "Detection"
+
+    def _after_table_discarded(self, key) -> None:
+        """Everything a dropped table has to tell the window, since the store tells it
+        nothing (``ResultStore.drop`` emits no signal, unlike ``Session.add_result``).
+
+        One method, called by the command AND by the redo of it, so the two can never come to
+        disagree about what a discard means.
+        """
+        self._analysis_panel.forget_table(*key)
+        self._sync_export_action()
+        self._refresh_surface_windows()
+        self._sync_analysis_surfaces()
+        # The pipeline strip, the calibration chip and the study-curation bar all read the
+        # table; left out, they went on describing the one the discard had just removed.
+        self._refresh_workflow_status()
+        self._sync_discard_table_action()
+        self._sync_undo_actions()
+        self._mark_dirty()
+
+    def _discard_table_question(self, key, events: int) -> str:
+        """What the confirmation asks. Kept apart from the modal so a test can read the
+        words without facing one."""
+        from ..core.sources import detector_name
+
+        from ..analysis.scoring import hand_made_mask
+
+        name = detector_name(key[2]) or "event"
+        df = self._session.results.get(*key).payload.df
+        at_stake = self._analysis_panel.hand_work_at_stake(df)
+        hand = []
+        if at_stake.get("n_hand_rejected"):
+            hand.append(f"{at_stake['n_hand_rejected']} rejected by hand")
+        if at_stake.get("n_added"):
+            hand.append(f"{at_stake['n_added']} added by hand")
+        if at_stake.get("n_notes"):
+            hand.append(f"{at_stake['n_notes']} carrying your own flag")
+        # THE ROWS THE USER DREW. ``hand_work_at_stake`` masks them out on purpose: it counts
+        # what a RE-RUN would destroy, and a re-run carries hand-made events over
+        # (``install_detection_result``). A discard carries nothing over, so the rows a person
+        # drew are exactly the work most at stake here, and the count that asks about a re-run
+        # could not see them.
+        try:
+            drawn = int(hand_made_mask(df).sum())
+        except Exception:                      # noqa: BLE001 - a prompt must never not appear
+            drawn = 0
+        if drawn:
+            hand.append(f"{drawn} you drew yourself")
+        held = ""
+        if hand:
+            spoken = hand[0] if len(hand) == 1 else ", ".join(hand[:-1]) + " and " + hand[-1]
+            held = f"\n\nIt holds work you did by hand: {spoken}."
+        return (
+            f"Discard the {name} table on this channel?\n\n"
+            f"Its {events} event{'s' if events != 1 else ''} leave the project, and so do "
+            f"the plots, figures and exports that read them."
+            f"{held}\n\nEdit \u25b8 Undo puts the table back, with the curation it "
+            f"carries. What the undo cannot bring back is this table's own undo history: "
+            f"the steps you took inside it go with it."
+        )
+
+    def _ask_to_discard_table(self, question: str) -> bool:
+        """Factory seam, kept tiny so GUI tests never need to face a modal dialog."""
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setWindowTitle("Discard this detection table")
+        box.setText(question)
+        discard = box.addButton("Discard", QtWidgets.QMessageBox.DestructiveRole)
+        box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(box.buttons()[-1])
+        box.exec()
+        return box.clickedButton() is discard
+
+    def _discard_detection_table(self) -> None:
+        """Throw away the event table on screen, undoably.
+
+        THE COMMAND THE APP HAD NO ANSWER FOR: until 2026-12-17 a table that should never
+        have been run could only be run over (a re-run leaves a table) or carried in the
+        project for ever. Switching away hides it; nothing removed it.
+        """
+        from ..core.sources import detector_name
+
+        key = self._undo_key()
+        res = None if key is None else self._session.results.get(*key)
+        if key is None or res is None:
+            self._sync_discard_table_action()
+            self.statusBar().showMessage(
+                "Select the event table to discard first.", 8000)
+            return
+        events = int(len(res.payload.df))
+        if not self._ask_to_discard_table(self._discard_table_question(key, events)):
+            return
+        # Commit what is pending FIRST, so curation the user has not yet paused over is a
+        # step of its own rather than part of the discard, and so the scope's starting point
+        # is the table as it actually stands at the moment it goes.
+        self._checkpoint_everything()
+        self._adopt_detection_table(key)
+        self._session.results.drop(*key)
+        self._history.forget(key)
+        self._after_table_discarded(key)
+        name = detector_name(key[2])
+        self._checkpoint_detection_table(
+            key, label=f"Discard the {name} table" if name else "Discard the event table")
+        self._sync_undo_actions()
+        self.statusBar().showMessage(
+            f"Discarded the {name} table ({events} event{'s' if events != 1 else ''}). "
+            f"Edit \u25b8 Undo puts it back.", 12000)
+
+    def _sync_discard_table_action(self) -> None:
+        """Offered for the table on screen, named by it, and refused with the reason."""
+        from ..core.sources import detector_name
+
+        key = self._undo_key()
+        res = None if key is None else self._session.results.get(*key)
+        self._act_discard_table.setEnabled(res is not None)
+        if res is not None:
+            detail = (f"\n\nThe {detector_name(key[2])} table on this channel: "
+                      f"{len(res.payload.df)} events.")
+        elif self._analysis_panel.current_target() is None:
+            detail = "\n\nOpen a recording and select its current channel first."
+        else:
+            detail = "\n\nThis channel has no event table to discard."
+        self._act_discard_table.setToolTip(self._discard_table_tooltip + detail)
+
+    # -- the user's saved libraries ------------------------------------------------------
+    def _detection_panel(self):
+        """The panel that owns both libraries, or None before it exists (a read may arrive
+        while the window is still being built, and a scope with no recording is read at any
+        time)."""
+        panel = getattr(self, "_analysis_panel", None)
+        return None if panel is None else panel.detection_panel
+
+    def _adopt_library(self, kind: str) -> None:
+        """Adopt ``kind``'s saved library as its scope's starting point, with no step.
+
+        A DOOR, as :meth:`_adopt_saved_figures` is: ``panels`` and ``main_window_project``
+        hold methods of this class in other modules, and the recorders are reached from this
+        file alone. Called where the library changes under the stack with no user write to
+        record: at build, and after ``_settings_history.clear()`` empties every scope on a
+        project open -- an unseen scope's next checkpoint is adopted in silence, and that
+        silence is the loss this feature exists to end. A WRITE is never adopted; every write
+        is a step (:meth:`_on_library_written`).
+        """
+        self._settings_history.rebase(_library_scope(kind))
+
+    def _checkpoint_library(self, kind: str, label: str) -> None:
+        """Record a write of ``kind``'s library as one step, named by the panel that made
+        it ("Delete protocol ‘mains’"). The other door of :meth:`_adopt_library`."""
+        self._settings_history.checkpoint(_library_scope(kind), label=label)
+
+    def _on_library_written(self, kind: str, label: str) -> None:
+        """``DetectionPanel.libraryWritten``: every write of a saved library is a step, named
+        for what it did.
+
+        No "adopt instead" branch, deliberately. A library is keyed by names the user retypes,
+        so a write that took nothing away still has to be a step: with saves adopted silently,
+        an undo of the deletion BELOW one would put the older chain on top of the one saved
+        since (:class:`_LibraryState` carries the reasoning). An empty label would be a
+        library quietly changing under the stack, so it is refused rather than adopted."""
+        if not label:
+            raise ValueError(f"libraryWritten({kind!r}) with no label: every write is a step")
+        self._checkpoint_library(kind, label)
+
+    def _read_library(self, scope: tuple):
+        """``kind``'s library as QSettings holds it.
+
+        Never ``None``: the libraries are readable from the moment the application exists
+        (they are the user's, not a recording's or a project's), so this scope is always
+        tracked. Read statically, because a read can arrive before the panel is built.
+        """
+        from .panels import DetectionPanel
+
+        return _LibraryState(DetectionPanel.library_store(scope[1]))
+
+    def _write_library(self, scope: tuple, state: _LibraryState) -> None:
+        """Make ``kind``'s library exactly what the step held, and re-list what shows it.
+
+        A WHOLE-LIBRARY WRITE, which is sound only because every write is a step
+        (:class:`_LibraryState`): the state on the far side of the press is the library as
+        it stood then, and nothing has reached the store since that the stack does not know
+        about. A write the stack did not see -- another window of this application sharing
+        the QSettings -- is committed as a step of its own by ``checkpoint_all`` before any
+        press is chosen, named by :meth:`_describe_library`.
+        """
+        from .panels import DetectionPanel
+
+        kind = scope[1]
+        if dict(state.entries) == DetectionPanel.library_store(kind):
+            return
+        panel = self._detection_panel()
+        if panel is None:
+            # Nothing on screen lists the library, so only the store needs putting right.
+            getattr(DetectionPanel, DetectionPanel._LIBRARIES[kind][1])(dict(state.entries))
+        else:
+            panel.set_library_store(kind, dict(state.entries))
+
+    @staticmethod
+    def _describe_library(scope: tuple, before: _LibraryState, after: _LibraryState) -> str:
+        """The fallback name, for a change that arrived without one -- another window of the
+        same application writing the shared store, which ``checkpoint_all`` then finds."""
+        gone = sorted(set(before.entries) - set(after.entries))
+        added = sorted(set(after.entries) - set(before.entries))
+        noun = "protocol" if scope[1] == "protocols" else "model preset"
+        if len(gone) == 1 and not added:
+            return f"Delete {noun} \u2018{gone[0]}\u2019"
+        if len(added) == 1 and not gone:
+            return f"Save {noun} \u2018{added[0]}\u2019"
+        changed = [name for name in set(before.entries) & set(after.entries)
+                   if before.entries[name] != after.entries[name]]
+        if len(changed) == 1 and not gone and not added:
+            return f"Overwrite {noun} \u2018{changed[0]}\u2019"
+        n = len(gone) + len(added) + len(changed)
+        return f"Change {n} saved {noun}{'s' if n != 1 else ''}"
 
     def _read_time_base(self, scope: tuple):
         """``{"declaration": ...}``, wrapped because ``None`` — the file's own time base —
@@ -9438,6 +10367,13 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._settings_history.rebase(("calibration", doc_id, info.index))
             self._settings_history.rebase(("acquisition", doc_id, info.index))
         self._settings_history.rebase(("time_base", doc_id))
+        # ...and every event table a RUN could put on this recording, as absent or as it
+        # stands. "No table" has to be a state the stack can return to BEFORE the run that
+        # ends it, or a first detection is adopted as a baseline and can never be undone --
+        # which is exactly what Edit ▸ Undo could not do until 2026-12-17.
+        for info in self._session.document(doc_id).meta.channels:
+            for module_id in _RUNNABLE_DETECTION_MODULES:
+                self._adopt_detection_table((doc_id, info.index, module_id))
 
     # -- each event table's form (design §3.2-3.6): the six signals the panel gives -----------
     def _form_scope(self) -> tuple | None:
@@ -9638,11 +10574,16 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
     def _break_behind_form_steps(self, key) -> None:
         """A table was born: if the journal ends in the steps of ITS form, put an
-        :data:`_UNDO_BREAK` behind them. Its first run is no undo step, so nothing else would
-        stop the NEXT run's press from taking those steps too (:meth:`_note_event_step`).
-        Another form's steps at the end need none, since a press takes only what stands right
-        before it and cannot reach past them, and a break behind them would stand between THEM
-        and the run they led to."""
+        :data:`_UNDO_BREAK` behind them. Another form's steps at the end need none, since a
+        press takes only what stands right before it and cannot reach past them, and a break
+        behind them would stand between THEM and the run they led to.
+
+        WHAT THE BREAK MEANS, since a first run became an undo step on 2026-12-17: "these
+        steps produced this table". ``_note_settings_step`` reads it when the birth step
+        arrives a moment later and folds the three into one run's press, consuming the break
+        -- nothing is left for a later run to reach past, which is what the break was for.
+        Where no birth step is recorded (a table no detector run made) it stays in the journal
+        and goes on being that barrier."""
         tail = self._settings_scope_of(self._undo_journal[-1]) if self._undo_journal else None
         if tail == ("form", *key):
             self._journal_undo((_UNDO_BREAK, tuple(key)))
