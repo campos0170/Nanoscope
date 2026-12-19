@@ -92,10 +92,10 @@ def test_a_mistyped_model_path_is_named_even_with_a_good_recording(tmp_path):
 
 def test_an_unquoted_path_with_spaces_is_refused_rather_than_silently_truncated(tmp_path):
     """The shell splits it; argv[2:] used to be discarded without a word."""
-    out = _run(tmp_path, "/Users/abrahamcampos/500", "pM", "Apo")
+    out = _run(tmp_path, "/nonexistent/500", "pM", "Apo")
 
     assert out.returncode == 2, out.stdout
-    missing = Path("/Users/abrahamcampos/500").expanduser()  # as the self-test prints it
+    missing = Path("/nonexistent/500").expanduser()  # as the self-test prints it
     assert f"the data file you passed does not exist: {missing}" in out.stdout
     assert "argument(s) after FILE.abf and MODEL.keras were ignored: ['Apo']" in out.stdout
     assert "has to be quoted" in out.stdout

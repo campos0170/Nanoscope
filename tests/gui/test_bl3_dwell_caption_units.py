@@ -57,7 +57,9 @@ def test_the_tree_under_test_is_the_real_one():
     """Same guard as the sibling honesty file: believe nothing before knowing where
     the package came from."""
     here = Path(nanoscope.__file__).resolve()
-    assert here.parent.parent == Path("/Users/abrahamcampos/Desktop/nanoscope").resolve(), here
+    expected = Path(os.environ.get(
+        "NANOSCOPE_EXPECT_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
+    assert here.parent.parent == expected, (here, expected)
 
 
 def _frame(n: int = 400, seed: int = 7) -> pd.DataFrame:

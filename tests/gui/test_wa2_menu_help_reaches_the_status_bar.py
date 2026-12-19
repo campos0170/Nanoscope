@@ -24,8 +24,8 @@ plugin that puts the wave-A behaviour back at runtime (it makes
 ``MainWindow._install_menu_hover_help`` a no-op, which is exactly the state the skeptic
 measured)::
 
-    cd /Users/abrahamcampos/Desktop/nanoscope && QT_QPA_PLATFORM=offscreen \\
-      PYTHONPATH=<scratch> /opt/anaconda3/bin/python3 -m pytest \\
+    cd <repo root> && QT_QPA_PLATFORM=offscreen \\
+      PYTHONPATH=<scratch> python3 -m pytest \\
       tests/gui/test_wa2_menu_help_reaches_the_status_bar.py -q -p wa2_menu_help_prefix_plugin
 
 Every test in this file fails there and passes against the tree.

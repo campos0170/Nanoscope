@@ -47,7 +47,9 @@ def test_the_tree_under_test_is_the_real_one():
     """pytest's rootdir insertion has twice swapped the tree under a revert run on this
     project. Assert where the package came from before believing anything else here."""
     here = Path(nanoscope.__file__).resolve()
-    assert here.parent.parent == Path("/Users/abrahamcampos/Desktop/nanoscope").resolve(), here
+    expected = Path(os.environ.get(
+        "NANOSCOPE_EXPECT_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
+    assert here.parent.parent == expected, (here, expected)
 
 
 # ================================================================================================

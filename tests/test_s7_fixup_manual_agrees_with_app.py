@@ -18,8 +18,8 @@ against the widget. After the fix batch two of them could not be (fix-up defect 
 
 Both are new tonight: the pre-sweep-7 tree's manual agreed with the pre-sweep-7 tree's app (its
 tooltip said "about a fifth of a second" and its status line always said "1-9 to label"), so the
-snapshot at /Users/abrahamcampos/Desktop/nanoscope-reports/pre-sweep7-fixes-2026-09-01 is not the
-oracle here -- the app is. These tests therefore READ THE APP FIRST, exactly the way
+pre-sweep-7 snapshot under ``nanoscope-reports`` is not the oracle here -- the app is. These
+tests therefore READ THE APP FIRST, exactly the way
 ``tests/test_s7_fixup_user_guide_agrees_with_app.py`` and
 ``tests/test_docs_merge_and_format_agree_with_app.py`` do, and check the manual against what the
 widgets actually say. A doc test that hard-codes the sentence it is checking rots in step with
