@@ -303,9 +303,15 @@ The illustrated manual was not rebuilt, at the owner's word on 2026-11-12: it is
   compared two identical readers, so none was run.
 - The full test suite: not re-run (see **Tests**). What ran covered the changed modules and the
   areas around them; the rest rests on 49.45.53's full run and on unchanged source.
-- The 63 test files that pin `NANOSCOPE_EXPECT_ROOT` to the maintainer's own path still do. The
-  three fixed in `2681004` pass **in this checkout**; they would still fail from a clean clone, for
-  the path reason rather than the bugs. Nothing in this release changes that.
+- The 63 test files that name the maintainer's own path still do, as of this release. The three
+  fixed in `2681004` pass **in this checkout**; they would still fail from a clean clone, for the
+  path reason rather than the bugs. Nothing in this release changes that. (Two corrections,
+  2026-12-18, after this release: "the 63 test files that pin `NANOSCOPE_EXPECT_ROOT`" was loose
+  — only 11 files use that variable; 63 was the count of files containing the bare path string.
+  And the claim no longer holds on `codex/beta-sweep-fixes`: eight of the 63 named the path for a
+  reason unrelated to the maintainer's data and were converted to derive the root from the test
+  file's own location, the three fit/pane files among them. The count is now 55, and those three
+  were measured passing from a tree copied outside the home directory.)
 - Nobody has clicked any of this in the application on screen. The undo steps, the new
   **Discard this detection table…** command, the **Undo delete** buttons and the Plots window's
   fitted families were exercised headlessly, through tests and the bundle self-test only.
@@ -319,6 +325,9 @@ The illustrated manual was not rebuilt, at the owner's word on 2026-11-12: it is
   directory and build record were read over HTTP.
 - The SanDisk update kits: not touched. They still carry 49.45.53.
 - Notarization: not done (ad-hoc signature only; users click Open Anyway).
-- The general `CI` workflow on GitHub: it still has never started a job, because its file is
-  invalid, so the red mark it leaves on this commit says nothing about the code. The Windows
-  workflow is a separate file and does run.
+- The general `CI` workflow on GitHub: it still has never started a job, so the red mark it
+  leaves on this commit says nothing about the code. The Windows workflow is a separate file
+  and does run. (Corrected 2026-12-18: this entry first said the file is invalid. It is not —
+  `.github/workflows/ci.yml` parses as valid YAML with three well-formed jobs, no duplicate
+  keys, no tabs and no BOM. Why GitHub never starts it has not been established from the file;
+  it needs to be read off GitHub's own workflow-validation message.)
