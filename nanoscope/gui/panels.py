@@ -6876,7 +6876,7 @@ class StatsPanel(QWidget):
     #: on a channel whose file declared no units -- the PSD window, the I-V window and
     #: the Calibration panel all say "units unknown" there, and this one used to print
     #: "median depth (pA) 0.07274" on the same recording, in the same session, whose own
-    #: loader note says the magnitudes suggest nA (FE-04). And the four medians below the
+    #: loader note says the magnitudes suggest nA (FE-04). And the medians below the
     #: rate are taken over the ACCEPTED rows, like the rate above them and like
     #: :attr:`EventSet.accepted` ("what figures and fits should use"), so the Summary
     #: cannot present "n accepted 85" directly above a median of 115 rows (FE-02).
@@ -6888,6 +6888,8 @@ class StatsPanel(QWidget):
         ("median depth ({units}, accepted)", "median_depth_pA"),
         ("median dI/I0 (accepted)", "median_frac_depth"),
         ("open pore (median stamped, {units}, accepted)", "median_baseline_pA"),
+        ("median SNR (accepted)", "median_snr"),
+        ("noise RMS ({units}, whole recording)", "noise_rms_pA"),
         ("baseline window", "baseline_window"),
         ("baseline fingerprint", "baseline_fingerprint"),
         ("n filter-limited", "n_filter_limited"),
@@ -6908,7 +6910,7 @@ class StatsPanel(QWidget):
             "the rows it counted, so this one does, in its own label."),
         "median_dwell_us": (
             "Median of the event table's dwell_s over the ACCEPTED rows of this "
-            "detection — the same rows the three medians below it are taken over, and "
+            "detection — the same rows the medians below it are taken over, and "
             "the same rows the rate above it counts."),
         "median_depth_pA": (
             "Median of the event table's depth_pA over the ACCEPTED rows of this "
@@ -6938,6 +6940,32 @@ class StatsPanel(QWidget):
             "estimator. On the owner's apoferritin recordings the two differ by up to "
             "5.1% (−49.13 vs −51.78 pA at −700 mV). Quote this one beside a depth "
             "from this table; quote that one beside a conductance."),
+        "median_snr": (
+            "Median of the event table's snr over the ACCEPTED rows of this detection — "
+            "the same rows as the medians above it.\n\n"
+            "snr = depth_pA / noise RMS: a depth measured against the noise of the "
+            "recording, not the score an event was detected at.\n\n"
+            "In a Reconciled table each row keeps the noise RMS of the table it came "
+            "from."),
+        "noise_rms_pA": (
+            "The noise RMS this table's snr column is divided by, stored with the "
+            "detection: 1.4826 × the median absolute deviation of the trace the detection "
+            "measured its depths on, after that run's baseline is subtracted, taken over "
+            "the whole recording. Re-measure depths keeps this figure, so after a "
+            "re-measure it is the noise about the earlier baseline, not about the one the "
+            "rows below name.\n\n"
+            "It belongs to the detection, so accepting or rejecting events does not "
+            "change it. It is NOT the Noise spectrum page's Total RMS noise, which "
+            "integrates a spectrum; and when detection used a High-pass or local noise "
+            "thresholds, it can differ from the noise those thresholds were set from.\n\n"
+            "Instead of a number this row can read 'per source table' (a Reconciled "
+            "table stores no figure of its own: each row keeps its source table's), 'not "
+            "recorded' (the table carries no usable figure) or 'varies between rows' "
+            "(some rows were divided by a different number).\n\n"
+            "The unit in the row label is the channel's own, and reads 'units unknown' "
+            "when neither the file nor Calibration has declared one. If Schmitt or CUSUM ran "
+            "with Normalize on (Preprocess), the figure is in the normalized scale, not "
+            "in that unit."),
         "baseline_window": (
             "The open-pore estimator's window pair (rough / base) this detection was "
             "measured under, from its provenance."),

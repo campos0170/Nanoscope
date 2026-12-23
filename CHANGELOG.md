@@ -7,6 +7,15 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Added
 
+- **The Summary tab shows the signal-to-noise ratio of a detection.** Two rows under the open-pore
+  row: **median SNR (accepted)**, the median of the event table's `snr` column over the accepted
+  events, and **noise RMS**, the figure that column is divided by. The median follows your accept
+  and reject marks; the noise RMS is stored with the detection and does not move when you curate.
+  Instead of a number the row can read *per source table* (a Reconciled table stores no noise RMS
+  of its own; each row keeps its source table's), *not recorded* (the table carries no usable
+  figure) or *varies between rows* (some rows were divided by a different number). The event
+  table, the exports and the project file are unchanged.
+
 - **A detection you did not mean to run can be taken back, and a table you no longer want can be
   thrown away.** A FIRST detection is now one ⌘Z (*Undo Schmitt detection*), where before it was the
   baseline the undo stack measured everything else against: "I ran Trigger and changed my mind" had

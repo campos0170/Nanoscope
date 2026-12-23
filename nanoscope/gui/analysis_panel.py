@@ -766,6 +766,53 @@ def _baseline_summary_rows(provenance: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+#: What the noise row reads when the table has no one figure to show.
+_NOISE_PER_SOURCE = "per source table"
+_NOISE_NOT_RECORDED = "not recorded"
+_NOISE_VARIES = "varies between rows"
+#: How far ``snr * noise`` may miss ``depth_pA``, relative to the larger of the depth and the
+#: noise, before a row counts as divided by another figure. A float32 round trip stays inside.
+_NOISE_MATCH_RTOL = 1e-6
+
+
+def _snr_summary_rows(df: pd.DataFrame,
+                      provenance: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The median SNR of the accepted rows, and the noise figure ``snr`` is divided by.
+
+    ``median_snr`` is ``None`` with no accepted row, and NaN when no accepted row has a
+    finite ``snr``. ``noise_rms_pA`` is the detection's figure, or a text where there is
+    none to show. Every row is checked against the figure, accepted or not, so curation
+    cannot change it. Never raises on the provenance: it runs while a table is being shown.
+    """
+    snr = df["snr"].to_numpy(dtype=float)
+    accepted = df["accepted"].to_numpy(dtype=bool)
+    median = None
+    if accepted.any():
+        kept = snr[accepted & np.isfinite(snr)]
+        median = float(np.median(kept)) if kept.size else float("nan")
+    rows: dict[str, Any] = {"median_snr": median, "noise_rms_pA": _NOISE_NOT_RECORDED}
+
+    prov = provenance if isinstance(provenance, Mapping) else {}
+    if "reconciliation" in prov:
+        rows["noise_rms_pA"] = _NOISE_PER_SOURCE
+        return rows
+    try:
+        noise = float(prov.get("noise_rms_pA"))
+    except (TypeError, ValueError, OverflowError):
+        return rows
+    if not (np.isfinite(noise) and noise > 0):
+        return rows
+
+    depth = df["depth_pA"].to_numpy(dtype=float)
+    checked = np.isfinite(depth) & np.isfinite(snr)
+    depth, checked_snr = depth[checked], snr[checked]
+    with np.errstate(over="ignore"):   # a huge figure overflows into a mismatch, not a warning
+        miss = np.abs(checked_snr * noise - depth)
+    varies = (miss > _NOISE_MATCH_RTOL * np.maximum(np.abs(depth), noise)).any()
+    rows["noise_rms_pA"] = _NOISE_VARIES if varies else noise
+    return rows
+
+
 def _scroll_wrap(widget: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
     """Put ``widget`` inside a resizable :class:`QScrollArea` that imposes NO width floor.
 
@@ -6359,6 +6406,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         # sidecar already carries the fingerprint for exactly this reason; the surface
         # the user actually reads did not.
         summary.update(_baseline_summary_rows(events.provenance or {}))
+        # The median SNR moves with curation; the noise it divides by belongs to the run.
+        summary.update(_snr_summary_rows(df, events.provenance))
         # ...and in WHAT UNIT. The amplitude rows used to be captioned "(pA)" no matter
         # what channel produced them — on an HDF5 whose loader note reads "Units are not
         # declared in this file. Magnitudes suggest nA" the Summary asserted picoamps

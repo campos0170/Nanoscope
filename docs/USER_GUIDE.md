@@ -1434,7 +1434,10 @@ greyed with an honest reason (e.g. a legacy TDMS file has no rate → dwell woul
 | **Polarity** | **Override**: auto / events down (−1) / events up (+1), the direction on the trace as drawn; whether that is a blockade or an enhancement depends on the sign of the open-pore current (on a negative baseline a blockade goes up). Beside it, a **Found in data** line reports what the last detection actually found — *blockade (down): 18 down / 0 up (confidence 1.00, measured)*, or *not yet measured* on a recording nothing has been run on. A forced direction that goes against a direction the detector measures decisively is called out in the Summary's advisories, in one sentence that names the Override. | Leave on auto; read the **Found in data** line before overriding it. A wrong override does not raise an error, it simply detects almost nothing. |
 
 After a run the **Summary** shows counts and rates, the event table fills, and events appear as a
-single batched **span overlay** on the current pane.
+single batched **span overlay** on the current pane. The Summary also gives the **median SNR** of
+the accepted events and the **noise RMS** that the table's SNR column is divided by: the median
+moves when you accept or reject events, the noise RMS belongs to the detection and does not. A
+Reconciled table stores no noise RMS of its own, so that row reads *per source table*.
 
 **Detect ●** means the form differs from the run that made the Schmitt or CUSUM table on screen
 (the same verdict as the table's **⚠ Settings changed** / **⚠ Chain changed** chip); Detect runs
@@ -2015,7 +2018,7 @@ Each detected event is characterized into a row of the event table. Key columns:
 | `frac_depth` | `depth / |baseline|`, i.e. ΔI/I₀. **Values above 1 are a real message, not a scaling error** — see below. |
 | `ecd_pA_s` | Equivalent charge deficit (integral of the deviation). |
 | `max_dev_pA` | Peak deviation (honest for spikes; *not* used as the depth). |
-| `snr` | `depth / noise RMS`. |
+| `snr` | `depth / noise RMS`. The Summary shows its median over the accepted events, and the noise RMS itself. |
 | `rise_s`, `fall_s` | 10–90 % entry / 90–10 % exit times. |
 | `n_levels` | Resolved sub-states (1 = simple square event). |
 | `filter_limited` | The event is within ~2× the filter rise time — its depth is attenuated and dwell biased long. |

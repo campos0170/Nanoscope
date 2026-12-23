@@ -132,7 +132,8 @@ def test_the_medians_move_when_the_curator_rejects_events(win, tmp_path):
     """The defect exactly: reject the deepest rows and the depth median must follow."""
     _open_and_detect(win, tmp_path)
     before = {k: _value(win, k) for k in ("median_dwell_us", "median_depth_pA",
-                                          "median_frac_depth", "median_baseline_pA")}
+                                          "median_frac_depth", "median_baseline_pA",
+                                          "median_snr")}
     n_before = _value(win, "n_accepted")
     _reject_deepest(win, 4)
     after = {k: _value(win, k) for k in before}
@@ -154,6 +155,9 @@ def test_the_medians_move_when_the_curator_rejects_events(win, tmp_path):
         float(np.nanmedian(adf["baseline_pA"].to_numpy())), rel=1e-3)
     assert float(after["median_frac_depth"].split()[0]) == pytest.approx(
         float(np.nanmedian(adf["frac_depth"].to_numpy())), rel=1e-3)
+    assert after["median_snr"] != before["median_snr"]
+    assert float(after["median_snr"]) == pytest.approx(
+        float(np.median(adf["snr"].to_numpy())), rel=1e-3)
 
 
 def test_no_median_is_ever_taken_over_a_rejected_row(win, tmp_path):
@@ -166,6 +170,9 @@ def test_no_median_is_ever_taken_over_a_rejected_row(win, tmp_path):
     shown = float(_value(win, "median_depth_pA"))
     assert shown == pytest.approx(float(np.nanmedian(adf["depth_pA"].to_numpy())), rel=1e-3)
     assert shown != pytest.approx(float(np.nanmedian(df["depth_pA"].to_numpy())), rel=1e-6)
+    snr = float(_value(win, "median_snr"))
+    assert snr == pytest.approx(float(np.median(adf["snr"].to_numpy())), rel=1e-3)
+    assert snr != pytest.approx(float(np.median(df["snr"].to_numpy())), rel=1e-3)
 
 
 def test_every_median_row_names_the_rows_it_counted(win, tmp_path):
@@ -173,7 +180,7 @@ def test_every_median_row_names_the_rows_it_counted(win, tmp_path):
     followed and the four medians beneath it did not."""
     _open_and_detect(win, tmp_path)
     for key in ("median_dwell_us", "median_depth_pA", "median_frac_depth",
-                "median_baseline_pA"):
+                "median_baseline_pA", "median_snr"):
         assert "accepted" in _label(win, key), (key, _label(win, key))
     # ...and the row that is deliberately over ALL rows still says nothing about
     # acceptance, because it counts every detected row.
@@ -207,7 +214,7 @@ def test_rejecting_every_row_leaves_no_median_rather_than_a_median_of_nothing(wi
     _reject_deepest(win, len(df))
     assert _value(win, "n_accepted") == "0"
     for key in ("median_dwell_us", "median_depth_pA", "median_frac_depth",
-                "median_baseline_pA"):
+                "median_baseline_pA", "median_snr"):
         assert _value(win, key) == "—", (key, _value(win, key))
 
 
@@ -229,6 +236,7 @@ def test_a_pA_channel_is_captioned_pA(win, tmp_path):
     _open_and_detect(win, tmp_path, units="pA")
     assert _label(win, "median_depth_pA") == "median depth (pA, accepted)"
     assert _label(win, "median_baseline_pA") == "open pore (median stamped, pA, accepted)"
+    assert _label(win, "noise_rms_pA") == "noise RMS (pA, whole recording)"
 
 
 def test_an_undeclared_channel_is_not_captioned_pA(win, tmp_path):
@@ -239,6 +247,8 @@ def test_an_undeclared_channel_is_not_captioned_pA(win, tmp_path):
     assert "units unknown" in _label(win, "median_baseline_pA")
     assert "(pA" not in _label(win, "median_depth_pA")
     assert "(pA" not in _label(win, "median_baseline_pA")
+    assert "units unknown" in _label(win, "noise_rms_pA")
+    assert "(pA" not in _label(win, "noise_rms_pA")
     # The rows are on screen as the widget's own header text, not merely in a template.
     labels = list(_rows(win))
     assert any("units unknown" in lbl for lbl in labels), labels
@@ -250,13 +260,16 @@ def test_declaring_the_units_in_calibration_re_captions_the_summary(win, tmp_pat
     once, instead of asserting pA until the next detection."""
     doc_id = _open_and_detect(win, tmp_path, units="")
     before = _value(win, "median_depth_pA")
+    noise_before = _value(win, "noise_rms_pA")
     win._session.set_calibration(doc_id, 0,
                                  ChannelCalibration(gain=1.0, offset=0.0, target_units="nA"),
                                  write_sidecar=False)
     assert _label(win, "median_depth_pA") == "median depth (nA, accepted)"
     assert _label(win, "median_baseline_pA") == "open pore (median stamped, nA, accepted)"
+    assert _label(win, "noise_rms_pA") == "noise RMS (nA, whole recording)"
     assert _value(win, "median_depth_pA") == before, (
         "a label edit must not change the numbers")
+    assert _value(win, "noise_rms_pA") == noise_before
 
 
 def test_a_gain_edit_does_not_re_caption_numbers_measured_under_the_old_gain(win, tmp_path):
@@ -266,12 +279,15 @@ def test_a_gain_edit_does_not_re_caption_numbers_measured_under_the_old_gain(win
     until a re-run re-measures them."""
     doc_id = _open_and_detect(win, tmp_path, units="pA")
     shown = _value(win, "median_depth_pA")
+    noise = _value(win, "noise_rms_pA")
     win._session.set_calibration(doc_id, 0,
                                  ChannelCalibration(gain=2.0, offset=0.0, target_units="nA"),
                                  write_sidecar=False)
     assert _label(win, "median_depth_pA") == "median depth (pA, accepted)", (
         "the caption was rewritten under a gain the numbers were never measured under")
     assert _value(win, "median_depth_pA") == shown
+    assert _label(win, "noise_rms_pA") == "noise RMS (pA, whole recording)"
+    assert _value(win, "noise_rms_pA") == noise
     banner = win._analysis_panel._stale
     # isHidden(), not isVisibleTo(panel): the stale line lives in the Results dock now, so the
     # panel is not its ancestor and isVisibleTo would depend on the window being shown.
@@ -290,6 +306,8 @@ def test_repointing_to_another_recording_does_not_carry_the_units_across(win, tm
     win._on_selection(other, 0)
     assert "units unknown" in _label(win, "median_depth_pA"), _label(win, "median_depth_pA")
     assert _value(win, "median_depth_pA") == "—"
+    assert "units unknown" in _label(win, "noise_rms_pA")
+    assert _value(win, "noise_rms_pA") == "—"
 
 
 def test_the_row_tooltip_explains_both_the_rows_and_the_unit(win, tmp_path):
