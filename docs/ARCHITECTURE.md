@@ -803,6 +803,13 @@ measurements) is what we keep. A **segment** is likewise a derived recording, st
 `(segment_uid, parent_key, i0, i1, name, t0_abs_s)` and re-derived from its parent on load rather
 than saved as signal.
 
+A stored path that no longer exists is looked for beside the project by `core/project_relocation.py`,
+which `MainWindow._open_project` runs between the read and the restore (not for a recovery checkpoint,
+which has no folder of the user's). It accepts a file on the stored fingerprint, never on its name,
+and then re-keys the whole `ProjectState`, because the path is the persistent key everything below is
+filed under. **A new record or workspace field that holds a path needs a place in
+`rekey_project`** (workspace payloads and `extra` are walked generically and need nothing).
+
 Three decisions in it are load-bearing:
 
 - **Records are keyed by the PERSISTENT key, never by `doc_id`.** The `doc_id` field inside

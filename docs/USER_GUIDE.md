@@ -4274,6 +4274,16 @@ digest), and on reopen a mismatch raises a banner naming what differs and **how 
 events now lie past the end of the recording**. The project still opens; nothing is thrown away.
 Re-detect on the new file, or point the project at the original.
 
+**A project finds its recordings beside itself.** The paths a project stores are the ones on the
+computer that saved it, so they lead nowhere once the project is sent to a colleague or its folder is
+moved. Keep the project and its recordings in one folder and that no longer matters: a recording
+missing from its stored path is looked for next to the project file, and in a subfolder with the name
+it had before (`data/run1.abf`). A file there is used only when its size and content digest are the
+ones the project recorded. The banner names what was found; save the project to record where the
+files are now. A file with the right name and other contents is not used, and the banner says why;
+nor is any file when the project carries no such record (one saved by an older build), because there
+is nothing to check it against. To hand someone a project, send the folder.
+
 **A damaged project file is refused as damaged, with the fix named.** A `.nanoscope` that begins
 like a project but is cut off (an interrupted copy or sync) is refused as *"damaged or truncated…
 Restore it from a backup, or copy the original again"*; corruption caught mid-read fails the
@@ -4373,7 +4383,7 @@ files are kept; open them with the newer build. Discard at the close question (o
 after a recovery also moves the checkpoints to Discarded for 7 days. If a recording of a recovered
 or reopened project is missing, or is found but cannot be read, the banner says its event tables
 were kept, with their row counts, and that they will be saved with the project; put the file back
-at the same path and reopen to see them.
+at the same path (or, for a project, beside the project file: §11a) and reopen to see them.
 
 NanoScope retains two complete generations. If the newest file was interrupted or damaged, the app
 validates it and offers the preceding good generation instead. A successful project save removes

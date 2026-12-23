@@ -1279,6 +1279,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._loaded_source_fingerprints: dict[str, Any] = {}
         self._restore_sources: dict[str, Any] = {}     # path -> saved SourceFingerprint | None
         self._restore_notes: list[str] = []            # ready-written sentences for the banner
+        #: What :meth:`_open_project` found beside the project, said by the restore it starts.
+        self._restore_location_notes: list[str] = []
         self._restore_channel_moved: list[str] = []    # records re-attached by channel identity
         self._restore_channel_lost: list[str] = []     # ...and ones whose channel is gone
         #: Recordings whose records were re-attached by FILE identity because the project's
@@ -8291,9 +8293,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
             if gone:
                 names = ", ".join(Path(p).name for p in gone)
+                # A recovery checkpoint has no folder of the user's to put a file in.
+                where = ("back at the same path" if recovery_restore
+                         else "beside the project file, or back at the same path,")
                 notes.append(
                     f"{len(gone)} source file(s) could not be found: {names}. {held(gone)}; "
-                    f"put the file(s) back at the same path and reopen to see them.")
+                    f"put the file(s) {where} and reopen to see them.")
             if refused:
                 notes.append(
                     f"{len(refused)} source file(s) were found but could not be read. "

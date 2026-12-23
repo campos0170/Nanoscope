@@ -7,6 +7,15 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Added
 
+- **A project opens with its recordings wherever the folder ends up.** A project stores each
+  recording's full path, so one sent to a colleague, or whose folder was moved, opened empty although
+  the recordings sat next to it. A recording missing from its stored path is now looked for beside the
+  project file, and in a subfolder of the name it had. It is used only when its size and content
+  digest are the ones the project recorded; a namesake with other contents is named in the banner and
+  not used. Calibrations, event tables, hand measurements, colours and saved figures all follow, and a
+  saved figure's *Current* / *Outdated* status does not change because a folder moved. The project
+  file itself changes only when you save it.
+
 - **The Summary tab shows the signal-to-noise ratio of a detection.** Two rows under the open-pore
   row: **median SNR (accepted)**, the median of the event table's `snr` column over the accepted
   events, and **noise RMS**, the figure that column is divided by. The median follows your accept

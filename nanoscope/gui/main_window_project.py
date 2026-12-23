@@ -821,7 +821,13 @@ class _ProjectMixin:
         # The opened project is clean by definition; clear now (before the async restore,
         # whose own mutations are guarded) so the title never flashes a stale marker.
         self._mark_clean()
-        self._begin_restore(state)
+        # A project that travelled with its recordings (a colleague's folder, a moved one)
+        # holds paths that lead nowhere here. HERE and not in _begin_restore, because only an
+        # opened project has a folder: a recovery checkpoint lives in the app's private one.
+        from ..core.project_relocation import locate_recordings_beside
+        located = locate_recordings_beside(state, path)
+        self._restore_location_notes = located.notes()
+        self._begin_restore(located.state)
 
     def _offer_to_save_unsaved_work(self) -> bool:
         """Guard an action that will DISCARD the current session (today: Open Project).
@@ -995,8 +1001,11 @@ class _ProjectMixin:
         self._restore_bad_calibrations = []
         from ..core.acquisition_state import prepare_acquisition_workspace
         from ..core.sample_rate_state import prepare_sample_rate_workspace
-        self._restore_notes = [f"A saved figure remains unsupported and was preserved: {failure.reason}"
-                               for failure in migrated.failures]
+        self._restore_notes = self._restore_location_notes
+        self._restore_location_notes = []
+        self._restore_notes.extend(
+            f"A saved figure remains unsupported and was preserved: {failure.reason}"
+            for failure in migrated.failures)
         self._restore_notes.extend(prepare_acquisition_workspace(self._analytical_workspace.extra))
         self._restore_notes.extend(prepare_sample_rate_workspace(self._analytical_workspace.extra))
         # The project's copies of plot presets and templates: added to this computer where it
@@ -1022,7 +1031,9 @@ class _ProjectMixin:
         to_open: list[str] = []
         for d in state.documents:
             p = Path(d.path)
-            if not p.exists():
+            # os.path.exists, not Path.exists: the latter RAISES when a parent folder may not
+            # be searched, which is what another account's Desktop on this same Mac is.
+            if not os.path.exists(p):
                 self._restore_missing.append(d.path)
                 continue
             rng = SampleRange(d.loaded_range[0], d.loaded_range[1]) if d.loaded_range else None
