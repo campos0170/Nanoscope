@@ -707,7 +707,19 @@ class _DetectionTableState:
     (``core/history.py``: MAX_BYTES), with none of the byte accounting that keeps the event
     stack bounded; and the curation a user does after the run is then still on the table the
     undo brings back, where a copy taken at the last adopt would quietly lose it.
+
+    SHARED IS NOT THE SAME AS CURRENT, which is what ``reread_when_left`` is for. The session
+    does not keep one ``AnalysisResult`` per table for good: ``EventHistory`` installs a new
+    one at every undo or redo of a curation, and a re-run replaces it. A step pushed when
+    the table landed went on holding the object that landed, so Redo of an undone first run
+    put that one back as it was last written to — detect, reject an event, undo, undo, redo,
+    and the rejection the user had undone was back with nothing left to undo it. With the
+    flag set, ``SettingsHistory`` reads the end a press leaves as it leaves it
+    (``_as_left``), so a press that takes the table away keeps the table it took.
     """
+
+    #: Not a field (no annotation): read off the state by ``SettingsHistory._as_left``.
+    reread_when_left = True
 
     present: bool = False
     table: Any = field(default=None, compare=False)
@@ -9322,7 +9334,14 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         stack was intact the whole time — under the same recording and channel, keyed by
         the other detector — and nothing pointed at it. A table's FORM steps are counted
         there with its curation: they too are one table switch away, and "nothing on this
-        recording" would be false about them."""
+        recording" would be false about them.
+
+        Since 2026-12-17 that run is itself a step, so an ML table made in this session
+        offers its own run first and the label is no longer what it shows; the curation on
+        the other table waits behind that step as it always did. The label is now reached
+        over a table that holds nothing of its own, such as one that came with the project
+        or one no detector run made (an imported study table, the Manual table, a reconciled
+        one)."""
         key = self._undo_key()
         siblings = dict(self._history.siblings_with_history(key))
         settings = self._settings_history
@@ -9521,15 +9540,20 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         leaves the journal as it was.
 
         A press that takes a table away says what went with it: ``EventHistory.forget``
-        drops that table's own steps, and a user who is not told looks for curation that no
-        longer exists."""
+        drops that table's own steps, and a user who is not told looks for an Undo or a Redo
+        that no longer exists. THE STEPS are what does not come back, whichever way they
+        pointed: the opposite press returns the table as this one took it
+        (``SettingsHistory._as_left``) — with the curation a redone Discard found on it,
+        without the curation that had been undone before a first run was — and in neither
+        case can that curation be undone or redone any more."""
         self._forgot_with_table = 0
         said = self._take_step_itself(target, verb)
         gone = self._forgot_with_table
         self._forgot_with_table = 0
         if said and gone:
             said += (f" The {gone} step{'s' if gone != 1 else ''} taken on that table went "
-                     f"with it; the table comes back, its curation does not.")
+                     f"with it; the table comes back, "
+                     f"{'those steps do' if gone != 1 else 'that step does'} not.")
         return said
 
     def _take_step_itself(self, target: str | tuple, verb: str) -> str:

@@ -1825,6 +1825,10 @@ class _SettingsStep:
     redo writes ``after``, and a redo re-applies exactly the change its label names.
     ``eq=False`` for :class:`_Entry`'s reason: steps are identities, and two equal changes
     are two steps.
+
+    A state that is not a value all the way through — it carries, by reference, something its
+    comparison leaves out — can ask to be read again as a press leaves it:
+    :meth:`SettingsHistory._as_left`.
     """
 
     before: Any
@@ -1870,6 +1874,12 @@ class SettingsHistory(QObject):
     ``gui/plots_panel.py``). :data:`MAX_BYTES` exists because an event snapshot is a
     deep-copied frame, 38.7 MiB at 100 000 events; a whole form history is under a
     thousandth of that 128 MiB ceiling. :data:`MAX_DEPTH` per scope is the only bound.
+
+    A state that SHARES something large copies nothing, so it adds no bytes of its own:
+    MainWindow's ``_DetectionTableState`` hands the session's event table over by reference.
+    What such a state can do is go on naming a table the session has since replaced, until a
+    press reads that end again (:meth:`_as_left`), the recording closes or a project opens:
+    at most one superseded table per scope, and outside :data:`MAX_BYTES`.
 
     ``None`` is not a state
     -----------------------
@@ -2180,13 +2190,14 @@ class SettingsHistory(QObject):
         steps = source.get(scope)
         if not steps:
             return ""
-        step = steps.pop()
+        popped = steps.pop()
+        step = self._as_left(scope, popped, forward=forward)
         state = step.after if forward else step.before
         self._applying = True
         try:
             self._set(scope, _detached(state))
         except BaseException:
-            steps.append(step)                 # nothing was undone, so nothing moves
+            steps.append(popped)               # nothing was undone, so nothing moves
             raise
         finally:
             self._applying = False
@@ -2196,6 +2207,37 @@ class SettingsHistory(QObject):
         self._trim(scope)
         self.changed.emit()
         return step.label
+
+    def _as_left(self, scope: SettingsScope, step: _SettingsStep, *,
+                 forward: bool) -> _SettingsStep:
+        """``step`` with the end this press LEAVES read again from what is there now, for a
+        state that asks for it (a true ``reread_when_left`` attribute). Every other step is
+        returned as it is.
+
+        A step keeps both ends because a settings state is a small VALUE: equal means
+        identical, so the end stored when the step was pushed is still what a later press
+        should return to. A state may also carry something its comparison leaves out and
+        share it instead of copying it — MainWindow's ``_DetectionTableState`` is compared by
+        whether an event table exists and carries the table. That half moves on without the
+        comparison seeing it: the event stack installs another table object at every undo of
+        a curation, and the end stored at the push went on naming the first one. Redo of an
+        undone first detection then put back the table as that first object was last written
+        to — the curation the user had just undone included, with no step left to take it
+        back — instead of the table the undo had removed.
+
+        Read as it is left, the end holds exactly what the opposite press must put back, as
+        :meth:`EventHistory._move` snapshots the live table into the entry it leaves behind.
+        Only an end the state's own comparison calls equal to what is there is replaced:
+        anything else is not this step's end, and is left for the write to deal with."""
+        left = step.before if forward else step.after
+        if not getattr(left, "reread_when_left", False):
+            return step
+        now = self._read(scope)
+        if now is None or not _settings_equal(left, now):
+            return step
+        now = _detached(now)
+        return (_SettingsStep(now, step.after, step.label) if forward
+                else _SettingsStep(step.before, now, step.label))
 
     # -- lifetime -------------------------------------------------------------------------------
     def move_scope(self, old: SettingsScope, new: SettingsScope) -> None:

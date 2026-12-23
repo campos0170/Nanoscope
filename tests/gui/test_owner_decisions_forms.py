@@ -147,7 +147,7 @@ def test_a_batch_launched_from_the_tuned_form_ran_the_edit(window, tmp_path, qtb
     form, so its first table holds no un-run edit: the form is not edited, nothing is kept as a
     draft, and the steps that made it stay out of the next run's press."""
     doc_id = _install(window, tmp_path)
-    k_in, typed = _edited_k_in(window)
+    _k_in, typed = _edited_k_in(window)
     with qtbot.waitSignal(window._batch_controller.finished, timeout=30_000):
         window._batch_detect()
     qtbot.wait(100)
@@ -157,7 +157,11 @@ def test_a_batch_launched_from_the_tuned_form_ran_the_edit(window, tmp_path, qtb
     assert panel.form_key() == (doc_id, 0, S)
     assert _det(window).k_in.value() == pytest.approx(typed)
     assert not panel._form_dirty and panel.form_drafts() == {}
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {typed:g}"
+    # The edit produced THIS table, and since 2026-12-17 the table's own appearance is a step
+    # too, so the press is a run's press like any other: one Ctrl+Z would take the detection
+    # and the setting that led to it (3.6). Before that a first table had no step of its own,
+    # and the press named the edit alone ("Undo Change k_in …").
+    assert window._act_undo.text() == "Undo Schmitt detection and 1 setting change"
     k_out = _det(window).k_out.value()
     _det(window).k_out.setValue(k_out + 0.5)
     _run(window, qtbot)

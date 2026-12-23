@@ -3,7 +3,7 @@
 Before this class no undo reached a single analysis setting: a chain edit, a calibration Apply
 or Reset, a time-base declaration and an acquisition-bandwidth override were all one-way
 (design §1.3). It is the third sibling in ``core/history.py``, and these tests hold it to the
-rule it shares with the other two and to the two things it adds:
+rule it shares with the other two and to the three things it adds:
 
 * **the shared rule** — a pristine copy per scope that is COMPARED, so first sight is adopted
   silently and a state equal to the last one (a fresh NaN, a tuple for a list, a numpy float
@@ -11,7 +11,10 @@ rule it shares with the other two and to the two things it adds:
   derived labels; a depth ceiling that drops the oldest step, counts it and says so;
 * **redo per scope** (owner decision 2) — a new step ends its own scope's redo branch, no other;
 * **move_scope** — the settings a recording's form gathered before its first event table
-  become that table's history.
+  become that table's history;
+* **an end read again as a press leaves it** (2026-12-22) — for a state that asks: one that
+  shares something its comparison leaves out, as the state of an event table's existence
+  shares the table.
 
 The class holds no widget, so a dict stands in for the app on the far side of ``read`` and
 ``write``, and no QApplication is needed.
@@ -38,6 +41,8 @@ CAL = ("calibration", "doc-A", 0)
 TIME_BASE = ("time_base", "doc-A")
 BANDWIDTH = ("acquisition", "doc-A", 0)
 FORM_B = ("form", "doc-B", 0, "detect.schmitt")
+#: ...and a fifth, since 2026-12-17: whether an event table exists (the last section).
+TABLE = ("detection_table", "doc-A", 0, "detect.schmitt")
 
 DECLARED_50K = {"declaration": SampleRateDeclaration(mode="sample_rate", sample_rate_hz=50_000.0)}
 OVERRIDE_10K = {"override": AcquisitionBandwidth(cutoff_hz=10_000.0, status="reported",
@@ -735,3 +740,107 @@ def test_a_write_that_raises_leaves_the_stacks_as_they_were(app, direction):
     app.refuse = None
     assert getattr(h, direction)(FORM) == "k_in 7"
     assert _record(h, app, FORM, _form(11.0)) is True
+
+
+# ================================================================================================
+# a state that is read again as a press leaves it
+# ================================================================================================
+
+@dataclass(frozen=True)
+class _Held:
+    """MainWindow's ``_DetectionTableState`` in miniature: compared by ``present`` alone, and
+    carrying a ``thing`` that is shared instead of copied and that the app swaps for another
+    object without the comparison seeing it."""
+
+    reread_when_left = True                        # a flag, not a field: no annotation
+
+    present: bool = False
+    thing: object = field(default=None, compare=False)
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+def test_an_end_that_asks_is_read_again_as_an_undo_leaves_it(app):
+    """An undone first detection: the redo owes what the undo took away, and that is the
+    table the app held at the undo, not the one the step was pushed with."""
+    h = _history(app)
+    _record(h, app, TABLE, _Held(False))
+    landed, swapped_in = object(), object()
+    _record(h, app, TABLE, _Held(True, landed), label="Schmitt detection")
+    app.states[TABLE] = _Held(True, swapped_in)
+    assert h.checkpoint(TABLE) is False, "setup: a swap the comparison cannot see"
+
+    assert h.undo(TABLE) == "Schmitt detection"
+    assert app.states[TABLE].present is False
+    assert h.redo(TABLE) == "Schmitt detection"
+    assert app.states[TABLE].thing is swapped_in, (
+        "redo wrote the end as it was pushed, not as the undo left it")
+
+
+def test_an_end_that_asks_is_read_again_as_a_redo_leaves_it(app):
+    """...and a redone discard: its undo owes the table that redo took."""
+    h = _history(app)
+    discarded, swapped_in = object(), object()
+    _record(h, app, TABLE, _Held(True, discarded))
+    _record(h, app, TABLE, _Held(False), label="Discard the Schmitt table")
+    assert h.undo(TABLE) and app.states[TABLE].thing is discarded
+    app.states[TABLE] = _Held(True, swapped_in)
+
+    assert h.redo(TABLE) == "Discard the Schmitt table"
+    assert h.undo(TABLE) == "Discard the Schmitt table"
+    assert app.states[TABLE].thing is swapped_in
+    assert h.undo_depth(TABLE) == 0 and h.redo_depth(TABLE) == 1
+
+
+def test_an_end_that_no_longer_matches_what_is_there_is_left_alone(app):
+    """The re-read replaces an end with an EQUAL one and nothing else. With the table gone by
+    another door before the press, what is there is not this step's end."""
+    h = _history(app)
+    _record(h, app, TABLE, _Held(False))
+    landed = object()
+    _record(h, app, TABLE, _Held(True, landed), label="Schmitt detection")
+    h.set_suspended(True)                          # ...it goes, and nothing records it
+    _record(h, app, TABLE, _Held(False))
+    h.set_suspended(False)
+
+    assert h.undo(TABLE) == "Schmitt detection"
+    assert h.redo(TABLE) == "Schmitt detection"
+    assert app.states[TABLE].thing is landed
+
+
+def test_an_end_that_does_not_ask_keeps_what_it_was_pushed_with(app):
+    """THE RE-READ IS ASKED FOR, never assumed. A calibration step carries, outside its
+    comparison, what its own commit did to the sidecar file (MainWindow's
+    ``_CalibrationState``). That travels with the step as it was pushed: such a state does not
+    ask, and whatever a later read would return in that field does not replace it."""
+    h = _history(app)
+    _record(h, app, CAL, _Declared(1.0, cache="found"))
+    _record(h, app, CAL, _Declared(2.0, cache="what the commit left"))
+    app.states[CAL] = _Declared(2.0, cache="a later read")
+    assert h.checkpoint(CAL) is False, "setup: equal by the comparison"
+
+    assert h.undo(CAL) and h.redo(CAL)
+    assert app.states[CAL].cache == "what the commit left"
+
+
+def test_a_refused_write_moves_nothing_and_the_press_made_again_reads_again(app):
+    """A write that raises has undone nothing: the step is where it was and the app holds what
+    it held. The press made again reads its end again, so it owes what is there THEN, not
+    what was there when the refused press looked."""
+    h = _history(app)
+    _record(h, app, TABLE, _Held(False))
+    landed, at_the_refusal, at_the_retry = object(), object(), object()
+    _record(h, app, TABLE, _Held(True, landed), label="Schmitt detection")
+    app.states[TABLE] = _Held(True, at_the_refusal)
+
+    app.refuse = RuntimeError("the window refused the state")
+    with pytest.raises(RuntimeError, match="refused"):
+        h.undo(TABLE)
+    assert (h.undo_depth(TABLE), h.redo_depth(TABLE)) == (1, 0)
+    assert app.states[TABLE].thing is at_the_refusal, "a refused undo changed what is there"
+
+    app.refuse = None
+    app.states[TABLE] = _Held(True, at_the_retry)  # ...and the app moves on once more
+    assert h.undo(TABLE) == "Schmitt detection" and h.redo(TABLE) == "Schmitt detection"
+    assert app.states[TABLE].thing is at_the_retry

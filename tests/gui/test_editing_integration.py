@@ -61,6 +61,14 @@ def window(qapp, qtbot):
     w._analysis_controller.abort()
 
 
+def _form_scopes(w: MainWindow) -> tuple:
+    """The FORM scopes that hold a step. This file is about the forms, and since 2026-12-17 a
+    table's own appearance is a step too (``("detection_table", …)``, which is what makes a
+    first run undoable): every table a fixture lands in the open holds that one, whatever its
+    form does."""
+    return tuple(s for s in w._settings_history.scopes_with_history() if s[0] == "form")
+
+
 @pytest.fixture
 def runs(window, tmp_path):
     """A recording with a Schmitt and a CUSUM table made with ``RUN_CHAIN``, the Schmitt table
@@ -78,18 +86,31 @@ def runs(window, tmp_path):
     _settle(window)
     ap = window._analysis_panel
     assert ap.chain_status().kind == "match", ap.chain_status().sentence
-    assert window._settings_history.scopes_with_history() == (), "setup: the form holds a step"
+    assert _form_scopes(window) == (), "setup: the form holds a step"
     return window, doc_id
 
 
 @pytest.fixture
 def shown(window, tmp_path):
-    """A recording with a Schmitt table made with ``RUN_CHAIN`` on screen: a form with no step
-    and no Signal Conditioning window."""
+    """A recording with a Schmitt table made with ``RUN_CHAIN`` on screen, as a reopened project
+    shows it: a form with no step, NOTHING ELSE TO TAKE BACK, and no Signal Conditioning window.
+
+    The table lands as a project restore lands one, with the undo stacks suspended
+    (``_begin_restore``) and the settings re-based once they are lifted (``_finalize_restore``).
+    Landed in the open it would be a run made in this session, and since 2026-12-17 that run is
+    a step of its own (``_form_scopes``): Undo would be live before the form was touched, and
+    the two tests below are about a press that has nothing but an edit in its pause to reach."""
     doc_id = _open(window, tmp_path)
+    stacks = (window._history, window._settings_history)
+    for stack in stacks:
+        stack.set_suspended(True)
     window._session.add_result(_run(window, doc_id, DetectSchmitt(), **RUN_CHAIN))
+    for stack in stacks:
+        stack.set_suspended(False)
+    window._rebase_settings_of(doc_id)
     _settle(window)
-    assert window._settings_history.scopes_with_history() == (), "setup: the form holds a step"
+    assert window._settings_history.scopes_with_history() == (), "setup: a step is held"
+    assert not window._act_undo.isEnabled(), "setup: " + window._act_undo.text()
     return window, doc_id
 
 
@@ -292,7 +313,11 @@ def test_a_switch_to_a_table_that_already_exists_takes_over_no_steps(window, tmp
     assert window._settings_history.undo_depth(none_scope) == 1, "the step left its form"
     assert window._settings_history.undo_depth(schmitt_scope) == 0, (
         "a switch to Schmitt's table took over the steps made where there was none")
-    assert not window._act_undo.isEnabled(), "Ctrl+Z reached a form that is not on screen"
+    # What Schmitt's table offers is its OWN: the run that made it, a step since 2026-12-17.
+    # The step made on the form with no table is still not offered here, which is what this
+    # line watches -- before that step existed, Undo was simply disabled.
+    assert window._act_undo.text() == "Undo Schmitt detection", (
+        "Ctrl+Z reached a form that is not on screen")
 
     det.set_detector(C)
     assert window._act_undo.text() == step

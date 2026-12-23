@@ -428,6 +428,82 @@ def test_the_curation_that_goes_with_an_undone_first_run_is_said(detected, qtbot
     assert "The 2 steps taken on that table went with it" in said, said
 
 
+def _accepted(window, key) -> dict:
+    df = window._session.results.get(*key).payload.df
+    return dict(zip(df["event_id"].tolist(), df["accepted"].to_numpy(dtype=bool).tolist()))
+
+
+def test_redo_of_an_undone_first_run_puts_back_the_table_the_undo_took(detected, qtbot):
+    """THE TABLE THAT WENT, NOT THE ONE THAT LANDED. Detect, reject an event, ⌘Z, ⌘Z, ⇧⌘Z:
+    the second undo takes a table on which the rejection is already taken back, and the redo
+    owes that table.
+
+    Found 2026-12-22. The step held the ``AnalysisResult`` the run had installed, and the
+    session had long since swapped it for another: ``EventHistory`` installs a new one at
+    every undo of a curation. The curation had been written into the first, so the redo
+    brought the rejection back with it, and ``forget`` had taken the only step that could
+    undo it. What the press says went with the table is that step, and the step is the one
+    thing that stays gone."""
+    window, doc_id, channel, events = detected
+    key = (doc_id, channel, "detect.schmitt")
+    rejected = int(events.df["event_id"].iloc[0])
+    assert window._analysis_panel._table.set_accepted_by_id(rejected, False)
+    window._checkpoint_everything()
+
+    window._undo_events()                                  # the curation...
+    went = _accepted(window, key)
+    assert went[rejected] is True, "setup: the rejection was not taken back"
+    window._undo_events()                                  # ...then the run that made the table
+    assert window._session.results.get(*key) is None, "setup: the first run was not undone"
+    said = window.statusBar().currentMessage()
+    assert said.endswith("The 1 step taken on that table went with it; the table comes back, "
+                         "that step does not."), said
+
+    window._redo_events()
+    assert _accepted(window, key) == went, (
+        "Redo put back the table as the run first installed it, curation and all")
+    assert not window._history.can_redo(key), "the step that went with the table came back"
+    window._sync_undo_actions()
+    assert window._act_undo.text() == "Undo Schmitt detection"
+
+
+def test_an_undone_discard_puts_back_the_table_as_it_went_the_second_time(detected, qtbot):
+    """The same rule from the other end of the step: a REDONE discard takes the table as it
+    stands at the redo, and that is the table its undo owes — not the object the first discard
+    took. The table has had two rejections since, and only the first was written into that
+    object before ``EventHistory`` put another in its place.
+
+    The rejections come back with the table; the two steps that made them do not, which is
+    what the redo says as it takes them."""
+    window, doc_id, channel, events = detected
+    key = (doc_id, channel, "detect.schmitt")
+    table = window._analysis_panel._table
+    first, second = (int(i) for i in events.df["event_id"].iloc[:2])
+
+    _discard(window)
+    window._undo_events()                                  # the table is back, untouched
+    assert table.set_accepted_by_id(first, False)
+    window._checkpoint_everything()
+    window._undo_events()                                  # a new AnalysisResult from here on
+    window._redo_events()
+    assert table.set_accepted_by_id(second, False)
+    window._checkpoint_everything()
+    went = _accepted(window, key)
+    assert (went[first], went[second]) == (False, False), "setup: two rejections"
+
+    window._sync_undo_actions()
+    assert window._act_redo.text() == "Redo Discard the Schmitt table", window._act_redo.text()
+    window._redo_events()
+    assert window._session.results.get(*key) is None, "setup: the discard was not redone"
+    said = window.statusBar().currentMessage()
+    assert said.endswith("The 2 steps taken on that table went with it; the table comes back, "
+                         "those steps do not."), said
+    window._undo_events()
+    assert _accepted(window, key) == went, (
+        "the undone discard put back the table the FIRST discard took")
+    assert not window._history.can_undo(key), "the steps that went with the table came back"
+
+
 def test_the_panel_repoints_without_stranding_the_form_draft(detected):
     """``AnalysisPanel.forget_table``'s two untested promises. The form LEAVES and ARRIVES
     around the repoint, as on any other switch, so an edit nobody ran is filed for the table

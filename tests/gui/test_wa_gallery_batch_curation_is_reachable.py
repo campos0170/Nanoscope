@@ -64,11 +64,13 @@ def _signal() -> np.ndarray:
     return np.ascontiguousarray(x, dtype=np.float32)
 
 
-@pytest.fixture
-def wired(qapp, qtbot, tmp_path):
-    """A MainWindow with a detection, its gallery open at the owner's display size, and every
-    signal MainWindow wires between them live — the relay included, because the relay is what
-    the ⌘-click defect was made of."""
+def _wire(qtbot, tmp_path, *, came_with_the_project: bool = False):
+    """The window, its detection and its open gallery, for the two fixtures below.
+
+    ``came_with_the_project`` lands the table inside a project restore's own bracket —
+    ``_begin_restore`` suspends the undo stacks and ``_finalize_restore`` lifts them — so it
+    arrives as a reconstruction no stack records. Landed in the open it is a run, and since
+    2026-12-17 a run is a step of Edit ▸ Undo (the ``("detection_table", …)`` scope)."""
     w = MainWindow()
     qtbot.addWidget(w)
     w.resize(1512, 900)
@@ -82,10 +84,17 @@ def wired(qapp, qtbot, tmp_path):
     w._on_selection(doc_id, 0)
     df, prov = detect_events(_signal(), FS, baseline=I0, min_dwell_s=1e-4)
     assert len(df) == N_EVENTS, len(df)
+    stacks = (w._history, w._settings_history) if came_with_the_project else ()
+    for stack in stacks:
+        stack.set_suspended(True)
     w._session.add_result(AnalysisResult(
         module_id="detect.schmitt", module_version="1.0", doc_id=doc_id, channel=0,
         params={}, calibration_fingerprint=w._session.calibration(doc_id, 0).fingerprint(),
         payload=EventSet(df, prov)))
+    for stack in stacks:
+        stack.set_suspended(False)
+    if came_with_the_project:
+        w._rebase_settings_of(doc_id)       # as ``_finalize_restore`` does after lifting them
     w._act_event_gallery.trigger()
     qtbot.wait(20)
     gal = w._event_gallery
@@ -95,6 +104,25 @@ def wired(qapp, qtbot, tmp_path):
     gal.show()
     gal.activateWindow()
     qtbot.wait(40)
+    return w, doc_id, gal
+
+
+@pytest.fixture
+def wired(qapp, qtbot, tmp_path):
+    """A MainWindow with a detection, its gallery open at the owner's display size, and every
+    signal MainWindow wires between them live — the relay included, because the relay is what
+    the ⌘-click defect was made of."""
+    w, doc_id, gal = _wire(qtbot, tmp_path)
+    yield w, doc_id, gal
+    w._analysis_controller.abort()
+
+
+@pytest.fixture
+def wired_reopened(qapp, qtbot, tmp_path):
+    """:func:`wired`, over a table that CAME WITH THE PROJECT: the state in which this
+    session has written nothing, so Edit ▸ Undo holds no step at all. ``wired``'s own table
+    is a run made in this session, and that run is a step."""
+    w, doc_id, gal = _wire(qtbot, tmp_path, came_with_the_project=True)
     yield w, doc_id, gal
     w._analysis_controller.abort()
 
@@ -388,7 +416,17 @@ def test_the_batch_sentence_survives_the_status_lines_own_clipping(wired, qtbot)
 def test_cmd_z_in_the_gallery_asks_the_one_undo_stack(wired, qtbot):
     """The gallery is a top-level window with no menu bar, so MainWindow's Undo QAction — a
     WindowShortcut — never saw ⌘Z here. The window now raises INTENT, and MainWindow's one
-    line of wiring hands it to the one stack."""
+    line of wiring hands it to the one stack.
+
+    ONE PRESS FOR ONE STEP (rewritten 2026-12-22). This test used to press ⌘Z twice and
+    connect ``undoRequested`` to the action a second time by hand: three undos for one batch.
+    That passed while nothing stood under the batch — and would have passed with
+    MainWindow's own relay missing, since the hand-made one did the work. Something stands
+    there now: since 2026-12-17 the run that made the table is a step of Edit ▸ Undo
+    (CHANGELOG, "A detection you did not mean to run can be taken back"), so the first of the
+    two spare undos took the table itself. The press is counted here, it travels the wiring
+    ``wired`` got from MainWindow, and what it leaves on offer is read back: this window's ⌘Z
+    IS Edit ▸ Undo (USER_GUIDE §9b, "The same Undo from every window"), the run included."""
     w, doc_id, gal = wired
     df = _frame(w, doc_id)
     asked: list[int] = []
@@ -401,26 +439,69 @@ def test_cmd_z_in_the_gallery_asks_the_one_undo_stack(wired, qtbot):
     QTest.keyClick(gal.view, Qt.Key_R)
     qtbot.wait(80)
     assert _accepted(df) == before - n, (before, _accepted(df), n)
-    assert w._act_undo.isEnabled() and "Undo" in w._act_undo.text(), w._act_undo.text()
+    assert w._act_undo.text() == f"Undo Curate {n} events", w._act_undo.text()
 
-    QTest.keyClick(gal, Qt.Key_Z, Qt.ControlModifier)
-    qtbot.wait(40)
-    assert asked, "⌘Z inside the gallery raised nothing"
-
-    # ...and through the documented one-line wiring it reaches the real stack.
-    gal.undoRequested.connect(w._act_undo.trigger)
     QTest.keyClick(gal, Qt.Key_Z, Qt.ControlModifier)
     qtbot.wait(120)
+    assert asked == [1], f"one ⌘Z inside the gallery raised {len(asked)} requests"
     assert _accepted(_frame(w, doc_id)) == before, (
-        "the wired ⌘Z did not walk the gallery's own batch back")
+        "⌘Z in the gallery did not walk the gallery's own batch back")
+    # ...and it stopped there. What the next press would take is named, here as in the menu.
+    assert w._act_undo.text() == "Undo Schmitt detection", w._act_undo.text()
+    assert "Undo Schmitt detection" in gal.undo_btn.toolTip(), gal.undo_btn.toolTip()
+    assert f"Redo Curate {n} events" in gal.redo_btn.toolTip(), gal.redo_btn.toolTip()
 
 
-def test_the_undo_affordance_is_disabled_until_this_window_has_written_something(wired, qtbot):
+def test_over_a_run_made_this_session_the_gallery_offers_that_run_and_can_take_it_back(
+        wired, qtbot):
+    """WHAT TWO RULES GIVE TOGETHER, and what the tests on either side of this one used to
+    contradict. A first detection is a step of Edit ▸ Undo since 2026-12-17, and this
+    window's Undo is Edit ▸ Undo, so a gallery opened straight after a run is armed and says
+    with what. The press takes the table this window is showing — the same press the main
+    window offers, there being one Undo — and the window is not left describing a table that
+    is gone: the grid empties to its own no-detection line, Undo has nothing left to claim,
+    and Redo carries the table's name. One ⇧⌘Z and the same events are back on the page.
+
+    Neither rule was written with this window in mind: the change that made a run a step did
+    not touch the gallery. So the owner was asked, on 2026-12-22, whether ⌘Z here may take
+    away the detection this window is showing, and answered "Keep as is": one Undo in every
+    window, the run included. What this test pins is that answer."""
+    w, doc_id, gal = wired
+    events = _frame(w, doc_id)["event_id"].tolist()
+    assert w._act_undo.text() == "Undo Schmitt detection", w._act_undo.text()
+    assert gal.undo_btn.isEnabled() and gal.act_undo.isEnabled()
+    assert "Undo Schmitt detection" in gal.undo_btn.toolTip(), gal.undo_btn.toolTip()
+
+    QTest.keyClick(gal, Qt.Key_Z, Qt.ControlModifier)
+    qtbot.wait(120)
+    assert w._session.results.get(doc_id, 0, "detect.schmitt") is None
+    assert gal._model.rowCount() == 0, "the gallery went on showing a table that is gone"
+    shown = QtWidgets.QLabel.text(gal.status)
+    assert "No detection" in shown, shown
+    assert not gal.undo_btn.isEnabled() and not gal.act_undo.isEnabled()
+    assert "Nothing to undo" in gal.undo_btn.toolTip(), gal.undo_btn.toolTip()
+    assert gal.redo_btn.isEnabled() and gal.act_redo.isEnabled()
+    assert "Redo Schmitt detection" in gal.redo_btn.toolTip(), gal.redo_btn.toolTip()
+
+    QTest.keyClick(gal, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+    qtbot.wait(120)
+    assert _frame(w, doc_id)["event_id"].tolist() == events
+    assert gal._model.rowCount() == 24, "the table came back and the page did not"
+    assert "Undo Schmitt detection" in gal.undo_btn.toolTip(), gal.undo_btn.toolTip()
+
+
+def test_the_undo_affordance_is_disabled_until_this_window_has_written_something(
+        wired_reopened, qtbot):
     """A button that claims a step that does not exist is the same lie as a shortcut that
     does nothing. It arms on this window's own write — every curation here is checkpointed on
     MainWindow's stack — and :meth:`set_undo_state` replaces the guess with the real state
-    and the real label."""
-    w, doc_id, gal = wired
+    and the real label.
+
+    OVER A TABLE THAT CAME WITH THE PROJECT (2026-12-22), because that is where nothing has
+    been written. Over a table a run made in this session a step does exist, the run, and
+    the button says so: the test above."""
+    w, doc_id, gal = wired_reopened
+    assert not w._act_undo.isEnabled(), f"setup: a step is on offer: {w._act_undo.text()!r}"
     assert not gal.undo_btn.isEnabled(), "the Undo button armed itself with nothing to undo"
     assert not gal.act_undo.isEnabled(), "the ⌘Z action armed itself with nothing to undo"
     assert "Nothing to undo" in gal.undo_btn.toolTip(), gal.undo_btn.toolTip()
@@ -439,6 +520,45 @@ def test_the_undo_affordance_is_disabled_until_this_window_has_written_something
     assert "Undo Curate 45 events" in gal.undo_btn.toolTip(), gal.undo_btn.toolTip()
     gal.set_undo_state(False)
     assert not gal.undo_btn.isEnabled() and not gal.act_undo.isEnabled()
+
+
+def test_a_press_too_many_in_the_gallery_is_one_redo_from_undone(wired, qtbot):
+    """Reject a page, ⌘Z, and ⌘Z once more by reflex: the second press takes the detection.
+    ⇧⌘Z has to give back the table THAT press took, with the batch already walked back.
+
+    Before 2026-12-22 it gave back the table as the run had first installed it, and the
+    batch had been written into that one: every tile of the page rejected again, with no
+    step left anywhere that could accept them. The end of a step that a press leaves is now
+    read as it is left (``SettingsHistory._as_left``).
+
+    WHAT THE PRESS TOO MANY STILL COSTS is the batch's own Redo. A table's steps go with the
+    table (``EventHistory.forget``; the main window's status line says so as it happens), so
+    the page comes back accepted and rejecting it again is the user's to do."""
+    w, doc_id, gal = wired
+    before = _accepted(_frame(w, doc_id))
+    QTest.keyClick(gal, Qt.Key_A, Qt.ControlModifier)
+    qtbot.wait(30)
+    QTest.keyClick(gal.view, Qt.Key_R)
+    qtbot.wait(80)
+    assert _accepted(_frame(w, doc_id)) < before, "setup: the page was not rejected"
+
+    QTest.keyClick(gal, Qt.Key_Z, Qt.ControlModifier)
+    qtbot.wait(120)
+    assert _accepted(_frame(w, doc_id)) == before, "setup: the batch was not walked back"
+    QTest.keyClick(gal, Qt.Key_Z, Qt.ControlModifier)
+    qtbot.wait(120)
+    assert w._session.results.get(doc_id, 0, "detect.schmitt") is None, (
+        "setup: the second press did not take the detection")
+
+    QTest.keyClick(gal, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+    qtbot.wait(120)
+    assert _accepted(_frame(w, doc_id)) == before, (
+        "Redo brought the table back with the batch the user had undone")
+    shown = QtWidgets.QLabel.text(gal.status)
+    assert f"{before} of {N_EVENTS} accepted" in shown, shown
+    assert not w._history.can_redo((doc_id, 0, "detect.schmitt")), (
+        "the batch's Redo came back with the table")
+    assert not gal.redo_btn.isEnabled(), gal.redo_btn.toolTip()
 
 
 def test_the_undo_button_is_inside_the_window_and_raises_the_same_intent(wired, qtbot):

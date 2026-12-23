@@ -147,8 +147,14 @@ def test_a_draft_that_differs_from_the_batch_only_by_the_reseed_was_run(window, 
     assert _det(window).k_in.value() == pytest.approx(typed)
     assert _knobs(window) == SCHMITT_KNOBS
     assert _chain(window).kind != "differs", _chain(window).sentence
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {typed:g}"
+    # The batch ran that draft, so the edit produced b's table -- and since 2026-12-17 the
+    # table's own appearance is a step too, so one press takes the detection and the setting
+    # that led to it together (3.6). Before that a first table had no step of its own, and the
+    # press named the moved step alone ("Undo Change k_in …").
+    assert window._act_undo.text() == "Undo Schmitt detection and 1 setting change"
     _undo(window)
+    assert window._session.results.get(doc_b, 0, S) is None
+    assert _det(window).k_in.value() == pytest.approx(k_in)
     assert _knobs(window) == SCHMITT_KNOBS, "the moved step's Undo put CUSUM's knobs back"
 
 

@@ -244,6 +244,17 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Fixed
 
+- **Redo gives back the table that Undo took away.** Since a first detection became a step of
+  Edit ▸ Undo, taking one back and redoing it could return the wrong table: Detect, reject an
+  event, ⌘Z, ⌘Z (the second press takes the detection itself), ⇧⌘Z, and the table came back with
+  the rejection that had just been undone on it again, and no step left to undo it. The step had
+  kept the table as the run first installed it, and every undo of a curation puts another in its
+  place. The same held from the other end: a discarded table brought back, curated, discarded
+  again by Redo and brought back once more could return without part of that curation. Both
+  presses now put back the table exactly as it stood when it was taken away. The status line that
+  counts what went with a table says what it means: *"The 2 steps taken on that table went with
+  it; the table comes back, those steps do not"*, where it said the curation did not come back.
+
 - **The Plots window no longer starts a confidence-interval bootstrap it cannot finish.** With
   **exponential + gamma (bimodal)** on screen, the window asked its advisory worker for a
   200-replicate bootstrap of that family. One replicate of this family is a full twelve-start

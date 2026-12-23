@@ -49,6 +49,7 @@ from nanoscope.analysis.events import (  # noqa: E402
 from nanoscope.core.analysis import AnalysisResult  # noqa: E402
 from nanoscope.core.document import TraceDocument  # noqa: E402
 from nanoscope.core.project import ProjectError, load_project  # noqa: E402
+from nanoscope.core.sources import detector_name  # noqa: E402
 from nanoscope.core.types import (  # noqa: E402
     ChannelInfo,
     ChannelKind,
@@ -816,23 +817,77 @@ def test_a_measurement_delete_marks_the_session_dirty(win, tmp_path):
 # The Edit menu names where the history IS
 # ================================================================================================
 
-def test_undo_says_which_other_detector_holds_this_channel_s_history(win, tmp_path):
-    """Running the ML detector on a curated channel left Undo saying "nothing to undo on
-    this event table" — honest, and indistinguishable from "your curation is gone". The
-    Schmitt stack was intact the whole time, one detector switch away."""
+def _curated_schmitt_table(win, tmp_path) -> tuple[str, int]:
+    """A Schmitt table with one hand rejection on its undo stack."""
     doc_id, ch = _install(win, _doc(tmp_path / "a.dat", _trace()))
     _detect_into(win, doc_id, ch)
-    table = win._analysis_panel._table
-    table._model.set_accepted(0, False)
+    win._analysis_panel._table._model.set_accepted(0, False)
     win._on_edit_menu_about_to_show()
     assert win._history.can_undo((doc_id, ch, _MODULE_ID))
+    return doc_id, ch
+
+
+def test_undo_says_which_other_detector_holds_this_channel_s_history(win, tmp_path):
+    """An ML table on a curated channel left Undo saying "nothing to undo on this event
+    table" — honest, and indistinguishable from "your curation is gone". The Schmitt stack
+    was intact the whole time, one detector switch away.
+
+    THE ML TABLE HERE CAME WITH THE PROJECT (rewritten 2026-12-22). The sentence is for a
+    table on screen that holds nothing of its own, and since 2026-12-17 a table a RUN made
+    always holds that run (the next test). The table that still needs the sentence is one
+    whose arrival was nobody's step: a reopened project's, adopted as it stands. And the
+    count is 2, not the 1 this test used to ask for: the Schmitt table's own run is a step of
+    that table now, one switch away exactly as its curation is (``_form_siblings``).
+
+    The state is the one of a session that reopened a project holding the ML table and then
+    detected and curated with Schmitt. It is reached here in the other order, for the helper's
+    sake: the ML table is put in last, silently, and adopted as it stands by the call a
+    project restore makes for every recording once its tables are in
+    (``_finalize_restore``)."""
+    doc_id, ch = _curated_schmitt_table(win, tmp_path)
+
+    _store_ml_result(win, doc_id, ch, {})
+    win._rebase_settings_of(doc_id)                # adopted, as a restored table is: no step
+    win._analysis_panel._active_detection = _ML_MODULE_ID
+    win._on_edit_menu_about_to_show()
+
+    assert win._act_undo.text() == (
+        "Undo — nothing on this table; the threshold detector (2 steps) on this channel")
+    assert not win._act_undo.isEnabled()
+    assert win._history.can_undo((doc_id, ch, _MODULE_ID))
+
+
+def test_an_ml_run_on_a_curated_channel_is_its_own_step_and_the_curation_waits(win, tmp_path):
+    """RUNNING the ML detector on a curated channel is the case the sentence above was
+    written for, and since 2026-12-17 it no longer needs it: the run that makes a table is a
+    step of that table (the ``("detection_table", …)`` scope; CHANGELOG, "A detection you
+    did not mean to run can be taken back"), so the press on screen is the ML table's own.
+    ``test_undo_follows_a_table_selector_switch_and_cmd_z_works_on_return`` pins the same
+    for CUSUM over a curated Schmitt table.
+
+    It is never the Schmitt curation, and nothing reads "nothing to undo" any more: taking
+    the ML table back puts the Schmitt table on screen again, its rejection still in place
+    and that rejection's own step next in line.
+
+    NO MODEL RUNS HERE. The table arrives as this file's other ML tests land one, through
+    ``results.put``, which announces nothing; it becomes a step when the Edit menu's
+    checkpoint finds it, the net that catches any table nobody announced. The step is named
+    with the detector's name as ``DETECTOR_NAMES`` spells it, which is "Keras" today where
+    the sentence above says "the ML detector": which word the menu should use is not what
+    this test pins."""
+    doc_id, ch = _curated_schmitt_table(win, tmp_path)
 
     _store_ml_result(win, doc_id, ch, {})
     win._analysis_panel._active_detection = _ML_MODULE_ID
     win._on_edit_menu_about_to_show()
+    assert win._act_undo.text() == f"Undo {detector_name(_ML_MODULE_ID)} detection"
 
-    text = win._act_undo.text()
-    assert "threshold detector" in text and "1 step" in text
+    win._undo_events()
+    assert win._session.results.get(doc_id, ch, _ML_MODULE_ID) is None
+    assert win._undo_key() == (doc_id, ch, _MODULE_ID), "the channel did not fall back"
+    schmitt = win._session.results.get(doc_id, ch, _MODULE_ID).payload.df
+    assert not bool(schmitt["accepted"].iloc[0]), "the press took the curation with the run"
+    assert win._act_undo.text() == "Undo Curate event"
 
 
 # ================================================================================================

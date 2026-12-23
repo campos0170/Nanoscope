@@ -326,9 +326,22 @@ def test_nothing_to_undo_reaches_the_gallery_as_a_disabled_button(window, tmp_pa
 
     A control that claims a step that does not exist is the same lie as a shortcut that
     does nothing, so the disabled state has to travel too.
+
+    THE TABLE HERE CAME WITH THE PROJECT. Since 2026-12-17 a detection made in this session is
+    itself a step (*Undo Schmitt detection*), so over one the application does have an Undo
+    and the gallery, which mirrors it, offers it. The state with nothing to undo is the one a
+    reopened project is in: its table lands with the undo stacks suspended
+    (``_begin_restore``), as it does here, and the settings are re-based once they are lifted
+    (``_finalize_restore``).
     """
     doc_id, sig = _install(window, tmp_path)
+    stacks = (window._history, window._settings_history)
+    for stack in stacks:
+        stack.set_suspended(True)
     _detect_into(window, doc_id, sig)
+    for stack in stacks:
+        stack.set_suspended(False)
+    window._rebase_settings_of(doc_id)
     window.show()
     window._open_event_gallery()
     gal = window._event_gallery

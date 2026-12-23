@@ -348,10 +348,13 @@ def test_one_R_keypress_curates_exactly_the_table_on_screen(rig, host, fed_on, s
     settle()
     rig.assert_untouched(shown, before)
     rig.assert_untouched(other, before)
+    # ...and one only. What the menu offers next is the run that made the table on screen, a
+    # step since 2026-12-17 (before it, Undo was disabled here): not a second curation step,
+    # and not "nothing on this table; the … detector (1 step) on this channel", which is what
+    # the defect left behind on the other table.
     text = rig.undo_text()
-    assert not rig.window._act_undo.isEnabled(), text
-    assert "nothing on this table" not in text, (
-        "the menu says another table still holds history: " + text)
+    assert text == f"Undo {NAMES[shown]} detection", (
+        "the press left a step behind, here or on the other table: " + text)
 
 
 def test_a_keyboard_pick_then_R_then_undo_leaves_nothing_behind_on_either_table(rig):
@@ -493,7 +496,9 @@ def test_R_on_a_gallery_tile_after_the_switch_curates_exactly_one_table(rig, fed
     settle()
     rig.assert_untouched(shown, before)
     rig.assert_untouched(fed_on, before)
-    assert not rig.window._act_undo.isEnabled()
+    # One step was the press's; the next on offer is the run that made the table on screen (a
+    # step since 2026-12-17; before it, Undo was disabled here), never a second curation.
+    assert rig.undo_text() == f"Undo {NAMES[shown]} detection"
 
 
 def test_a_multi_tile_reject_after_the_switch_writes_the_table_on_screen_only(rig):
