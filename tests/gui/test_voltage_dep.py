@@ -366,7 +366,7 @@ def test_vdep_action_lights_for_an_ml_only_series_and_names_the_detector(qapp, q
     owner = win._figure_workspace
     assert owner.get(owner.current_id()).spec.result.status == "current"
     assert len(win._vdep_window.points()) == 2
-    assert any("Detector:" in line and "Keras" in line
+    assert any("Detector:" in line and "ML" in line and "Keras" not in line
                for line in win._vdep_window._provenance_lines(win._vdep_window._series))
 
 

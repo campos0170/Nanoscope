@@ -243,7 +243,7 @@ def test_strip_renders_all_six_stages_in_pipeline_order(win, tmp_path):
     strip = win._workflow_strip
 
     assert [strip.label(s) for s in PIPELINE_ORDER] == [
-        "Open", "Calibrate", "Filter", "Detect", "Curate", "Analyze"]
+        "Open", "Calibrate", "Preprocess", "Detect", "Curate", "Analyze"]
     # …and each one is clickable chrome of its own, not a single painted banner.
     assert len({id(strip.stage_chip(s)) for s in PIPELINE_ORDER}) == 6
 

@@ -414,13 +414,13 @@ SURFACE_NEUTRAL_SIGNALS: dict[str, str] = {
     "session.cursorMoved": "the trace cursor",
     "session.viewModeChanged": "stacked/overlaid trace layout",
     "session.layersChanged": "which traces are drawn in the main viewer",
-    "session.sourceAppearanceChanged": "a source's colour or label, set from the File Manager "
+    "session.sourceAppearanceChanged": "a source's colour or label, set from the Recordings panel "
                                        "— presentation the surface windows read at their "
                                        "next redraw; no array, axis or table moves",
     "session.acquisitionBandwidthChanged": "declared acquisition low-pass METADATA "
                                            "(Session.set_acquisition_bandwidth: 'metadata "
                                            "only, never recalibration') — nothing drawn "
-                                           "moves; File Info re-renders on it itself",
+                                           "moves; File info re-renders on it itself",
 }
 
 #: The two tables Edit ▸ Undo can act on. There is ONE Undo in this application and there
@@ -1435,11 +1435,11 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         info_scroll.setMinimumWidth(0)
         info_scroll.setWidget(self._file_info_panel)
         tabs.addTab(cal_scroll, "Calibration")
-        tabs.addTab(info_scroll, "File Info")
+        tabs.addTab(info_scroll, "File info")
         # The analysis panel owns its own scrolling (one bounded scroll area per settings
         # page, with its action strip pinned above it); add it directly, not wrapped. Its
         # results surface is taken out below and docked under the trace.
-        tabs.addTab(self._analysis_panel, "Analysis")
+        tabs.addTab(self._analysis_panel, "Detect")
         # Let the tab bar scroll rather than widen the dock once the three labels stop fitting.
         tabs.setUsesScrollButtons(True)
         tabs.setMinimumWidth(0)
@@ -1513,6 +1513,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         act_save_project_as.setShortcut(QtGui.QKeySequence("Ctrl+Shift+S"))
         act_save_project_as.triggered.connect(self._save_project_as)
 
+        # FILE ▸ EXPORT: everything NanoScope writes for use elsewhere, beside the project
+        # commands. Its rows are created further down with the other commands and placed by the
+        # tables at the end of this method.
+        self._export_menu = file_menu.addMenu("E&xport")
+        self._file_menu = file_menu
+
         file_menu.addSeparator()
         # Create a derived recording (segment) from the current on-trace Measure selection. Gated
         # (in _sync_create_segment_action) on an active recording + a non-empty region; the twin
@@ -1520,12 +1526,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_create_segment = file_menu.addAction("Create &segment from selection…")
         self._act_create_segment.setToolTip(
             "Crop the current on-trace selection (turn on Measure and drag a region) into a new "
-            "derived recording in the Files list, analysed independently of the parent.")
+            "derived recording in the Recordings panel, analysed independently of the parent.")
         self._act_create_segment.setEnabled(False)
         self._act_create_segment.triggered.connect(self._create_segment_from_selection)
 
         file_menu.addSeparator()
-        act_close = file_menu.addAction("&Close document")
+        act_close = file_menu.addAction("&Close recording")
         act_close.setShortcut(QtGui.QKeySequence.Close)
         act_close.triggered.connect(self._close_current)
 
@@ -1687,13 +1693,13 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # iconText) and the trace menu's item, so none of them can disagree. It lives beside
         # "Drag draws zoom box" because it decides what the SAME drag does. Never remembered
         # between launches: a forgotten mode is the one risk of an add on release.
-        self._act_annotate = view_menu.addAction("Annotate: drag adds an e&vent")
-        self._act_annotate.setIconText("✎ Annotate (E)")
+        self._act_annotate = view_menu.addAction("Drag adds an e&vent")
+        self._act_annotate.setIconText("✎ Add events (E)")
         self._act_annotate.setObjectName("annotateAction")
         self._act_annotate.setCheckable(True)
         self._act_annotate.setShortcut(QtGui.QKeySequence("Ctrl+Shift+E"))
         self._act_annotate.setToolTip(
-            "Annotate (E, Ctrl+Shift+E): drag across an event on the trace and let go; both "
+            "Add events (E, Ctrl+Shift+E): drag across an event on the trace and let go; both "
             "edges are fitted and, when both fit, it is added as a hand-made event (Edit ▸ Undo "
             "takes it back). Double-click an event to add it. Shift at release keeps the span "
             "to adjust (D adds it); Option+drag box-zooms. Turns Measure event on.")
@@ -1745,21 +1751,30 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_toggle_results.setShortcut(QtGui.QKeySequence("Ctrl+Shift+R"))
         self._act_toggle_results.setStatusTip(
             "Show or hide the Results panel under the trace — the event table with its "
-            "Summary, Fits and Quality tabs. Hiding it gives the trace its full height; "
+            "Summary, Fits and Detector score tabs. Hiding it gives the trace its full height; "
             "nothing is lost.")
         panels.addAction(self._act_toggle_results)
 
-        # ``&Analysis`` used to be a flat ~14-item list in which the five plot surfaces were
-        # items 10-14 — a dumping ground you had to read end-to-end to find anything. It is now
-        # sectioned along the way the work actually runs: DETECT (make events) · CURATE (judge
-        # them) · EXPLORE (look at this recording) · COMPARE (look across recordings) · EXPORT
-        # (take it away, in a submenu). Every action, shortcut and behaviour is unchanged —
-        # this is ordering, separators and one submenu only.
+        # THE STAGE MENUS. One ``&Analysis`` menu used to hold every command below, grouped by
+        # section headings — and Qt hands a section heading to a native macOS menu as a plain
+        # separator (read back from NSMenu on Qt 6.9.3 and 6.11.1), so on a Mac the groups had
+        # no names at all. The groups are now menus, in the order of the workflow strip:
+        # DETECT (prepare the signal, find the events, add events by hand) · EVENTS (review and
+        # curate the event tables) · ANALYSIS (plots and fits of this recording, then across
+        # recordings), and what is written out sits under File ▸ Export. Every command keeps
+        # its name, its shortcut and its behaviour. The blocks below still create the commands
+        # in their old order, each on the menu it belongs to (``menu.addAction(text)``, so the
+        # menu owns it, as before); a row lands at the end of its menu for now, and the tables
+        # at the end of this method put each menu's rows in order and draw the lines.
+        detect_menu = menubar.addMenu("&Detect")
+        events_menu = menubar.addMenu("Eve&nts")
         analysis_menu = menubar.addMenu("&Analysis")
+        export_menu = self._export_menu
+        self._detect_menu = detect_menu
+        self._events_menu = events_menu
         self._analysis_menu = analysis_menu
 
-        analysis_menu.addSection("Detect")
-        self._act_run_detection = analysis_menu.addAction("&Run detection")
+        self._act_run_detection = detect_menu.addAction("&Run detection")
         self._act_run_detection.setShortcut(QtGui.QKeySequence("Ctrl+D"))
         self._act_run_detection.setToolTip(
             "Detect translocation events on the selected current channel "
@@ -1771,7 +1786,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # with progress + cancel, run by the detector the Detection panel has selected
         # (Schmitt or CUSUM). Never ML, on purpose — running a Keras model over many full
         # recordings is far too slow to batch.
-        self._act_batch_detect = analysis_menu.addAction(
+        self._act_batch_detect = detect_menu.addAction(
             "&Batch detect (all open recordings)…")
         self._act_batch_detect.setToolTip(
             "Run the selected detector (Schmitt or CUSUM) with its current parameters "
@@ -1785,21 +1800,20 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # ML detector: load a runtime .keras model, then run it on the selected
         # current channel. Its events land in the SAME table / overlays / inspector /
         # plots / exports as the Schmitt ones.
-        self._act_load_ml_model = analysis_menu.addAction("&Load ML model…")
+        self._act_load_ml_model = detect_menu.addAction("&Load ML model…")
         self._act_load_ml_model.setToolTip(
             "Load a .keras event-detector model to use for ML detection.")
         self._act_load_ml_model.triggered.connect(self._load_ml_model)
 
-        self._act_run_ml_detection = analysis_menu.addAction("Run M&L detection…")
+        self._act_run_ml_detection = detect_menu.addAction("Run ML de&tection…")
         self._act_run_ml_detection.setToolTip(
-            "Run the loaded Keras ML detector on the selected current channel over the "
+            "Run the loaded ML detector on the selected current channel over the "
             "chosen range (visible view or whole recording). Inference is slow, so it "
             "runs in the background with progress and cancel.")
         self._act_run_ml_detection.setEnabled(False)
         self._act_run_ml_detection.triggered.connect(self._run_ml_detection)
 
-        analysis_menu.addSection("Curate")
-        self._act_event_inspector = analysis_menu.addAction("&Event inspector…")
+        self._act_event_inspector = events_menu.addAction("&Event inspector…")
         self._act_event_inspector.setToolTip(
             "Step through the detected events one at a time: see each event's raw "
             "waveform with its baseline/level/boundaries and accept/reject it. Curation "
@@ -1814,7 +1828,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_event_inspector.setEnabled(False)
         self._act_event_inspector.triggered.connect(self._open_event_inspector)
 
-        self._act_measure = analysis_menu.addAction("&Measure event")
+        self._act_measure = detect_menu.addAction("&Measure event")
         self._act_measure.setCheckable(True)
         # Ctrl+Shift+M is free everywhere in the app; Ctrl+M (add) is the separate key below.
         self._act_measure.setShortcut(QtGui.QKeySequence("Ctrl+Shift+M"))
@@ -1832,7 +1846,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # when the tab is hidden. A QAction on the menu bar is window-wide by construction.
         # The whole loop this serves is: drag a region on the trace, press Ctrl+M, drag the
         # next one — without ever looking at the panel.
-        self._act_add_event = analysis_menu.addAction("Add &event from cursors")
+        self._act_add_event = detect_menu.addAction("Add &event from cursors")
         self._act_add_event.setShortcut(QtGui.QKeySequence("Ctrl+M"))
         self._act_add_event.setToolTip(
             "File the region selected on the trace as a hand-made event in the table named "
@@ -1848,7 +1862,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # table he has already curated and exported: on a clean recording the report
         # shows ~1.0x everywhere and the decision is free, and on his own -600 mV apo
         # file it shows the real factor. Nothing is installed by opening it.
-        self._act_compare_baseline = analysis_menu.addAction(
+        self._act_compare_baseline = events_menu.addAction(
             "&Compare baseline estimators…")
         self._compare_baseline_tooltip = (
             "Show what re-measuring this detection against the configured open-pore "
@@ -1859,7 +1873,6 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_compare_baseline.setEnabled(False)
         self._act_compare_baseline.triggered.connect(self._compare_baseline_estimators)
 
-        analysis_menu.addSection("Explore this recording")
         self._act_plots = analysis_menu.addAction(ANALYSIS_LABELS[PAGE_DISTRIBUTIONS] + "…")
         self._act_plots.setToolTip(
             "Explore the detected events and saved manual measurements in a "
@@ -1889,19 +1902,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_event_plots.setEnabled(False)
         self._act_event_plots.triggered.connect(self._open_event_plots)
 
-        # Lines inside this section split its 13 rows 4 / 3 / 3 / 3: the plot windows · the
-        # gallery, reconcile and labels · the Preprocess workspace and noise spectra · the
-        # sub-state fit and the subpopulations.
-        analysis_menu.addSeparator()
-        # Beside "Event plots", not up in *Curate* with the Event inspector, and the
-        # grouping is real rather than a concession: these two are the app's "all of your
-        # events at once" windows — one reduces them to a density map / ensemble average,
-        # the other lays them out as a contact sheet. It curates, so *Curate* was where it
-        # was first put; that placement pushed the five plot surfaces to menu item 10,
-        # which is the exact burial `test_the_five_plot_surfaces_are_no_longer_buried_at_
-        # the_end` exists to prevent. Same trade `_act_fit_levels` already lost, resolved
-        # the same way: move the action, never widen the invariant.
-        self._act_event_gallery = analysis_menu.addAction("Event &gallery…")
+        # In Events, directly under the Event inspector: the inspector is one event at a
+        # time, this is all of them at once, and both curate.
+        self._act_event_gallery = events_menu.addAction("Event &gallery…")
         self._act_event_gallery.setToolTip(
             "See every detected event at once as a grid of waveform tiles: sort by dwell "
             "or depth, sweep a box over the bad ones and reject them together. The "
@@ -1910,12 +1913,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_event_gallery.setEnabled(False)
         self._act_event_gallery.triggered.connect(self._open_event_gallery)
 
-        # Reconciliation acts on the event tables from several detectors. It is placed
-        # beside their all-events gallery, after the first plot surfaces: inserting it in
-        # Curate would bury those surfaces past the menu-position limit the launcher/menu
-        # regression suite enforces. The output is a fourth, derived EventSet; sources are
-        # preserved and remain selectable above the shared table.
-        self._act_reconcile = analysis_menu.addAction("&Reconcile detector results…")
+        # Reconciliation acts on the event tables from several detectors, so it sits in
+        # Events with the other commands that act on whole tables. The output is a fourth,
+        # derived EventSet; sources are preserved and remain selectable above the shared table.
+        self._act_reconcile = events_menu.addAction("&Reconcile detector results…")
         self._act_reconcile.setToolTip(
             "Combine overlapping candidates from detector results—or manual and automatic "
             "candidates in one table—into a separate reconciled event table. Choose union, "
@@ -1929,10 +1930,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # Beside Reconcile, because these two are the commands that decide WHICH event
         # tables a recording has -- one derives a table, the other takes one away. No
         # shortcut: a destructive command does not get a key that can be hit by accident,
-        # and Edit ▸ Undo (which does have one) is the way back. The placement is also
-        # forced: anything inserted earlier pushes the plot surfaces further down this menu,
-        # and their position here is a product invariant with a test of its own.
-        self._act_discard_table = analysis_menu.addAction("&Discard this detection table…")
+        # and Edit ▸ Undo (which does have one) is the way back.
+        self._act_discard_table = events_menu.addAction("&Discard this detection table…")
         self._act_discard_table.setToolTip(
             "Throw away the event table on screen: its events leave the project, and so do "
             "the plots, figures and exports that read them. Edit ▸ Undo puts it back, with "
@@ -1941,20 +1940,18 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_discard_table.setEnabled(False)
         self._act_discard_table.triggered.connect(self._discard_detection_table)
 
-        # Beside the gallery because the gallery is where labelling happens. NOT earlier in
-        # the menu: anything ahead of `_act_plots` pushes the five plot surfaces to item 10,
-        # which `test_the_five_plot_surfaces_are_no_longer_buried_at_the_end` forbids.
-        self._act_labels = analysis_menu.addAction("Event &labels…")
+        # Beside the gallery because the gallery is where labelling happens.
+        self._act_labels = events_menu.addAction("Event &labels…")
         self._act_labels.setToolTip(
             "Define the labels you want to apply to events — a molecule, an event class, a "
             "sub-state count, anything. The list becomes the 1–9 keys in the Event gallery "
             "and the Event inspector.")
         self._act_labels.triggered.connect(self._edit_labels)
 
-        analysis_menu.addSeparator()
-        # After _act_plots (which must stay item 8). ALWAYS enabled: disabled, ⌘⇧F would
-        # fall through to the event table, whose curation keys ignore modifiers.
-        self._act_signal_conditioning = analysis_menu.addAction("&Preprocess workspace…")
+        # First in Detect: conditioning the signal comes before detecting on it. ALWAYS
+        # enabled: disabled, ⌘⇧F would fall through to the event table, whose curation keys
+        # ignore modifiers.
+        self._act_signal_conditioning = detect_menu.addAction("&Preprocess workspace…")
         self._act_signal_conditioning.setShortcut(QtGui.QKeySequence("Ctrl+Shift+F"))
         self._act_signal_conditioning.setToolTip(
             "Edit the classical detectors' signal chain in execution order, with its "
@@ -2001,7 +1998,6 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_psd_selection.setEnabled(False)
         self._act_psd_selection.triggered.connect(self._open_psd_for_selection)
 
-        analysis_menu.addSeparator()
         # Sub-state level fitting. USER-INITIATED, ALWAYS. It is deliberately not part of
         # detection, not an AnalysisModule, and not triggered by selection or by results
         # changing: it is an added capability with its own parameters, and a second
@@ -2045,7 +2041,6 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_show_saved_subpop.setEnabled(False)
         self._act_show_saved_subpop.triggered.connect(self._show_saved_subpop_report)
 
-        analysis_menu.addSection("Compare recordings")
         self._act_iv = analysis_menu.addAction(ANALYSIS_LABELS[PAGE_IV] + "…")
         self._act_iv.setToolTip(
             "Gather (voltage, open-pore current) from every open recording, fit I vs V, "
@@ -2074,14 +2069,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             "and curate its events with the main workspace tools.")
         self._act_incubation_study.triggered.connect(self._open_incubation_study)
 
-        # EXPORT IS ONE SUBMENU, not a fifth run of fourteen rows: none of its commands has a
-        # shortcut, and as a run they made the menu 40 rows long. Three groups, divided by
-        # lines: what is written out (5), the hand-made events (3), the figures (6). The sync
-        # slots below stay on the top menu — it always opens before this one, so they run in
-        # time.
-        analysis_menu.addSeparator()
-        self._analysis_export_menu = analysis_menu.addMenu("E&xport")
-        export_menu = self._analysis_export_menu
+        # THE EXPORT COMMANDS (File ▸ Export). None of them has a shortcut. Three groups,
+        # divided by lines: the tables and traces that are written out (5), the switch that
+        # says whether hand-made events go with them, and the figures (5).
         self._act_export_events = export_menu.addAction("Export &events…")
         self._act_export_events.setToolTip(
             "Export the current detection's events to CSV (the accepted/curated-in "
@@ -2146,8 +2136,6 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_export_levels.setEnabled(False)
         self._act_export_levels.triggered.connect(self._export_levels)
 
-        export_menu.addSeparator()
-
         # The scope switch for what LEAVES the app. Default on, which is how every export has
         # always behaved; off keeps the events people drew out of the events and training
         # exports (they stay in the table, the gallery and the counts). Disabled on the Manual
@@ -2164,7 +2152,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             "writes every event of the tables you choose.")
         self._act_include_hand_made.toggled.connect(self._on_include_hand_made_toggled)
 
-        self._act_convert_measurements = export_menu.addAction(
+        # These two are not exports — they make events in a table of this project — so they
+        # sit in Events, with the other commands that act on the event tables.
+        self._act_convert_measurements = events_menu.addAction(
             "Convert old &measurements to events…")
         self._act_convert_measurements.setToolTip(
             "Turn the manual measurements saved in this project into hand-made events in this "
@@ -2174,7 +2164,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_convert_measurements.setEnabled(False)
         self._act_convert_measurements.triggered.connect(self._convert_measurements)
 
-        self._act_copy_hand_made = export_menu.addAction("&Copy hand-made events to…")
+        self._act_copy_hand_made = events_menu.addAction("Cop&y hand-made events to…")
         self._act_copy_hand_made.setToolTip(
             "Copy the events you drew by hand in the table on screen into another table of this "
             "channel (Schmitt, CUSUM, Manual...). Each copy is measured the way that table "
@@ -2182,8 +2172,6 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             "independent of the originals.")
         self._act_copy_hand_made.setEnabled(False)
         self._act_copy_hand_made.triggered.connect(self._copy_hand_made_events)
-
-        export_menu.addSeparator()
 
         self._act_export_density = export_menu.addAction("Export &density figure…")
         self._act_export_density.setToolTip(
@@ -2225,18 +2213,56 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_edit_report_figure.setEnabled(False)
         self._act_edit_report_figure.triggered.connect(lambda: self._edit_report_figure())
 
-        self._act_figure_library = export_menu.addAction("Figure &Library…")
+        self._act_figure_library = analysis_menu.addAction("&Figure Library…")
         self._act_figure_library.setToolTip(
             "Named figure snapshots saved in this project, separate from the Event Gallery.")
         self._act_figure_library.triggered.connect(self._open_figure_library)
 
-        analysis_menu.addSeparator()
         self._act_analysis_home = analysis_menu.addAction(ANALYSIS_LABELS[PAGE_HOME] + "…")
         self._act_analysis_home.setToolTip("Browse every analysis and its requirements without running analysis.")
         self._act_analysis_home.triggered.connect(self._open_analysis_home)
-        self._act_first_analysis_guide = analysis_menu.addAction(ANALYSIS_LABELS["guided_first_analysis"] + "…")
-        self._act_first_analysis_guide.setToolTip("A self-paced walkthrough with optional synthetic practice data; scientific settings are not changed automatically.")
-        self._act_first_analysis_guide.triggered.connect(self._open_first_analysis_guide)
+
+        # WHERE EACH COMMAND LIVES. ``None`` is a line. Lines and not section headings: a
+        # native macOS menu draws a heading as one more line and drops its words. "Guided
+        # first analysis…" is in Help only, and "Analysis home…" in Analysis only (each used
+        # to be listed in both).
+        stage_menus = (
+            (detect_menu, (
+                self._act_signal_conditioning, None,
+                self._act_run_detection, self._act_batch_detect, None,
+                self._act_load_ml_model, self._act_run_ml_detection, None,
+                self._act_measure, self._act_add_event)),
+            (events_menu, (
+                self._act_event_inspector, self._act_event_gallery, self._act_labels, None,
+                self._act_reconcile, self._act_discard_table, self._act_compare_baseline, None,
+                self._act_convert_measurements, self._act_copy_hand_made)),
+            (analysis_menu, (
+                self._act_analysis_home, None,
+                self._act_plots, self._act_distribution_summaries,
+                self._act_comparison_figures, self._act_event_plots, self._act_fit_levels,
+                self._act_subpop, self._act_show_saved_subpop, None,
+                self._act_psd, self._act_psd_selection, self._act_iv, self._act_vdep, None,
+                self._act_incubation_study, self._act_figure_library)),
+            (export_menu, (
+                self._act_export_events, self._act_export_processed,
+                self._act_export_event_statistics, self._act_export_training,
+                self._act_export_levels, None,
+                self._act_include_hand_made, None,
+                self._act_export_figure, self._act_edit_report_figure,
+                self._act_export_density, self._act_edit_density, self._act_density_style)),
+        )
+        for menu, rows in stage_menus:
+            for row in rows:
+                if row is None:
+                    menu.addSeparator()
+                else:
+                    # The row is in this menu already: it was made there, which also makes
+                    # the menu its PARENT (Qt sends a hovered row's status tip to the parent
+                    # when a menu is popped up on its own). Adding a row a menu already holds
+                    # moves it to the end, so one pass in the table's order leaves the rows
+                    # in that order with the lines between the groups.
+                    menu.addAction(row)
+
         self._build_window_menu(menubar)
         help_menu = self.menuBar().addMenu("&Help")
         self._act_user_guide = help_menu.addAction("User guide…")
@@ -2254,37 +2280,48 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                 act.setText(act.text().rstrip("…") + " — not included in this copy")
                 act.setToolTip(MISSING_SENTENCE)
         help_menu.addSeparator()
-        help_menu.addAction(self._act_first_analysis_guide)
-        help_menu.addAction(self._act_analysis_home)
+        self._act_first_analysis_guide = help_menu.addAction(
+            ANALYSIS_LABELS["guided_first_analysis"] + "…")
+        self._act_first_analysis_guide.setToolTip("A self-paced walkthrough with optional synthetic practice data; scientific settings are not changed automatically.")
+        self._act_first_analysis_guide.triggered.connect(self._open_first_analysis_guide)
         help_menu.addSeparator()
         self._act_about = help_menu.addAction("About NanoScope…")
         self._act_about.setToolTip("Identify this running build and copy local, path-free diagnostics.")
         self._act_about.triggered.connect(self._open_build_info)
 
-        # Every launcher surface's gate (Plots, density/ensemble, PSD, I-V, V-dependence and
-        # the figure export) is re-derived through the ONE shared path, so opening the menu and
-        # looking at the always-visible launcher can never report different realities.
-        analysis_menu.aboutToShow.connect(self._sync_analysis_surfaces)
-        # Batch detect is live once >=1 open recording has a current channel + known rate.
-        analysis_menu.aboutToShow.connect(self._sync_batch_detect_action)
-        # Run-ML enablement depends on a model being loaded (from the panel or the
-        # menu), which can change any time; re-derive it whenever the menu opens.
-        analysis_menu.aboutToShow.connect(self._sync_ml_detection_action)
-        # ...and Run detection likewise (S7-CAL1 / CAL2). Its gate follows the session's
-        # EFFECTIVE channel kind, which a Calibration-panel override moves without any
-        # selection change; until this line the action kept its pre-override state until
-        # the next click on a file row (measured: the panel's Detect button and this
-        # action disagreeing about one recording).
-        analysis_menu.aboutToShow.connect(self._sync_detection_action)
-        # ...and Export processed trace…, whose gate moves with the PREPROCESS FORM — a
-        # stage ticked on the Preprocess tab, with no selection change and no run, is what
-        # turns this item live. There is no signal in this window for "the chain changed"
-        # (the form belongs to AnalysisPanel), and opening the menu is the only moment the
-        # answer has to be right, so it is re-derived here. Deriving it on a timer instead
-        # would be a greyed item that ungreys itself while the pointer is over it.
-        analysis_menu.aboutToShow.connect(self._sync_processed_export_action)
-        analysis_menu.aboutToShow.connect(self._sync_reconcile_action)
-        analysis_menu.aboutToShow.connect(self._sync_discard_table_action)
+        # THE GATES ARE RE-DERIVED WHEN A MENU OPENS. All seven, on each of the five menus that
+        # hold a gated command (File is there for its Export submenu, which it always opens
+        # before): a row can then be moved between these menus without its gate going stale.
+        gate_syncs = (
+            # Every launcher surface's gate (Plots, density/ensemble, PSD, I-V, V-dependence,
+            # the gallery and the figure export) is re-derived through the ONE shared path, so
+            # opening a menu and looking at the always-visible launcher can never report
+            # different realities.
+            self._sync_analysis_surfaces,
+            # Batch detect is live once >=1 open recording has a current channel + known rate.
+            self._sync_batch_detect_action,
+            # Run-ML enablement depends on a model being loaded (from the panel or the
+            # menu), which can change any time; re-derive it whenever the menu opens.
+            self._sync_ml_detection_action,
+            # ...and Run detection likewise (S7-CAL1 / CAL2). Its gate follows the session's
+            # EFFECTIVE channel kind, which a Calibration-panel override moves without any
+            # selection change; until this line the action kept its pre-override state until
+            # the next click on a file row (measured: the panel's Detect button and this
+            # action disagreeing about one recording).
+            self._sync_detection_action,
+            # ...and Export processed trace…, whose gate moves with the PREPROCESS FORM — a
+            # stage ticked on the Preprocess tab, with no selection change and no run, is what
+            # turns this item live. There is no signal in this window for "the chain changed"
+            # (the form belongs to AnalysisPanel), and opening the menu is the only moment the
+            # answer has to be right, so it is re-derived here. Deriving it on a timer instead
+            # would be a greyed item that ungreys itself while the pointer is over it.
+            self._sync_processed_export_action,
+            self._sync_reconcile_action,
+            self._sync_discard_table_action,
+        )
+        for menu in (file_menu, export_menu, detect_menu, events_menu, analysis_menu):
+            for sync in gate_syncs:
+                menu.aboutToShow.connect(sync)
 
         # Last, because it walks the finished menu tree: make the sentences readable.
         self._install_menu_hover_help()
@@ -2302,7 +2339,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         and on macOS the menu bar is NATIVE, where Qt paints no action tooltip whatever
         that flag says, which is why ``_sync_undo_actions`` already writes Undo's reason
         into the LABEL. The cost was not decorative: the app's only browsable sentence
-        naming batch curation is Analysis > Event gallery...'s "sweep a box over the bad
+        naming batch curation is Events > Event gallery...'s "sweep a box over the bad
         ones and reject them together", and it had never once been readable.
 
         WHAT IS DONE. Every menu's ``hovered`` signal — which Qt emits for native macOS
@@ -2329,11 +2366,11 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # over the finished menu bar left `_act_plots` and its six siblings as dead C++
         # objects and `_wire` raised "Internal C++ object (QAction) already deleted" before
         # the window could show. findChildren is recursive and takes no ownership, so it
-        # reaches the four submenus (Open Recent, Open Recent Project, Panels and Analysis ▸
-        # Export) safely. Ten menus are wired here: the six on the bar and those four. An
-        # eleventh, untitled one appears under the menu bar later — Qt's own overflow
-        # ("extension") popup, built lazily; it holds copies of the four top-level titles,
-        # which carry no sentences, so nothing is lost by missing it.
+        # reaches the four submenus (Open Recent, Open Recent Project, File ▸ Export and
+        # Panels) safely. Twelve menus are wired here: the eight on the bar and those four.
+        # One more, untitled, appears under the menu bar later — Qt's own overflow
+        # ("extension") popup, built lazily; it holds copies of the top-level titles, which
+        # carry no sentences, so nothing is lost by missing it.
         for menu in self.menuBar().findChildren(QtWidgets.QMenu):
             menu.setToolTipsVisible(True)
             menu.hovered.connect(self._show_menu_action_help)
@@ -2385,7 +2422,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         """Withdraw the hover sentence — but only while it is still the message on screen, and
         not while a menu that is still open is on the row it was written for.
 
-        The second condition is for leaving a submenu (Analysis ▸ Export, File ▸ Open Recent)
+        The second condition is for leaving a submenu (File ▸ Export, File ▸ Open Recent)
         for a row of the menu that opened it. Qt makes that row current and emits ``hovered``,
         which shows its sentence, and only then hides the submenu, whose ``aboutToHide`` queues
         this withdrawal; without the check the queued call removes the sentence of the row the
@@ -2493,14 +2530,15 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             # starts and because the chip has always meant that door. The gallery is the
             # other half of the same stage and the chip is the only thing that ever pointed
             # at either — so it now names it, rather than opening a second window nobody
-            # asked for. (The gallery's own always-visible door is the ▤ launcher button
-            # beside this row, and Ctrl+G.)
+            # asked for. (The gallery's own door is its button on the launcher row under
+            # this one, which a narrow window keeps under More, and Ctrl+G.)
             self._open_event_inspector()
             if self._act_event_gallery.isEnabled():
                 self.statusBar().showMessage(
                     "Curating one event at a time. To judge them all at once — sort by "
-                    "dwell or depth, sweep a box over the bad ones — use ▤ Event gallery "
-                    "on the row above the trace, or Ctrl+G.", 8000)
+                    "dwell or depth, sweep a box over the bad ones — open the Event gallery: "
+                    "Ctrl+G, or its button on the row above the trace (under More in a "
+                    "narrow window).", 8000)
         elif stage is Stage.ANALYZE:
             self._open_analysis_home()
 
@@ -2511,13 +2549,13 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._inspector_tabs.setCurrentWidget(self._cal_scroll)
 
     def _reveal_detection_panel(self) -> None:
-        """Raise the Inspector dock and select its Analysis tab (the DetectionPanel lives there)."""
+        """Raise the Inspector dock and select its Detect tab (the DetectionPanel lives there)."""
         self._inspector.show()
         self._inspector.raise_()
         self._inspector_tabs.setCurrentWidget(self._analysis_panel)
 
     def _reveal_measure_panel(self) -> None:
-        """Raise the Inspector's Analysis tab AND its inner Manual measurement tab.
+        """Raise the Inspector's Detect tab AND its inner Manual tab.
 
         Same two-step reveal the workflow strip performs for Preprocess / Detection — the
         outer tab, then the inner one — so there is one way to bring an Analysis sub-tab
@@ -2885,7 +2923,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._file_dock.createSegmentRequested.connect(self._create_segment_from_selection)
         # Closing a recording is routed through MainWindow for the same reason: closing a parent
         # that has segments cut from it is a data-loss decision (_close_document owns the guard),
-        # and the Files-dock button and File ▸ Close document must not disagree about it.
+        # and the Files-dock button and File ▸ Close recording must not disagree about it.
         self._file_dock.closeDocumentRequested.connect(self._close_document)
         self._trace_view.sigMeasureChanged.connect(lambda *_: self._sync_create_segment_action())
         # A discarded mask fires ONLY ``sigMeasureCleared`` (Measure stays on with nothing to
@@ -2901,7 +2939,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._workflow_strip.stageActivated.connect(self._on_stage_activated)
 
         # The open-pore re-measure / comparison speaks through ONE channel, whether it
-        # was asked for from the Analysis menu or from the stale banner's own button.
+        # was asked for from the Events menu or from the stale banner's own button.
         # The panel owns the decision and the message; MainWindow owns the status bar.
         self._analysis_panel.baselineJobStatus.connect(self._on_baseline_job_status)
 
@@ -3463,7 +3501,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_batch_detect.setEnabled(bool(self._detectable_targets()))
 
     def _batch_detect(self) -> None:
-        """Analysis ▸ Batch detect… — run the form's params over every open recording that
+        """Detect ▸ Batch detect… — run the form's params over every open recording that
         has a current channel + known rate, off-thread, with THE DETECTOR THE DETECTION
         PANEL HAS SELECTED (Schmitt or CUSUM; `AnalysisPanel.batch_detector`). The form
         decides, whatever table is on screen; ML is never batched.
@@ -3879,7 +3917,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             layer = self._session.add_layer(doc_id, info.index)
             self._session.set_layer_excluded(layer.layer_id, False)
         self.statusBar().showMessage(
-            f"Added “{doc.display_name}” to the view. Overlay/Stacked (File Manager) decide "
+            f"Added “{doc.display_name}” to the view. Overlay/Stacked (Recordings panel) decide "
             f"whether comparable channels share a pane.", 8000)
 
     def _announce_switch(self, doc_id: str) -> None:
@@ -3892,7 +3930,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         name = self._session.document(doc_id).display_name
         self.statusBar().showMessage(
             f"Showing “{name}”. {len(others)} other recording(s) stay open — tick a channel in "
-            f"the File Manager to draw it alongside for comparison.", 10_000)
+            f"the Recordings panel to draw it alongside for comparison.", 10_000)
 
     def _ensure_something_shown(self) -> None:
         """After a close, never leave recordings listed but the viewer blank. If nothing is
@@ -4085,7 +4123,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._signal_conditioning.set_run_enabled(self._act_run_detection.isEnabled())
 
     def _run_detection(self) -> None:
-        """The Analysis ▸ Run detection action — delegate to the panel so params and
+        """The Detect ▸ Run detection action — delegate to the panel so params and
         gating live in one place.
 
         THE MENU'S DOOR, NOT THE PROGRAMMATIC ONE. ``trigger_detection_from_menu`` is
@@ -4093,7 +4131,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         (``confirm_replacing_curation``), and this action is a person's click exactly as
         the Detect button is — the two must not disagree about whether re-running over ten
         hand rejections asks first. Measured on the -1000 mV recording before this line
-        changed: 10 hand rejects (100 accepted of 110), Analysis ▸ Run detection ->
+        changed: 10 hand rejects (100 accepted of 110), Detect ▸ Run detection ->
         ``confirm_replacing_curation called: False``, a run started, curation gone. The
         stale banner's Re-run, the scripts and the suite keep ``trigger_detection``, which
         is deliberately unprompted; see both docstrings on AnalysisPanel.
@@ -4112,7 +4150,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         the menu path accepted a model with no TensorFlow message anywhere (DET-01).
         Disabled WITH its reason: the tooltip carries the panel gate label's exact
         sentence. Re-derived here because this sync already runs everywhere the ML
-        gates can change (the Analysis menu's aboutToShow, every selection retarget)."""
+        gates can change (a menu's aboutToShow, every selection retarget)."""
         from ..analysis import ml_detect
 
         tf_ok = ml_detect.TENSORFLOW_AVAILABLE
@@ -4123,12 +4161,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_run_ml_detection.setEnabled(self._analysis_panel.can_run_ml())
 
     def _run_ml_detection(self) -> None:
-        """The Analysis ▸ Run ML detection action — delegate to the panel so the model,
+        """The Detect ▸ Run ML detection action — delegate to the panel so the model,
         range and thresholds live in one place."""
         self._analysis_panel.trigger_ml_detection()
 
     def _load_ml_model(self) -> None:
-        """The Analysis ▸ Load ML model action — delegate to the panel's file dialog so
+        """The Detect ▸ Load ML model action — delegate to the panel's file dialog so
         the loaded-model state has a single owner; then re-gate the Run-ML action.
 
         Refuses, with the gate's reason, if it fires while TensorFlow is absent — the
@@ -4203,7 +4241,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_export_processed.setStatusTip(gate)
 
     def _export_processed_trace(self) -> None:
-        """Analysis ▸ Export ▸ Export processed trace… — the conditioned samples, through the panel.
+        """File ▸ Export ▸ Export processed trace… — the conditioned samples, through the panel.
 
         The panel owns the write (it holds the chain, the target and the cursor bounds) and
         reports into its own status label; that label lives on the Manual-measurement tab,
@@ -4248,7 +4286,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._act_annotate.blockSignals(was)
 
     def _add_event_from_cursors(self) -> None:
-        """Analysis ▸ Add event from cursors (Ctrl+M) — file the Measure region as an event.
+        """Detect ▸ Add event from cursors (Ctrl+M) — file the Measure region as an event.
 
         Reports the FIRST real blocker rather than failing silently, which is what the
         panel's own shortcut did (``add_current`` returns False and says nothing when there
@@ -4264,12 +4302,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             return
         if not panel.can_measure():
             self.statusBar().showMessage(
-                "The selected current channel is not shown. Tick that channel in the File "
-                "Manager, then turn on Measure and press Ctrl+M again.", 10000)
+                "The selected current channel is not shown. Tick that channel in the "
+                "Recordings panel, then turn on Measure and press Ctrl+M again.", 10000)
             return
         if not panel.is_active():
             self.statusBar().showMessage(
-                "Measure is off. Turn on Analysis ▸ Measure event, then drag a region on "
+                "Measure is off. Turn on Detect ▸ Measure event, then drag a region on "
                 "the trace and press Ctrl+M.", 10000)
             return
         bounds = self._trace_view.measure_bounds()
@@ -4281,7 +4319,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if sel is None or target != sel:
             self.statusBar().showMessage(
                 "The cursors are on another recording or channel than the one in the "
-                "Analysis panel. Select that channel, then press Ctrl+M again.", 10000)
+                "Detect tab. Select that channel, then press Ctrl+M again.", 10000)
             return
         self._trace_keys.add()
 
@@ -4325,7 +4363,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         return dialog.selected_ids()
 
     def _convert_measurements(self) -> None:
-        """Analysis ▸ Export ▸ Convert old measurements to events…"""
+        """Events ▸ Convert old measurements to events…"""
         plan = self._analysis_panel.conversion_plan()
         if not plan:
             self.statusBar().showMessage("There are no saved measurements to convert.", 8000)
@@ -4352,7 +4390,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         return targets[labels.index(label)] if ok else None
 
     def _copy_hand_made_events(self) -> None:
-        """Analysis ▸ Export ▸ Copy hand-made events to…"""
+        """Events ▸ Copy hand-made events to…"""
         target = self._choose_copy_target()
         if target is None:
             return
@@ -4363,7 +4401,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._keep_curation_place = False
 
     def _include_hand_made(self) -> bool:
-        """The state of Analysis ▸ Export ▸ Include hand-made events in exports."""
+        """The state of File ▸ Export ▸ Include hand-made events in exports."""
         return bool(self._act_include_hand_made.isChecked())
 
     def _on_include_hand_made_toggled(self, on: bool) -> None:
@@ -4397,7 +4435,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         return dict(offers)[label] if ok else None
 
     def _export_event_statistics(self) -> None:
-        """Analysis ▸ Export ▸ Export event statistics…"""
+        """File ▸ Export ▸ Export event statistics…"""
         scope = self._choose_statistics_scope()
         if scope is None:
             self.statusBar().showMessage("There are no events to export statistics for.", 8000)
@@ -4517,7 +4555,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                 "Measure is on but no region is selected. Press C over an event, or drag a "
                 "region, to choose what to centre."
                 if self._trace_view.measure_empty() else
-                "Turn on Measure (Analysis ▸ Measure event) and drag a region on the trace to "
+                "Turn on Measure (Detect ▸ Measure event) and drag a region on the trace to "
                 "choose what to centre.", 8000)
             return
         x0, x1 = region
@@ -4738,7 +4776,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         marks dirty by itself (see :meth:`_mark_dirty_for_document_set`)."""
         if not self._can_create_segment():
             self.statusBar().showMessage(
-                "Turn on Measure (Analysis ▸ Measure event) and drag a region on the trace to "
+                "Turn on Measure (Detect ▸ Measure event) and drag a region on the trace to "
                 "choose what to segment.", 8000)
             return
         parent_id = self._current_selection[0]
@@ -5552,7 +5590,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
     # -- event inspector -----------------------------------------------------------------------
     def _open_event_inspector(self) -> None:
-        """Analysis ▸ Event inspector… — open (or re-focus) the single EventInspectorWindow, fed
+        """Events ▸ Event inspector… — open (or re-focus) the single EventInspectorWindow, fed
         the current detection's SHARED events df, in whichever host the user chose (its own
         window, or docked beside the trace). MainWindow stays the only panel-importer: it
         builds the window, wires the two-way selection + acceptance sync to the AnalysisPanel
@@ -5945,7 +5983,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._undo_events()
 
     def _edit_labels(self) -> None:
-        """Analysis ▸ Event labels… — edit the palette.
+        """Events ▸ Event labels… — edit the palette.
 
         Deliberately a plain table of ``key``, ``value``, ``hotkey``: the vocabulary is the
         USER'S, and any fixed list this app shipped would be wrong for the next bench. A
@@ -6154,7 +6192,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._event_inspector.set_vocabulary(self._label_vocab)
 
     def _open_event_gallery(self) -> None:
-        """Analysis ▸ Event gallery… — open (or re-focus) the single EventGalleryWindow.
+        """Events ▸ Event gallery… — open (or re-focus) the single EventGalleryWindow.
 
         Wired exactly like the inspector, and deliberately so: the gallery installs the SAME
         shared events df and announces curation through the same three signals, so both
@@ -7199,7 +7237,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self.statusBar().showMessage(message, 8000)
 
     def _compare_baseline_estimators(self) -> None:
-        """Analysis ▸ Compare baseline estimators… — delegate to the panel.
+        """Events ▸ Compare baseline estimators… — delegate to the panel.
 
         The window owns the menu, the panel owns the detection, the trace and the
         controller; this posts the honest reason when the panel refuses, exactly as
@@ -7730,7 +7768,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
     @QtCore.Slot(str)
     def _close_document(self, doc_id: str) -> None:
-        """THE close-a-recording path — the Files dock's Close button and File ▸ Close document
+        """THE close-a-recording path — the Files dock's Close button and File ▸ Close recording
         both land here, so the segment guard can never be bypassed by using the other one.
 
         Closing a recording that has segments cut from it silently made those segments
@@ -7946,7 +7984,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self.statusBar().showMessage(
                 "Overlay groups comparable channels ACROSS recordings, and only one "
                 "recording is shown — so it lays out exactly like Stacked. Right-click a "
-                "recording in the Files dock and choose “Add to view (compare)” to bring a "
+                "recording in the Recordings panel and choose “Add to view (compare)” to bring a "
                 "second one in.", 10000)
 
     def _sync_view_actions(self) -> None:
@@ -9312,7 +9350,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         project's UI lessons therefore point the same way: the label carries the reason.
         The labels, in the order the branches below test for them: "Undo <what>" (there
         is a step and it names itself); a bare "Undo" (there is one and it does not);
-        "Undo — nothing on this table; the threshold detector (3 steps) on this channel"
+        "Undo — nothing on this table; the Schmitt detector (3 steps) on this channel"
         (the history is real and one detector switch away); "Undo — this table's oldest
         history was dropped at the 30-step ceiling (4 steps lost)" (it existed and a
         ceiling took it — see the comment at that branch, which names each ceiling);

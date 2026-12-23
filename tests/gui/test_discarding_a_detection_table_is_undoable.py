@@ -6,7 +6,7 @@ Two gaps from the 2026-12-17 undo audit, closed by one mechanism:
   over (a re-run leaves a table behind) or carried in the project for ever. Switching away
   only hid it.
 * **A FIRST run was not a step.** ``EventHistory.checkpoint`` establishes a first table as the
-  baseline and pushes nothing, so the one action the user most often regrets — "I ran Trigger,
+  baseline and pushes nothing, so the one action the user most often regrets — "I ran Schmitt,
   I changed my mind" — had no Edit ▸ Undo.
 
 Both are the same fact about the event stack: it holds versions of a table that EXISTS, and
@@ -251,7 +251,7 @@ def test_the_steps_go_when_the_recording_closes(detected, qtbot):
 # ================================================================================================
 
 def test_a_first_detection_can_be_undone(window, tmp_path, qtbot):
-    """The gap the owner asked about: "I applied Trigger and changed my mind"."""
+    """The gap the owner asked about: "I applied Schmitt and changed my mind"."""
     signal = _signal()
     doc_id, channel = _install(window, _doc(tmp_path, signal))
     key = (doc_id, channel, "detect.schmitt")

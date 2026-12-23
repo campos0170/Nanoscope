@@ -80,9 +80,9 @@ external. The complete contract is documented in
 
 1. **File ▸ Open…** a recording (e.g. an `.abf`). The current channel is selected automatically.
 2. Set units in the **Calibration** tab if needed (see the note on current gain below).
-3. Press **Ctrl+D** (Analysis ▸ Run detection) to detect events. They appear in the event table and
+3. Press **Ctrl+D** (Detect ▸ Run detection) to detect events. They appear in the event table and
    as shaded spans on the trace.
-4. **Analysis ▸ Event inspector…** to browse and curate events; **Analysis ▸ Distributions…** to plot
+4. **Events ▸ Event inspector…** to browse and curate events; **Analysis ▸ Distributions…** to plot
    dwell/amplitude distributions, scatter, clusters, and fits.
 
 ### High-pass and quantitative measurements
@@ -109,11 +109,11 @@ current channel. Agreement (`support > 1`) requires identical analysed ranges; a
 coverage, but NanoScope suppresses event-rate claims when that coverage cannot be compared safely.
 Alternatively, one detector table becomes eligible after it
 contains both automatic candidates and hand-added missed events, so manual and detector candidates
-can be deduplicated. Add misses to that **source detector table** first, then choose **Analysis ▸
+can be deduplicated. Add misses to that **source detector table** first, then choose **Events ▸
 Reconcile detector results…**. Preview an overlap rule and the required detector support, create the
 separate **Reconciled** table, and use the **Event table** selector to move between it and the
 unchanged sources. Accept/reject and apply structured labels in the Event Inspector or Event Gallery.
-Resolve any reported label or contradictory accept/reject conflicts before choosing **Analysis ▸ Export ▸
+Resolve any reported label or contradictory accept/reject conflicts before choosing **File ▸ Export ▸
 Export events for training…**; an unresolved review decision is excluded from Reviewed export until
 you explicitly accept or reject it.
 

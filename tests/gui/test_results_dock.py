@@ -182,7 +182,7 @@ def test_the_results_dock_is_a_real_dock_with_a_stable_object_name(window):
 
 def test_view_panels_lists_the_docks_and_results_has_its_key(window, qapp):
     actions = [a for a in _panels_menu(window).actions() if not a.isSeparator()]
-    assert [a.text() for a in actions] == ["File Manager", "Inspector", "Results"]
+    assert [a.text() for a in actions] == ["Recordings", "Inspector", "Results"]
     toggle = actions[2]
     assert toggle is window._act_toggle_results
     assert toggle.shortcut() == QtGui.QKeySequence("Ctrl+Shift+R")
@@ -215,7 +215,7 @@ def test_the_results_surface_lives_in_the_dock_and_the_panel_still_owns_it(windo
     assert root.indexOf(panel._results_host) == -1
     assert root.stretch(root.indexOf(panel.detection_panel)) == 1
     assert [panel.results_tabs.tabText(i) for i in range(4)] == [
-        "Events", "Summary", "Fits", "Quality"]
+        "Events", "Summary", "Fits", "Detector score"]
     assert all(panel.results_tabs.tabToolTip(i) for i in range(4))
 
 

@@ -209,7 +209,7 @@ class MLDetect:
     """
 
     id = "detect.keras"
-    label = "Detect events (Keras ML)"
+    label = "Detect events (ML)"
     version = "1.0"
     accepts_kinds = (ChannelKind.CURRENT,)   # gate: current channels only
     requires_time_base = True                # dwell is undefined without fs

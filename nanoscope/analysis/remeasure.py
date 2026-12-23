@@ -1347,7 +1347,7 @@ section for why those rows had no measurable transition in the first place.
 On recordings without this pathology the same columns move by ~1.0x. The app
 cannot tell the two apart from an exported table alone, which is why this note
 exists: re-measure the recording in NanoScope {version} or later and compare, or
-use Analysis > Compare baseline estimators to see the factor for your own file
+use Events > Compare baseline estimators to see the factor for your own file
 before deciding.
 
 RE-MEASURING IS NOT THE SAME AS RE-DETECTING, AND ON THIS FILE THE DIFFERENCE IS

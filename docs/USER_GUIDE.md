@@ -25,7 +25,7 @@ The Automatic workflow below remains available and unchanged.
 
 For the 2026-09-12 source update, see [Measurement-quality and acquisition-bandwidth
 advisories](MEASUREMENT_RELIABILITY.md): how to inspect baseline/polarity warnings in
-the Results panel's Summary tab, enter acquisition metadata in File Info, and distinguish unassessed
+the Results panel's Summary tab, enter acquisition metadata in File info, and distinguish unassessed
 hardware resolution from the existing software-filter flag. The detailed addendum
 remains a separate companion document; this incubation-focused edition does not
 claim a new audit of all measurement-advisory behavior.
@@ -81,17 +81,17 @@ claim a new audit of all measurement-advisory behavior.
 
 The main window has four regions:
 
-- **Left dock — File Manager.** A tree of open recordings grouped by applied voltage. Each recording
+- **Left dock — Recordings.** A tree of open recordings grouped by applied voltage. Each recording
   expands into its channels; a checkbox next to each channel toggles it in the viewer, and a colour
   swatch sets its trace colour. Dead channels are greyed out.
-- **Centre — the workflow strip** (`Open › Calibrate › Filter › Detect › Curate › Analyze`, showing
+- **Centre — the workflow strip** (`Open › Calibrate › Preprocess › Detect › Curate › Analyze`, showing
   where you are), then the **analysis launcher** row, then **the trace view** with a **navigator**
   strip beneath it (a full-extent overview with a draggable region box).
-- **Right dock — Inspector**, a tabbed panel: **Calibration**, **File Info**, and **Analysis**.
+- **Right dock — Inspector**, a tabbed panel: **Calibration**, **File info**, and **Detect**.
 - **Bottom dock — Results**, under the trace: a toolbar (the **Table** selector, **Columns…**,
   **Merge…**, the table's constant columns such as `recording = …`, and the advisories link), a
   one-line status (the event count, or the amber stale
-  notice), then **Events** / **Summary** / **Fits** / **Quality**. Close it (its ✕,
+  notice), then **Events** / **Summary** / **Fits** / **Detector score**. Close it (its ✕,
   **View ▸ Panels ▸ Results**, or **⇧⌘R**) to give the trace its full height — nothing in it is
   lost; drag its top edge for more rows. It floats or docks on any side, and its place and height
   are remembered.
@@ -108,7 +108,7 @@ The main window has four regions:
   hand-made columns) is kept for when it is back. **Default columns** resets those too.
 
 **Two rules for changes.** Settings take effect when you press the panel's run button: **Apply**
-in Calibration, **Detect** in the Analysis tab, **Update plot** in the Analysis Explorer. A **●** on
+in Calibration, **Detect** in the Detect tab, **Update plot** in the Analysis Explorer. A **●** on
 that button (**Apply ●**, **Detect ●**; Update plot shows a count) means there are edits it has not
 run yet, and **Ctrl/⌘+Return** presses it from the field you are typing in. Curation (accept,
 reject and labels in the event table, the Event inspector and the Event gallery) takes effect at
@@ -117,10 +117,14 @@ once, and **Edit ▸ Undo** takes it back.
 The **analysis launcher** starts with **Analysis home**, followed by shortcuts to
 **Distributions**, **Event waveforms**, **Noise spectrum**, **I-V / conductance**,
 **Voltage dependence**, **Report figures** and **Event gallery**. Full tool names match the
-Analysis menu and Explorer pages. Short labels or glyphs appear when space is limited; hover
-to see the full name. A shortcut you cannot use yet stays on the row, greyed;
+menus and Explorer pages. When space is limited the buttons show short names (Distributions,
+Waveforms, Noise, I-V, Voltage, Report, Gallery), never a symbol alone; hover to see the full
+name. On a Mac all seven fit when the window has the size NanoScope opens at (1440 × 880)
+with both side panels shown. Where they do not all fit, the last buttons move into a **More**
+menu at the end of the row, listed by their full names. A shortcut
+you cannot use yet stays on the row, greyed (under More it reads *(unavailable)*);
 hover it to read what the surface does and why it is not available, or click it to have the reason
-posted in the status bar. Each button opens exactly what the matching **Analysis** menu item does.
+posted in the status bar. Each button opens exactly what the matching menu command does.
 The interactive surfaces share **Analysis Explorer**. Its **Figures** list contains independent
 live figures of all eight types: Distributions, Distribution summaries, Comparison figures, Event
 waveforms, Noise spectrum, I-V / conductance, Voltage dependence and Subpopulations. Several figures
@@ -292,7 +296,7 @@ method within the same study entry point.
 Choose **Curate in main workspace…** on **3 Detect / review** (General/Zn/Cu) or
 **4 Review** (Acid). The prepared recording and its events open in the main event
 table, Event Gallery and Inspector. Accept or reject events, edit boundaries, add
-missed events, merge, annotate, and undo with the usual controls. The persistent
+missed events, merge, and undo with the usual controls. The persistent
 **Incubation study** bar names the exact recording. Choose **Save curation to study**
 to commit edits using that study's measurement definitions; changed geometry is
 remeasured. Then choose **Return to
@@ -416,7 +420,7 @@ on an analytical page, which can update that page's result. Noise and pore-chara
 tools have their own input requirements; event detection is not a prerequisite for opening
 Analysis home or examining a noise spectrum.
 
-**Three different kinds of navigation:** the main-window Inspector's **Analysis** tab contains
+**Three different kinds of navigation:** the main-window Inspector's **Detect** tab contains
 preparation, detection and measurement controls; the separate Explorer has one tab for each
 opened analytical tool; its right inspector shows **Data & analysis** or **Format** for that tool.
 Switching an inspector tab or expanding a group only changes which controls are visible. For a histogram or fitted overlay choose **Distributions**; for ECDF, survival, box or
@@ -431,7 +435,7 @@ Read the displayed source and result state before using it.
 
 ### Guided first analysis
 
-Choose **Guided first analysis…** from **Help**, **Analysis**, or the Analysis home catalog.
+Choose **Guided first analysis…** from **Help** or the Analysis home catalog.
 The guide is modeless: keep it beside the workspace and move between its seven steps while
 using the normal controls. The first time NanoScope runs, when no preferences have been saved
 yet, it opens this guide once by itself, with the **Essential** controls showing (see below);
@@ -473,12 +477,12 @@ the practice calibration to a real recording without checking the acquisition co
 The final normalized filename is checked for overwrite conflicts, and a practice recording
 cannot replace a recording that is currently open.
 
-The Inspector's **Analysis** tab is where the work happens, and it has its own four-tab strip:
+The Inspector's **Detect** tab is where the work happens, and it has its own four-tab strip:
 **Preprocess** (open the workspace at **Filters & drift**, §5, **Event reference**, §5a,
 or **Background comparison**) · **Detection** ·
-**ML** · **Measure**. Preprocess configures the signal and reference; Detection
+**ML** · **Manual**. Preprocess configures the signal and reference; Detection
 and ML produce results shown in the **Results** panel under the trace, on its **Events** tab;
-it also has **Summary**, **Fits** and **Quality** tabs. Essential/Advanced changes control
+it also has **Summary**, **Fits** and **Detector score** tabs. Essential/Advanced changes control
 visibility only.
 **Add event** (Ctrl+M, or **D** on the trace) files the region selected on the trace as a hand-made
 event in the table shown in the Results panel, or in the channel's own **Manual** table when there
@@ -524,16 +528,18 @@ accuracy. Guide checkmarks are separate from these event-review records.
 These additions are intended to make the workflow easier to discover and explain. No formal
 newcomer usability study has yet established a learning-time or error-rate improvement.
 
-Menus: **File** (Open, Open/Save Project, Create segment from selection, Close document, Quit),
-**Edit** (Undo / Redo — §9b), **View** (Overlay/Stacked, Zoom Back/Forward, Reset zoom, drag mode,
-Panels), and **Analysis**, grouped into **Detect** (Run detection, Batch detect, ML model),
-**Curate** (Event inspector, Measure event, Add event from cursors, Compare baseline estimators —
-§9a), **Explore this recording** (Distributions, Distribution summaries, Comparison figures,
-Event waveforms, Event gallery, Reconcile detector results, Discard this detection table, Event
-labels, Noise spectrum),
-**Compare recordings** (I-V / conductance, Voltage dependence) and the **Export** submenu (events, training
-data, figures). **Analysis home** and **Guided first analysis** also have menu entries, here and
-under **Help**. **Window** lists the windows NanoScope opens — the main window,
+Menus: **File** (Open, Open/Save Project, the **Export** submenu, Create segment from selection,
+Close recording, Quit), **Edit** (Undo / Redo — §9b), **View** (Overlay/Stacked, Zoom Back/Forward,
+Reset zoom, drag mode, Panels), then three menus in the order of the workflow strip:
+**Detect** (Preprocess workspace, Run detection, Batch detect, Load ML model, Run ML detection,
+Measure event, Add event from cursors), **Events** (Event inspector, Event gallery, Event labels,
+Reconcile detector results, Discard this detection table, Compare baseline estimators — §9a,
+Convert old measurements to events, Copy hand-made events to) and **Analysis** (Analysis home,
+Distributions, Distribution summaries, Comparison figures, Event waveforms, Fit sub-state levels,
+Subpopulations, Noise spectrum, I-V / conductance, Voltage dependence, Incubation study, Figure
+Library). **File ▸ Export** holds what NanoScope writes for use elsewhere: events, the processed
+trace, event statistics, training data, sub-state levels, and the report and density figures.
+**Guided first analysis** is under **Help**. **Window** lists the windows NanoScope opens — the main window,
 Event inspector, Event gallery, Analysis Explorer (with one indented entry per open page), the
 Figure Library compatibility entry that routes to Explorer, Preprocess workspace, and — once opened this session — Guided first analysis, User guide, About
 NanoScope, the Incubation study launcher and the Original Zn reference recipe — with a check mark
@@ -548,7 +554,7 @@ the workspace; its contents list jumps to a section, and a link to a file or pag
 does not open (it says so). In a copy of NanoScope that does not include the guide, both entries
 are greyed out and say so.
 
-Closed a dock by accident? Reopen it from **View ▸ Panels ▸ File Manager / Inspector / Results**
+Closed a dock by accident? Reopen it from **View ▸ Panels ▸ Recordings / Inspector / Results**
 (**⇧⌘R** toggles Results), or put everything back with **Window ▸ Reset Window Layout…**, which
 asks first, returns the panels to their opening places and sizes and the Event inspector to its own
 window, and forgets remembered window sizes (your analysis is not changed). While the Results panel
@@ -567,7 +573,7 @@ compared. Supported formats:
 | **Axon ABF** (`.abf`) | Read via `neo`. These are ABF‑v1 float recordings; the standard `pyabf` cannot read them. A different `CPYA` variant is detected and refused with a clear message. |
 | **HDF5** (`.h5`, `.hdf5`) | Flat `/current`, `/voltage`, `/conductance` datasets. Units are **not declared** in the file, so they are reported as unknown and you set them in Calibration. Traces are stored as float32; a float64 file whose live values sit below float32 range is not silently flushed to zeros — the downcast is audited and the Issues box names the flushed channel ("…nonzero but below float32 range"). |
 | **TDMS** (`.tdms`) | Modern LabVIEW layout (sample rate known) and a legacy layout (rate **unknown** — the x‑axis is then in samples and detection is disabled honestly). Channels stored as raw **Volts** are flagged as such. |
-| **Text** (`.csv`, `.txt`) | Trace tables: column 0 is the time base, every other column is a signal. Quoted fields are read the way Excel writes them, so a header like `time,"current, pA"` and fully quoted numbers are ordinary input, not damage. A column literally named `current`/`voltage`/`conductance` sets the channel *kind* (so a CSV's current column is analysable); units still stay unknown until you set them. The **time column's header may name its unit** — `time_ms`, `t_us`, `Time (ms)`, `time_s` — and the column is then read in that unit (a Note in File Info says so). A bare `time` is read as seconds; the Issues table below says what happens when that cannot be right. |
+| **Text** (`.csv`, `.txt`) | Trace tables: column 0 is the time base, every other column is a signal. Quoted fields are read the way Excel writes them, so a header like `time,"current, pA"` and fully quoted numbers are ordinary input, not damage. A column literally named `current`/`voltage`/`conductance` sets the channel *kind* (so a CSV's current column is analysable); units still stay unknown until you set them. The **time column's header may name its unit** — `time_ms`, `t_us`, `Time (ms)`, `time_s` — and the column is then read in that unit (a Note in File info says so). A bare `time` is read as seconds; the Issues table below says what happens when that cannot be right. |
 
 **A file with the wrong extension is told what it is.** Open an HDF5 recording named `.abf`, an ABF
 named `.csv`, or either of them under a name this app has never heard of — `.dat`, `.bin`, or no
@@ -595,7 +601,7 @@ measurement point at the right signal from the start.
 **Large files.** Recordings up to ~15 M samples/channel (≈300 s at 50 kHz) open and pan smoothly.
 Above that soft ceiling the app warns and offers to **load a sample range** instead of the whole
 file. Trace rendering uses peak-preserving min/max decimation, so a one-sample spike is never hidden
-when zoomed out. A partly loaded recording is labelled in the Files dock — *(partial: samples
+when zoomed out. A partly loaded recording is labelled in the Recordings panel — *(partial: samples
 30,000,000–31,000,000)*.
 
 **A partial load carries the window's own experimental time.** Load samples 30 M–31 M of a 50 kHz
@@ -617,7 +623,7 @@ figure came out 5.7× wrong on these recordings. The two are:
 
 | Clock | Zero at | Where you see it |
 |---|---|---|
-| **Instrument clock** | the experimental time the acquisition software wrote into the file | the trace's x-axis and its cursor crosshair — labelled *s (instrument clock — this recording starts at t₀ = …)* — and **t₀** in Inspector ▸ File Info |
+| **Instrument clock** | the experimental time the acquisition software wrote into the file | the trace's x-axis and its cursor crosshair — labelled *s (instrument clock — this recording starts at t₀ = …)* — and **t₀** in Inspector ▸ File info |
 | **Recording clock** | the **first sample that was loaded** | the event table's `t_start_s (t₀=0)` column, a hand measurement's `t_start`, and any window a panel takes in seconds |
 
 So on the 30 M–31 M window above, the crosshair reads ≈600 s while an event 2 s into the window
@@ -629,7 +635,7 @@ the number.
 
 ### Read the Issues box
 
-**Inspector ▸ File Info** ends in **Notes** and **Issues**. Notes are advisories (a fallback text
+**Inspector ▸ File info** ends in **Notes** and **Issues**. Notes are advisories (a fallback text
 encoding, a channel stored in raw Volts). Issues are the ones that matter: *this recording is not
 what it looks like.* The box is not decorative, and a file that shows nothing there was read clean —
 it is never "not checked".
@@ -644,24 +650,24 @@ What turns up there:
 | **A non-UTF-8 text file** | Which encoding was fallen back to and why — Latin-1, or UTF-16, which is what Excel's "Unicode Text" and LabVIEW write by default. A clean fallback is a **Note**; it becomes an **Issue** only when the decode was lossy, i.e. characters in your file did not survive. Either way the interval and span checks above still run on a UTF-16 file, which they did not always. |
 | **A load window that outran the file** | What was asked for, where the file actually ends, and the consequence that matters: *if this window came from a saved project, the recording is not the length it was when that project was saved.* |
 | **An HDF5 `/time` longer or shorter than the signal** | How far past (or short of) the last sample the file's own clock runs, and that the samples that exist are what every duration here is computed from. |
-| **A time base that cannot be in seconds** — an HDF5 `/time` or a CSV time column with an undeclared unit, stepping by 100 or 20,000 per sample, which is what an exporter logging **microseconds or nanoseconds** writes | The step it measured, the rate that would imply (`0.01 Hz` — less than one sample per second), and that the unit is declared nowhere in the file, so it is **not guessed**: the sample rate is left *unknown*, the x-axis is in samples and detection is disabled, rather than every duration and dwell time being wrong by a factor of a million in silence. The interval it measured is kept, so the one missing fact — the unit — can be declared under **File Info ▸ Sample rate / time unit…** (below); or re-export the time base in seconds. |
-| **A time base that may not be in seconds** — an undeclared CSV time column or HDF5 `/time` whose measured rate is below **1 kHz**, which is what a column in **milliseconds** reads as (10 µs steps written as `0.01` per row read as 100 Hz, uniform and self-consistent) | The step and the rate as read, that no recording this app is written for is sampled that slowly, what the rate is if the column is in milliseconds or microseconds (1,000× or 1,000,000× higher), and that the measured rate was **kept as read** — nothing was converted by a guess. Settle it: for a CSV, name the unit in the column header (`time_ms`); for either format, declare it under **Inspector ▸ File Info ▸ Sample rate / time unit…** (below). A header that names the unit is read as declared and never raises this. |
+| **A time base that cannot be in seconds** — an HDF5 `/time` or a CSV time column with an undeclared unit, stepping by 100 or 20,000 per sample, which is what an exporter logging **microseconds or nanoseconds** writes | The step it measured, the rate that would imply (`0.01 Hz` — less than one sample per second), and that the unit is declared nowhere in the file, so it is **not guessed**: the sample rate is left *unknown*, the x-axis is in samples and detection is disabled, rather than every duration and dwell time being wrong by a factor of a million in silence. The interval it measured is kept, so the one missing fact — the unit — can be declared under **File info ▸ Sample rate / time unit…** (below); or re-export the time base in seconds. |
+| **A time base that may not be in seconds** — an undeclared CSV time column or HDF5 `/time` whose measured rate is below **1 kHz**, which is what a column in **milliseconds** reads as (10 µs steps written as `0.01` per row read as 100 Hz, uniform and self-consistent) | The step and the rate as read, that no recording this app is written for is sampled that slowly, what the rate is if the column is in milliseconds or microseconds (1,000× or 1,000,000× higher), and that the measured rate was **kept as read** — nothing was converted by a guess. Settle it: for a CSV, name the unit in the column header (`time_ms`); for either format, declare it under **Inspector ▸ File info ▸ Sample rate / time unit…** (below). A header that names the unit is read as declared and never raises this. |
 | **A TDMS whose channels declare different start offsets** | Each channel's declared `wf_start_offset`, and which one the recording's t₀ was taken from. Dwell times are unaffected; only the absolute experimental time this recording is stamped with. (Different *sample rates* across channels are refused outright instead — see the TDMS row above.) |
 | **A calibration that destroyed the channel** | A gain large enough to overflow the 32-bit sample format, named with the number of samples it turned to `inf` (§3). This one is damage the *app* did, and it is listed beside the load's own findings. |
 | **An HDF5 `/time` that exists but cannot be used** — fewer than two samples, or not monotonic | That it is present and unusable, with the reason (*it holds only 1 sample(s), and at least 2 are needed to measure a sample interval*), and that the sample rate is left **unknown** rather than guessed. |
 
-**An integer `/time` dataset in an HDF5 file is read as whole seconds, and File Info says so** — as
+**An integer `/time` dataset in an HDF5 file is read as whole seconds, and File info says so** — as
 a **Note**, not an Issue, because the file may well be right: *"/time is stored as int32 — an
 integer time base, read as whole seconds (50,000 Hz). If this file's clock is in milliseconds,
 microseconds or nanoseconds, every duration and rate here is wrong by that factor: re-export /time
 as float seconds."* This is the one advisory in the Notes list worth reading like an Issue. The file
 opens, every shape is right, and nothing on screen looks out of range — the numbers are simply off
 by 10³, 10⁶ or 10⁹. LabVIEW and hand-written exporters are the usual sources. The app will not guess
-the unit for you; re-export `/time` as float seconds, or declare the unit in File Info (below). (A
+the unit for you; re-export `/time` as float seconds, or declare the unit in File info (below). (A
 clock so far out that it cannot be seconds at all is a different case and *is* an Issue — the row
 above about microseconds and nanoseconds; one that reads below 1 kHz is asked about, the row after.)
 
-**Declaring the time base yourself — Inspector ▸ File Info ▸ Sample rate / time unit…** When the
+**Declaring the time base yourself — Inspector ▸ File info ▸ Sample rate / time unit…** When the
 file does not say what its time column is in, says it wrongly, or declares no rate at all (a legacy
 TDMS), you can say so once per recording: *the time column is in milliseconds / microseconds /
 nanoseconds / seconds* — the rate and the start time t₀ move together, so the recording's clock
@@ -670,7 +676,7 @@ one the floor refused — or *the sample rate is N Hz*, the only option for a fi
 from a header or that has no time base at all (t₀ is left as read, except for a refused column,
 whose t₀ is in an unknown unit and becomes 0). The dialog shows the time base **as read** beside
 the declaration, previews what the recording would read as, and refuses anything that is not a
-finite positive number. Once applied, File Info prints the declared rate with the provenance
+finite positive number. Once applied, File info prints the declared rate with the provenance
 `user` and the file's own reading beside it — `100,000 Hz · user (file: 100 Hz · measured)` — so an
 override is visibly an override; the status bar prints the declared rate and its provenance. The
 declaration is **saved with the project** and never written beside the raw file; *Use the file's
@@ -713,7 +719,7 @@ Reset or Undo it reads **Apply** again.
   of the calibration fingerprint, so there is no live preview of it): it decides what the channel
   **is to the whole app** — which **pane** it draws in and which **overlay group** it shares, and,
   because the whole pipeline resolves a channel's kind through this one override, which channel
-  **Detect**, **Analysis ▸ Run detection**, **Batch detect**, **Estimate window settings**,
+  **Detect**, **Detect ▸ Run detection**, **Batch detect**, **Estimate window settings**,
   **Noise spectrum** and **I-V / conductance** act on, and what the calibration chip and the workflow strip
   say — once *Apply* commits it. They all ask the same resolver, so *current* on an undeclared
   channel makes it analysable the moment Apply lands (the Detect button goes from refused to
@@ -773,7 +779,7 @@ or non-finite gain, that channel keeps its default and the app names it rather t
 
 **A calibration that ruins a channel says so.** A gain large enough to overflow the 32-bit sample
 format turns samples into `inf`, and that damage did not exist when the file was loaded. It is now
-reported in **File Info ▸ Issues** alongside anything the load itself found, naming the gain and how
+reported in **File info ▸ Issues** alongside anything the load itself found, naming the gain and how
 many samples it affected. An empty Issues box means the calibration added nothing, never "not
 checked". Likewise the PSD panel now distinguishes *this channel has no noise in this band* from
 *this channel is a flat line*, instead of printing "Total RMS noise: 0 pA" for both.
@@ -886,8 +892,8 @@ The **Preprocess workspace** groups three jobs without combining their settings:
 - **Background comparison** compares one background operation and exports full-resolution
   raw/background/corrected samples. See [Background correction workflow](BACKGROUND_CORRECTION.md).
 
-Open it from **Inspector → Analysis → Preprocess**, **Analysis → Preprocess workspace…**
-(**Ctrl+Shift+F**), or the **Filter** step on the workflow strip. Contextual **Edit drift settings…**
+Open it from **Inspector → Detect → Preprocess**, **Detect → Preprocess workspace…**
+(**Ctrl+Shift+F**), or the **Preprocess** step on the workflow strip. Contextual **Edit drift settings…**
 and **Edit event reference…** links open the appropriate route in this same window. Closing it
 hides it and retains the shared controls and form settings. **Show main trace** brings the main
 window forward, and NanoScope remembers the workspace placement. **Ctrl+S** / **Ctrl+Shift+S**
@@ -1364,7 +1370,7 @@ parent's.
 
 ### Noise thresholds when noise changes over time
 
-In **Analysis → Detection**, choose **Schmitt** and review **Noise thresholds**:
+In **Inspector → Detect → Detection**, choose **Schmitt** and review **Noise thresholds**:
 
 1. **Automatic (recommended)** preserves the global threshold calculation when noise is
    stationary and switches to local thresholds when strong noise variation is measured.
@@ -1392,7 +1398,7 @@ establish that an event is a molecule. The policy applies to Schmitt detection; 
 retain their own documented inference settings.
 
 
-**Analysis ▸ Run detection** (Ctrl+D). Choose either classical detector in the Detection controls.
+**Detect ▸ Run detection** (Ctrl+D). Choose either classical detector in the Detection controls.
 **Schmitt** is a two-threshold trigger: an event is a run where the signal stays beyond
 `baseline ± k_out·σ`, kept only if it also passes `baseline ± k_in·σ`, so it starts and ends at
 the `k_out` crossings; σ is the **MAD** noise estimate. **CUSUM** accumulates one-sided evidence
@@ -1443,7 +1449,7 @@ Reconciled table stores no noise RMS of its own, so that row reads *per source t
 (the same verdict as the table's **⚠ Settings changed** / **⚠ Chain changed** chip); Detect runs
 it. With no table, an ML or Manual table, or Detect greyed out, it reads **Detect**.
 **Ctrl/⌘+Return** anywhere in the Preprocess or Detection tab commits the field you are typing in
-and presses Detect, the same click with the same questions; in the ML and Measure tabs it does nothing.
+and presses Detect, the same click with the same questions; in the ML and Manual tabs it does nothing.
 
 ### CUSUM's opposite-direction count
 
@@ -1922,7 +1928,7 @@ The same recording, form and inputs give the same answer.
 
 ### Batch detect: every open recording at once
 
-**Analysis ▸ Batch detect (all open recordings)…** runs the detector selected in the Detection
+**Detect ▸ Batch detect (all open recordings)…** runs the detector selected in the Detection
 panel, **Schmitt** or **CUSUM**. Its tooltip reads: *"Run the selected detector (Schmitt or CUSUM)
 with its current parameters on every open recording that has a current channel and a known sample
 rate, in the background. Detect the whole -1000..-200 mV series in one pass, then plot the voltage
@@ -1946,7 +1952,7 @@ it included. Undo works on the recording on screen, so select each recording and
 and its new table is on screen, with the detector box on that detector, as after a single
 **Detect** there. That holds for a recording that last showed the other detector's table too;
 that table stays in the **Table** selector. A figure that draws one table per recording, such as
-**Analysis ▸ Export ▸ Export density figure…**, therefore reads the batch's tables. The recording on screen
+**File ▸ Export ▸ Export density figure…**, therefore reads the batch's tables. The recording on screen
 follows a single Detect's rule, exceptions included: a **Manual** table you chose stays on screen,
 and so does a Reconciled table built from that detector's table. The batch's table is then in the
 **Table** selector.
@@ -1969,7 +1975,7 @@ that already had a Schmitt table on every recording and is then batch-detected w
 the CUSUM tables, and the reverse. A tie that the tables' detection times cannot settle goes to
 Schmitt, then CUSUM, then ML. The window always names the detector it pooled: the *Pooled
 provenance* block under **Fit details** begins *"Detector: Schmitt"* or *"Detector: CUSUM"*
-(*"Detector: Keras"* for ML tables). If the window was open during the batch, press its
+(*"Detector: ML"* for ML tables). If the window was open during the batch, press its
 **Refresh** to gather the new tables.
 
 A batch is refused in three cases, each before it asks anything. The status bar says why, and
@@ -2100,9 +2106,9 @@ it detects that is not on screen (§6). A detector run does not take the screen 
    event scale the Navigator changes from **Full recording** to a **9× local-context** lens.
 2. **Point at the event and press C.** NanoScope finds the event under the pointer and fits both
    edges to its steps; the mask appears on them. (Or double-click the trace to place a mask at the
-   click. With Annotate on (**E**), one drag across the event, or a double-click on it, adds it at
-   once and you skip step 3: see *Annotate mode* below.)
-3. Read the **preview** on the Measure tab, then press **D**. Return, Enter, **Ctrl+M** (from any
+   click. With Add events on (**E**), one drag across the event, or a double-click on it, adds it at
+   once and you skip step 3: see *Add events* below.)
+3. Read the **preview** on the Manual tab, then press **D**. Return, Enter, **Ctrl+M** (from any
    tab) and the **Add event** button do the same. **Shift+D** adds and moves to the next window.
 
 After an add the mask is cleared, the trace stays where it is and the table keeps its place, so the
@@ -2126,22 +2132,22 @@ channel, and **C** turns Measure on. After you close the selected recording, sel
 | **Shift+D** | Add, then go to the next window. At the last window it still adds and says there is no next one. |
 | **G** / **Shift+G** | Next / previous window at the current zoom (the Scan step). |
 | **X** | Discard the mask; Measure stays on. |
-| **E** | Annotate mode on or off (also the **✎ Annotate (E)** button under the trace and on the Measure tab, **View ▸ Annotate: drag adds an event**, Ctrl+Shift+E). |
+| **E** | Add events on or off (also the **✎ Add events (E)** button under the trace and on the Manual tab, **View ▸ Drag adds an event**, Ctrl+Shift+E). |
 | Return / Enter, **Esc** | Add, and cancel a draw or discard the mask. These two act only when the trace got focus from a click or the pointer arriving, so a habitual Return or Esc after closing a dock does nothing until you click the trace. |
 
-**Annotate mode: one drag, one event.** With Annotate on, drag across an event and let go: both
+**Add events: one drag, one event.** With Add events on, drag across an event and let go: both
 edges are fitted to the steps and, when both fit, the event is added at once (Edit ▸ Undo takes it
 back, one step per event). The drag can be loose: each edge is looked for across nearly half of the
 span you drew, at any zoom. Double-click an event to add it the same way. A drag that does not fit
 both edges adds nothing; the span stays so you can fix it with S or F, or press D twice to add it as
 placed. An edge drawn so far out that no step is near it says *no step near the drawn edge*: drag
 closer, or press C over the event. A drag across two events adds nothing and says so; drag each one, or press D to add the span
-as one. A tight drag on one event beside a neighbour nobody has annotated yet adds just that
+as one. A tight drag on one event beside a neighbour nobody has added yet adds just that
 event: if the fit reaches the neighbour, the edges are fitted again without crossing the baseline
 before it. A drag that reaches close to the neighbour can still be refused as more than one event;
 drag closer to the event's edges. Hold Shift as you let go to keep the span for adjusting (drag a tab, then D or Return).
 Option-drag box-zooms while the mode is on; Esc or a right-click cancels a drag in progress. The
-pane caption says *ANNOTATE: drag adds* and the pointer becomes a cross with a small bracket while
+pane caption says *ADD EVENTS: drag adds* and the pointer becomes a cross with a small bracket while
 the mode is on. It is off in every new window. Outside the mode, Option-drag draws a span to look at
 before adding it with D.
 
@@ -2153,7 +2159,7 @@ it is dashed, with no tabs.
 
 **Right-click on the trace** (Control-click or a two-finger click on a Mac) for: **Add event here**
 (C), **Add the selection as an event** (D), **Discard the selection** (X), **Delete this hand-made
-event** (over a hand-made event; one Undo step), and the **Annotate** switch (E). A right drag still
+event** (over a hand-made event; one Undo step), and the **Drag adds an event** switch (E). A right drag still
 scales. A right-click or a double-click on the trace's axes does nothing (a right-click there still
 cancels a drag in progress).
 
@@ -2173,11 +2179,11 @@ mask over it. With no mask, **S** or **F** sets one edge and waits for the other
 an add is refused, and the preview says which edge is missing. An event that the recording's end
 cuts off ends at the last sample and is rejected automatically as `clipped_by_boundary`.
 
-**The Measure tab** starts with the **✎ Annotate (E)** button and a one-line legend of the trace
-keys. **Clear mask** removes the mask and keeps Measure on, as X does. **Analysis ▸ Measure event**
+**The Manual tab** starts with the **✎ Add events (E)** button and a one-line legend of the trace
+keys. **Clear mask** removes the mask and keeps Measure on, as X does. **Detect ▸ Measure event**
 (Ctrl+Shift+M) turns Measure on and off.
 
-**The preview and the statistics.** The Measure tab (**Cursors (add events by hand)**) shows two
+**The preview and the statistics.** The Manual tab (**Cursors (add events by hand)**) shows two
 different things:
 
 - The **preview** is the row the add would store, measured the way the chosen table measures its own
@@ -2202,7 +2208,7 @@ different things:
 Drag either circular edge handle to resize the mask, or its shaded body to move it; both update live.
 
 **What an add is refused for**, each with a sentence that names the way forward: no sample rate
-declared (an event needs a dwell time; declare one in File Info), a channel that is not a current
+declared (an event needs a dwell time; declare one in File info), a channel that is not a current
 channel, a table on another clock or calibration than its recording (*Rebuild the Manual table*, or
 re-run the detector), a span outside the stretch the detector searched (add it to Manual, or re-run
 over the whole recording), a span that overlaps an event the table already has (select that event to
@@ -2232,13 +2238,13 @@ over the trace (around the centre otherwise); **+ / −** adjust the working zoo
   keep every note, joined with `; `), and the status line says what was kept, what is now detected,
   and what was left out because the run did not search there. **Edit ▸ Undo** brings
   the previous table back.
-- **Analysis ▸ Export ▸ Copy hand-made events to…** copies the events you drew in the table on screen into
+- **Events ▸ Copy hand-made events to…** copies the events you drew in the table on screen into
   another table of this channel, measured the way that table measures; running it twice copies
   nothing twice.
-- **Analysis ▸ Export ▸ Include hand-made events in exports** (on by default) decides whether the events
+- **File ▸ Export ▸ Include hand-made events in exports** (on by default) decides whether the events
   export and the training export carry them; the export's sidecar records how many were left out,
   and the training sidecar's other counts cover only the rows the export kept.
-- **Analysis ▸ Export ▸ Export event statistics…** writes the unstored statistics above for every event of the
+- **File ▸ Export ▸ Export event statistics…** writes the unstored statistics above for every event of the
   table on screen, every table on the channel, or every Manual table in the project, to one CSV with
   a `signal_basis` column naming each table's signal. A table measured before a calibration change or
   on another sample rate is left out and named in the status line; for the table on screen alone the
@@ -2251,9 +2257,9 @@ sample rate afterwards and the table is **marked stale, never rescaled**, exactl
 accept / reject decisions.
 
 **Old measurements.** Earlier versions saved measurements to a separate list. If a project holds
-any, the Measure tab shows them as **Old measurements (N)**: you can still go to one, remove one and
+any, the Manual tab shows them as **Old measurements (N)**: you can still go to one, remove one and
 **Export CSV…** (the 32-column measurement schema, provenance stamps included), but they are no longer
-added to or edited. **Analysis ▸ Export ▸ Convert old measurements to events…** turns the ones you tick into
+added to or edited. **Events ▸ Convert old measurements to events…** turns the ones you tick into
 accepted, reviewed events in this channel's Manual table (their numbers are re-measured as events, so
 they can differ from the measurement's). Converted originals stay in the list and are hidden from the
 Distributions plot source so nothing is counted twice. **Edit ▸ Undo** reaches both lists (§9b).
@@ -2262,7 +2268,7 @@ Distributions plot source so nothing is counted twice. **Edit ▸ Undo** reaches
 
 ## 9. The event inspector
 
-**Analysis ▸ Event inspector…** opens a window for stepping through detected events one at a time.
+**Events ▸ Event inspector…** opens a window for stepping through detected events one at a time.
 
 **Its own window or docked beside the trace.** It opens as its own window. **Dock beside trace**
 (bottom-right of its toolbar), or **Window ▸ Dock Event inspector beside the trace**, puts it in
@@ -2465,7 +2471,7 @@ each event's *own* depth, so a changed depth moves them; they were once document
 and that was wrong. **Nothing is re-measured.** The values on screen are exactly the values that
 were stored.
 
-- **Analysis ▸ Compare baseline estimators…** measures, on *this* recording, what a re-measure
+- **Events ▸ Compare baseline estimators…** measures, on *this* recording, what a re-measure
   would change: old vs new `depth_pA` per event against the y = x line, the ratio distribution, and
   how many events have a stamped baseline that moves more than 10 pA. On a recording without the
   pathology this shows ~1.0× everywhere. Opening it changes nothing.
@@ -2503,7 +2509,7 @@ end *— Revert, or re-run to apply*. A row that did not move says *unchanged*. 
 counts used to name only one.
 
 A recording whose rate is no longer known is asked to declare it first (*Sample rate: 50 kHz →
-unknown — Declare the rate (Inspector ▸ File Info ▸ Sample rate / time unit…), then Re-run*), and
+unknown — Declare the rate (Inspector ▸ File info ▸ Sample rate / time unit…), then Re-run*), and
 an input a table never recorded — a table from an older build — says so and is not compared
 (*Sample rate: not recorded with this table, so it is not compared.*). On a reconciled table the
 rate, calibration and estimator rows end *Refresh sources first*; on a Manual table, *Rebuild*; and
@@ -2588,10 +2594,10 @@ screen (see below). It covers every edit that changes what the next number will 
   recordings are open, because a saved figure belongs to the project rather than to a recording —
   which is also why these steps are offered with no recording selected at all.
 - **Whether an event table exists at all** — both halves of it, since 2026-12-17. **A first
-  detection is a step**, so "I ran Trigger and changed my mind" is one Ctrl/⌘Z (*"Undo Schmitt
+  detection is a step**, so "I ran Schmitt and changed my mind" is one Ctrl/⌘Z (*"Undo Schmitt
   detection"*) — and it is a run like any other, so if you changed settings and then ran, that one
   press takes the detection AND those settings back together (*"Undo Schmitt detection and 1 setting
-  change"*, as §3.6 above describes for a re-run). **Analysis ▸ Discard this detection table…**
+  change"*, as §3.6 above describes for a re-run). **Events ▸ Discard this detection table…**
   throws a table away on purpose
   (*"Undo Discard the Schmitt table"*). Discarding asks first, names what the table holds — its
   event count and the work you did by hand — and says what comes back: the table itself, with its
@@ -2607,7 +2613,7 @@ screen (see below). It covers every edit that changes what the next number will 
   say what takes the write back. These steps are the library's, not a recording's, so they are
   offered with no recording selected at all; opening a project clears them with everything else.
 - **A project source's name and colour** (§11c) — the alias and ink you set in **Project
-  sources…**, from a plot window's source list, or with the File Manager's **Layer colour…**
+  sources…**, from a plot window's source list, or with the Recordings panel's **Layer colour…**
   (*"Undo Rename source “Apo −700 mV”"*, *"Undo Recolour source …"*, *"Undo Reset the colour of
   …"*). The trace follows the step back. An undone colour returns the source to the palette colour
   of its own slot, which is what clearing a colour means. A project keeps the appearance of sources
@@ -2643,10 +2649,10 @@ screen (see below). It covers every edit that changes what the next number will 
   ask first; the status line, and the Calibration panel's own line, name what happened to the file
   instead (*Undone: Reset calibration · saved to pore.abf.npcal.json.*). A file that is no longer
   as the step left it is left as it is, and the line says so. See §3.
-- **The time base**, per recording: a declaration under **Inspector ▸ File Info ▸ Sample rate / time
+- **The time base**, per recording: a declaration under **Inspector ▸ File info ▸ Sample rate / time
   unit…**, or its removal (*"Undo Use the file's own time base"*). A segment follows its recording's
   declaration, so the step belongs to the recording.
-- **The acquisition bandwidth**, per channel, under **Inspector ▸ File Info ▸ Acquisition
+- **The acquisition bandwidth**, per channel, under **Inspector ▸ File info ▸ Acquisition
   bandwidth…** (*"Undo Change acquisition bandwidth"*).
 
 Undoing a setting never re-measures anything; the stamps do the rest. Undo the calibration change
@@ -2722,7 +2728,7 @@ Two things to know:
   span, measured from a non-finite sample) is re-derived by the next run and is not quoted, because
   nothing about it is lost. This holds when you press Detect a second time with the settings
   unchanged, which is the commonest case and the one that used to pass in silence.
-- **Closing a recording is the one remaining one-way door.** A closed document takes its results
+- **Closing a recording is the one remaining one-way door.** A closed recording takes its results
   *and its history* — its tables' steps and its settings' — with it, so closing a recording that
   carries detected events asks first and names them. For a **segment** it says the thing that
   matters: a segment is held in memory, not on disk, so there is nothing to reopen and nothing to
@@ -2781,13 +2787,13 @@ the exported table and sidecar in the StudentModel notebook or another external 
    so a manual mark can converge with an overlapping detector candidate.
 2. Use the **Event table** selector above the table to choose a **source detector table**. If a
    detector missed a real event, point at it on the trace and press **C** then **D** (or bracket it
-   with **Analysis ▸ Measure event** and press **Ctrl+M**). Do this *before* reconciliation. A
+   with **Detect ▸ Measure event** and press **Ctrl+M**). Do this *before* reconciliation. A
    Reconciled table is a derived, curation-only view: add, merge, resize/revert a mask, or re-measure
    a baseline in a source table, then reconcile again. An event added while a source table is shown
    goes into that table as a reviewed, accepted, hand-added candidate, so it takes part in
    reconciliation. An event added to a channel's **Manual** table is a source too, as one more table.
    Adding while Reconciled is shown is refused with a sentence that says so.
-3. Choose **Analysis ▸ Reconcile detector results…** and tick the source detection(s). The command
+3. Choose **Events ▸ Reconcile detector results…** and tick the source detection(s). The command
    is available with either two source detector tables, or one table containing both automatic and
    hand-added candidates. Multiple sources must agree on calibration, baseline measurement
    contract, units, sample rate, event polarity, and (when agreement is required) analysed range;
@@ -2830,9 +2836,9 @@ but tells you to inspect the source tables and reconcile again.
 
 ### Review and label the result
 
-Open **Analysis ▸ Event gallery…** for bulk work or **Analysis ▸ Event inspector…** for one event at
+Open **Events ▸ Event gallery…** for bulk work or **Events ▸ Event inspector…** for one event at
 a time. Accept/reject decisions write to the selected Reconciled table. Define structured labels in
-**Analysis ▸ Event labels…** and apply its `key=value` entries in the gallery or inspector; applying
+**Events ▸ Event labels…** and apply its `key=value` entries in the gallery or inspector; applying
 a label records that the row was human-reviewed. The label palette, table, and review state are
 saved in the project. Both windows keep the project name and Saved/Unsaved state visible at the
 bottom, and both accept **Ctrl/⌘+S** or **Ctrl/⌘+Shift+S**, so a long labeling pass never requires
@@ -2858,7 +2864,7 @@ invalid or duplicate hotkey and will not save it.
 
 ### Export the labelled examples
 
-Choose **Analysis ▸ Export ▸ Export events for training…**, then choose exactly which population to write:
+Choose **File ▸ Export ▸ Export events for training…**, then choose exactly which population to write:
 
 - **Reviewed decisions (recommended)** writes human-reviewed positives **and negatives**. It
   excludes untouched detector candidates and purely automatic rejections, making it the safest
@@ -3068,7 +3074,7 @@ Three behaviors help organize the comparison; none establishes scientific compar
   **Contours** spinbox sets the lines per source. Each source is contoured against its **own** peak
   density, so a rare population keeps its shape beside an abundant one. It needs at least 5 usable
   points per source; anything dropped is disclosed in **Details**, along with each source's bandwidth
-  factor. (**Analysis ▸ Export ▸ Export density figure…** is still the separate publication export — the same
+  factor. (**File ▸ Export ▸ Export density figure…** is still the separate publication export — the same
   view with marginal distributions, written as PNG + PDF + a CSV of the plotted points.)
 - **Event-count heatmap** — any two numeric columns binned into a two-dimensional grid of **event
   counts**, coloured by count, with a colour bar labelled *Event count*. It uses the same binning
@@ -3735,14 +3741,14 @@ panel-label font of the figure composer uses the same named families.
   and font-backed text in PDF, including supported bold/italic faces. Older frozen captures
   retain their original bytes and may contain outlines. Inspect the actual export on the target
   computer; a fallback font can differ from the requested family. The
-  report figures of **Analysis ▸ Export ▸ Generate Report figures…** are Arial too, their PDFs embed TrueType
+  report figures of **File ▸ Export ▸ Generate Report figures…** are Arial too, their PDFs embed TrueType
   (Type 42) fonts, and Greek they write as math text is set in DejaVu Sans (§12).
 
 ### Snapshots and compositions in Figures
 
 Use **Analysis Explorer ▸ Export ▾ ▸ Snapshot to Figures…** to name and freeze the current figure.
 The saved entry is selected under **Figures ▸ Snapshots** and appears in the same Explorer canvas.
-The shared list is the inventory; there is no second Library list to manage. **Analysis ▸ Export ▸ Figure
+The shared list is the inventory; there is no second Library list to manage. **Analysis ▸ Figure
 Library…** and **Snapshot details…** remain routes to the same saved-figure view. Event gallery
 still curates individual events and is a different tool. **Save Project** retains the saved entry's:
 
@@ -4254,7 +4260,7 @@ allocated. The message gives the requested size and asks you to analyse a shorte
 
 A project stores **references**, not signal: each recording's path plus the sample range you
 loaded, and everything you cannot cheaply recreate (calibrations, the acquisition-bandwidth and
-sample-rate / time-unit declarations made in File Info, layer view state and stable recording
+sample-rate / time-unit declarations made in File info, layer view state and stable recording
 colours, curated event tables, the form settings you changed for a table and have not run yet,
 manual measurements, segments). Reopening it reopens those files from disk. Undo
 history is not part of it (§9b), and neither is the ML detector's probability (the **ML
@@ -4400,7 +4406,9 @@ copy the recovery folder (`~/Library/Application Support/NanoScope/Recovery`) if
 ### Named figures and project format v13
 
 Analysis Explorer keeps separate named figures for Distributions, Distribution summaries,
-Comparison figures, Event waveforms, Noise, I–V, Voltage dependence and Subpopulations. Create
+Comparison figures, Event waveforms, Noise spectrum, I-V / conductance, Voltage dependence and
+Subpopulations. A new figure is named after its type (*Noise spectrum 1*); figures saved before
+this version keep the names they were saved under (*Noise 1*, *I–V 1*, *Voltage series 1*). Create
 another figure of the same type, rename it, or duplicate its settings and saved result. Editing
 one does not change another. A duplicate starts with its own empty Undo history. Delete removes
 that live figure; **Restore deleted** remains available until the project closes. Existing
@@ -4511,7 +4519,7 @@ numerical context and display metadata together; a preceding image export does n
 bundle's frozen native geometry.
 
 
-- **Analysis ▸ Export ▸ Export events…** — the current detection's events to CSV (accepted rows), plus a
+- **File ▸ Export ▸ Export events…** — the current detection's events to CSV (accepted rows), plus a
   `<name>.meta.json` sidecar naming the detector, the preprocessing chain, the **open-pore
   estimator** (`baseline_method`, its windows, and a `baseline_fingerprint`) that produced the
   amplitudes, **and the clock the times are on.** The 20-column analysis schema is frozen; the
@@ -4530,7 +4538,7 @@ bundle's frozen native geometry.
   not at all — a table from today beside a sidecar from last month is not a partial export, it is an
   export with a confidently wrong provenance record. CSVs exported before that sidecar existed cannot
   be repaired in place — see `docs/RELEASE_NOTE_BASELINE.md` for the note to attach to them.
-- **Old measurements ▸ Export CSV…** (Measure tab) — the old manual-measurement list, **32 columns**, including
+- **Old measurements ▸ Export CSV…** (Manual tab) — the old manual-measurement list, **32 columns**, including
   kurtosis, the amplitude method, and four provenance stamps that make a pooled table safe to read
   downstream: `units`, `cal_gain` and `cal_offset` (the calibration each row was measured under — a
   table may legitimately mix pA and nA rows from different recordings, and these are what tell them
@@ -4540,7 +4548,7 @@ bundle's frozen native geometry.
   saved before the column existed, or a recording with no time base — and never 0. An older list,
   restored from a project written before a column existed, is coerced onto the current header on the
   way out rather than exported short.
-- **Analysis ▸ Export ▸ Export events for training…** — the current event table as regions/labels for the
+- **File ▸ Export ▸ Export events for training…** — the current event table as regions/labels for the
   StudentModel notebook or another external trainer: one row per selected event with accepted,
   added, and structured `label_*` columns, plus a provenance sidecar that records the selection and
   makes the preprocessing that produced the regions recoverable. The first dialog offers **Reviewed
@@ -4548,14 +4556,14 @@ bundle's frozen native geometry.
   include untouched rows), and **All raw candidates** (including automatic detector rejects).
   A Reconciled export carries its membership/matching provenance too, and unresolved `|` label
   conflicts raise a warning whose default is Cancel.
-- **Analysis ▸ Export ▸ Export sub-state levels…** — the fitted sub-state levels, one row per event level,
+- **File ▸ Export ▸ Export sub-state levels…** — the fitted sub-state levels, one row per event level,
   plus a provenance sidecar naming the CUSUM parameters. Enabled once a level fit has been run.
-- **Analysis ▸ Export ▸ Export density figure…** — every open recording's detected events as 2-D KDE contours
+- **File ▸ Export ▸ Export density figure…** — every open recording's detected events as 2-D KDE contours
   (dwell vs amplitude) with marginal densities: the comparison figure for several molecules or
   several voltages on one pair of axes. Amplitude can be depth in pA or fractional blockade ΔI/I₀,
   which is gain-independent and therefore comparable across recordings. It is saved the way the
   report figures below are, with the same fonts.
-- **Analysis ▸ Export ▸ Generate Report figures…** — standard figures (matplotlib) for the current analysis, each as
+- **File ▸ Export ▸ Generate Report figures…** — standard figures (matplotlib) for the current analysis, each as
   PDF + PNG with a source-data CSV sidecar. The PDF's text is embedded as TrueType fonts (Type 42), not
   as matplotlib's default Type 3 glyph drawings. Both files set the text in Arial; a character Arial
   does not have (the subscript zero of ΔI/I₀, the superscript minus of s⁻¹) is taken from the next of
@@ -4719,25 +4727,25 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
 | Ctrl+O | Open file |
 | Ctrl+S | Save project |
 | Ctrl+Shift+S | Save project as… |
-| Ctrl+W | Close current document (Windows: Ctrl+F4) |
+| Ctrl+W | Close current recording (Windows: Ctrl+F4) |
 | Ctrl+Q | Quit NanoScope (on Windows: **File ▸ Quit**) |
 | **Ctrl/⌘+Z** | **Undo the last change — to the event table on screen or its Detection / ML / Baseline settings, the measurement list, or the calibration, time base or acquisition bandwidth of the recording on screen (§9b)** |
 | **Ctrl+Shift+Z / ⇧⌘Z** | **Redo it** |
 | Ctrl+D | Run detection |
 | **Calibration tab:** Ctrl/⌘+Return / Enter | Commit the field you are typing in and press **Apply** (nothing while Apply is greyed out) |
-| **Preprocess & Detection tabs, Preprocess workspace:** Ctrl/⌘+Return / Enter | Commit the field you are typing in and press **Detect**, the same click with the same questions (nothing while Detect is greyed out; nothing in the ML or Measure tab) |
+| **Preprocess & Detection tabs, Preprocess workspace:** Ctrl/⌘+Return / Enter | Commit the field you are typing in and press **Detect**, the same click with the same questions (nothing while Detect is greyed out; nothing in the ML or Manual tab) |
 | **Ctrl+I** | **Open the Event inspector** |
 | **Ctrl+G** | **Open the Event gallery** |
 | **Ctrl+M** | **Add the current cursor region as a hand-made event in the table named beside the Add button (Schmitt, CUSUM, Manual...); works from any tab; refuses on Reconciled** |
-| **Ctrl+Shift+E** | **Annotate mode: a drag across an event that fits both edges adds it (one Undo step); a double-click on an event adds it; Option-drag box-zooms** |
-| **Ctrl+Shift+M** | **Analysis ▸ Measure event on or off** |
+| **Ctrl+Shift+E** | **Add events on or off (View ▸ Drag adds an event): while it is on, a drag across an event that fits both edges adds it (one Undo step); a double-click on an event adds it; Option-drag box-zooms** |
+| **Ctrl+Shift+M** | **Detect ▸ Measure event on or off** |
 | **Trace focused: C** | **Catch the event under the pointer and fit both edges** |
 | **Trace focused: S / F** | **Put the start / finish edge at the pointer, fitted (Shift+S / Shift+F: exactly)** |
 | **Trace focused: D** | **Add the mask as an event (Return and Enter too); Shift+D adds and moves to the next window** |
 | **Trace focused: G / Shift+G** | **Next / previous window at the current zoom** |
 | **Trace focused: X / Esc** | **Discard the mask (Esc first cancels a draw in progress)** |
-| **Trace focused: E** | **Annotate mode on or off** |
-| **Trace: right-click** | **Add event here, Add the selection as an event, Discard the selection, Delete this hand-made event, Annotate** |
+| **Trace focused: E** | **Add events on or off** |
+| **Trace: right-click** | **Add event here, Add the selection as an event, Discard the selection, Delete this hand-made event, Drag adds an event** |
 | **Plot: click text** | Select an editable element in Format and show its mini toolbar; click empty plot to deselect |
 | **Plot: double-click text** | **Edit it in place (Return keeps it, Esc cancels); right-click for Text style… and Axis properties…** |
 | **Ctrl+Shift+F** | **Open the Preprocess workspace** |
@@ -4752,7 +4760,7 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
 | Ctrl+E | Centre the view on the current selection |
 | **Trace focused: Shift+← / Shift+→** | **Scan to the previous / next view at the current zoom, with 10% overlap; carry active Measure cursors with it** |
 | **Trace focused: Shift+↑ / Shift+↓** | **Zoom in / out one incremental step around the pointer (the centre when the pointer is off the trace)** |
-| Double-click trace | Place/activate a Measure mask at the click, capped at 20% of the visible view; in Annotate mode (E), catch the event there and add it |
+| Double-click trace | Place/activate a Measure mask at the click, capped at 20% of the visible view; with Add events on (E), catch the event there and add it |
 | Wheel / two-finger swipe on trace | Vertical notch or swipe moves the signal up or down; horizontal notch, Shift+wheel or horizontal swipe slides the view along time (a swipe keeps the axis it started on) |
 | **Event inspector:** ←/→ | Previous / Next event |
 | **Event inspector:** A / R / Space | Accept / Reject / toggle (then the next event of the filter when **Advance after decision** is on) |
@@ -4761,7 +4769,7 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
 | **Event inspector:** Ctrl/⌘+Z / Ctrl/⌘+Shift+Z | Undo / redo on the main window's history, without leaving the inspector (docked: Edit ▸ Undo / Redo themselves; an advance is still walked back) |
 | **Event inspector & Event gallery:** Ctrl/⌘+S | Save the complete project through the same writer as File ▸ Save Project (docked inspector: File ▸ Save Project itself) |
 | **Event inspector & Event gallery:** Ctrl/⌘+Shift+S | Save the complete project under a new name |
-| Ctrl/⌘+Shift+R | Show / hide the Results panel (event table, Summary, Fits, Quality) |
+| Ctrl/⌘+Shift+R | Show / hide the Results panel (event table, Summary, Fits, Detector score) |
 | **Event table:** j / k | Next / previous row |
 | **Event table:** a / r / f | Accept / Reject / flag the current row |
 | **Event gallery:** A / R / Space | Accept / Reject / toggle every selected tile (a single tile moves to the next one when **Advance after decision** is on) |
@@ -4770,7 +4778,7 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
 | **Event gallery:** Ctrl/⌘+Z / Ctrl/⌘+Shift+Z | Undo / redo on the main window's history, as the **Undo** and **Redo** buttons do |
 | **Plot windows:** Ctrl/⌘+Z / Ctrl/⌘+Shift+Z | Undo / redo the plot's own history — its appearance, whatever the page's inspector shows (including the retained Study/Report editor); in Distributions, the whole plot recipe. Never Edit ▸ Undo (§10) |
 | **Plot windows:** right-click a plot | Reset view, Zoom back / Zoom forward and the page's exports. No key is bound to them; ⌘Z stays the plot's Undo (§10) |
-| **Event inspector & Event gallery:** 1–9 | Apply the matching label from the palette (**Analysis ▸ Event labels…**) — same digits, same meanings, in both windows |
+| **Event inspector & Event gallery:** 1–9 | Apply the matching label from the palette (**Events ▸ Event labels…**) — same digits, same meanings, in both windows |
 | **Event inspector & Event gallery:** custom one-character label hotkey | Apply that palette label (reserved and duplicate keys cannot be saved) |
 
 ---
@@ -4860,7 +4868,7 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
   described in §11c.
 - **`CPYA`-variant ABF files** cannot be read; they are refused with a specific message.
 - **Legacy TDMS** files declare no sample rate → the x-axis is in samples and detection is disabled,
-  until you declare the rate under **Inspector ▸ File Info ▸ Sample rate / time unit…** (§2).
+  until you declare the rate under **Inspector ▸ File info ▸ Sample rate / time unit…** (§2).
 - **Raw-Volts TDMS** channels are stored as Volts; they need a gain to become current, so they are
   not auto-classified as a current channel.
 - **High-pass is localization-only in new Schmitt/CUSUM runs, not consequence-free.** The event

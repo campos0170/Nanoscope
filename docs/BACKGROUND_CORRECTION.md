@@ -1,6 +1,6 @@
 # Background correction workflow
 
-Open a current recording and select its current channel. In **Inspector → Analysis →
+Open a current recording and select its current channel. In **Inspector → Detect →
 Preprocess**, open the **Preprocess workspace** and choose **Background comparison**.
 The workspace has three separate jobs: **Filters & drift**, **Event reference**, and
 **Background comparison**. Its target header identifies the recording, channel, units and

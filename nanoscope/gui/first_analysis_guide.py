@@ -22,7 +22,7 @@ class GuideStep:
 
 STEPS = (
     GuideStep("1 · Open a recording",
-        "Open a recording and select its current channel in Files. Inspect the entire trace before zooming. "
+        "Open a recording and select its current channel in the Recordings panel. Inspect the entire trace before zooming. "
         "You can instead create a clearly named SYNTHETIC practice CSV; it is added alongside existing "
         "recordings, never substituted for them. No detection or calibration is run automatically.",
         "I can identify the selected recording and current channel.",

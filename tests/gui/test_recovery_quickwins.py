@@ -422,7 +422,7 @@ def test_the_startup_prompt_names_recordings_tables_and_the_build(qapp, qtbot, t
     candidate = window._recovery_store.list_candidates()[0]
     detail = window._recovery_candidate_detail(candidate)
     assert "Recordings: pore7.abf." in detail
-    assert "the threshold detector on pore7.abf: 2 of 3 event(s) accepted" in detail
+    assert "the Schmitt detector on pore7.abf: 2 of 3 event(s) accepted" in detail
     assert "Written by NanoScope " in detail
     assert "run from Python" in detail, "a source run says so; the packaged app does not"
     _quiet(window)

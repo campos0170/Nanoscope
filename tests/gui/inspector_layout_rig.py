@@ -43,7 +43,8 @@ def show_page(window, title):
     every dock width, and "horizontal scrollbar not visible" is true of any hidden widget), so
     measuring it would prove nothing about the page on screen."""
     detection = window._analysis_panel.detection_panel
-    title = {'ML detector': 'ML', 'Manual measurement': 'Measure'}.get(title, title)
+    title = {'ML detector': 'ML', 'Manual measurement': 'Manual',
+             'Measure': 'Manual'}.get(title, title)
     index = next(i for i in range(detection.mode_tabs.count())
                  if detection.mode_tabs.tabText(i) == title)
     detection.mode_tabs.setCurrentIndex(index)

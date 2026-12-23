@@ -106,7 +106,7 @@ _REVERT_TEXTS = ("Revert to detection's chain", "Revert to detection's settings"
 #: The run button's two wordings: plain, and marked while the form differs from the run of
 #: the table on screen (the chain judge's verdict, the same rule as the Detect button's).
 _RUN_TEXTS = ("Run detection…", "Run detection… ●")
-_RUN_TIP = ("Analysis ▸ Run detection with the form's chain (asks first when the table "
+_RUN_TIP = ("Detect ▸ Run detection with the form's chain (asks first when the table "
             "on screen carries hand curation).")
 _RUN_PENDING_TIP = "The form differs from the table on screen; Run detection runs it."
 
@@ -550,7 +550,7 @@ class SignalConditioningWindow(QtWidgets.QWidget):
             stage (the run's settings back on that stage alone) or Reset stage (its
             defaults, its on/off kept).
         revertRequested(): put back what differs from the shown detection's run.
-        runDetectionRequested(): Analysis ▸ Run detection (the prompted menu door).
+        runDetectionRequested(): Detect ▸ Run detection (the prompted menu door).
         exportProtocolsRequested() / importProtocolsRequested(): protocol JSON exchange.
         copyPythonRequested(): put a script rebuilding the processed trace on the clipboard.
         mlChainRequested(): show the ML detector's own chain (ML tab).
@@ -673,7 +673,7 @@ class SignalConditioningWindow(QtWidgets.QWidget):
         self.act_ml_chain = self.toolbar.addAction("ML chain…")
         self.act_ml_chain.setToolTip(
             "The ML detector does not use this chain: it runs its own model preprocessing. "
-            "Show it (Inspector ▸ Analysis ▸ ML).")
+            "Show it (Inspector ▸ Detect ▸ ML).")
         self.act_ml_chain.triggered.connect(lambda *_: self.mlChainRequested.emit())
         self.toolbar.addSeparator()
         self.act_import = self.toolbar.addAction("Import protocols…")

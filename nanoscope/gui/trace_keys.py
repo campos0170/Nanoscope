@@ -198,7 +198,7 @@ class TraceKeyController(QtCore.QObject):
         if not measure.is_active():
             if not measure.can_measure():
                 self._say("The selected current channel is not shown. Tick that channel in "
-                          "the File Manager first.")
+                          "the Recordings panel first.")
                 return None
             measure.set_active(True, seed=False)
         if self._tv.measure_target() != target:
@@ -430,7 +430,7 @@ class TraceKeyController(QtCore.QObject):
             return
         bounds = self._bounds()
         if bounds is None:
-            self._say("No mask: press C over an event, or drag in Annotate mode (E).")
+            self._say("No mask: press C over an event, or drag with Add events on (E).")
             return
         # The table's refusal first, as the Measure tab's preview gives it: no edge to set and no
         # second press is asked for a row the table on screen cannot take.
@@ -762,7 +762,7 @@ class TraceKeyController(QtCore.QObject):
             delete.triggered.connect(
                 lambda _checked=False, i=hand: self._w._delete_hand_made_events([i]))
         menu.addSeparator()
-        mode = menu.addAction("Annotate: drag adds an event\tE")
+        mode = menu.addAction("Drag adds an event\tE")
         mode.setObjectName("traceMenuAnnotate")
         mode.setCheckable(True)
         mode.setChecked(self.annotate())
@@ -851,7 +851,7 @@ class TraceKeyController(QtCore.QObject):
                 n_view = int((hand & (s < rng[1]) & (e > rng[0])).sum())
                 text += f" · {n_view} in view"
         if self.annotate():
-            text += " · ANNOTATE: drag adds"
+            text += " · ADD EVENTS: drag adds"
         elif self._tv.draw_mode():
             text += " · draw"
         for label, edge in (("start", self._start), ("finish", self._end)):

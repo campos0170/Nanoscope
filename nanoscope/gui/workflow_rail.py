@@ -2,7 +2,7 @@
 
 The app has grown many features with no sense of place. This strip sits directly above the
 signal viewer and renders the fixed pipeline
-``Open › Calibrate › Filter › Detect › Curate › Analyze`` from a pure
+``Open › Calibrate › Preprocess › Detect › Curate › Analyze`` from a pure
 :class:`~nanoscope.gui.workflow_status.PipelineStatus`, one chip per stage:
 
 * ``✓`` done (green) · ``●`` current (accent, emphasised) · ``○`` available-to-do (neutral)
@@ -41,8 +41,8 @@ GLYPH_LOCKED = "–"
 
 # Density levels, widest first — `_relayout` picks the widest one that fits. The "you are
 # here" label is the last thing to go, because it is the one the strip exists to say.
-DENSITY_FULL = "full"        # "✓ Open  ›  ○ Filter (optional)  › …"
-DENSITY_COMPACT = "compact"  # "✓ Open  ›  ○ Filter  › …"
+DENSITY_FULL = "full"        # "✓ Open  ›  ○ Preprocess (optional)  › …"
+DENSITY_COMPACT = "compact"  # "✓ Open  ›  ○ Preprocess  › …"
 DENSITY_CURRENT = "current"  # "✓  ›  ○  ›  ● Detect  ›  –  › …"
 DENSITY_MINIMAL = "minimal"  # "✓  ›  ○  › …"   (labels live in the tooltips)
 DENSITIES: tuple[str, ...] = (

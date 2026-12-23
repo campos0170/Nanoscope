@@ -1,4 +1,4 @@
-"""Regression tests for DET-01: Analysis ▸ Load ML model… rides the TensorFlow gate.
+"""Regression tests for DET-01: Detect ▸ Load ML model… rides the TensorFlow gate.
 
 With TensorFlow absent the DetectionPanel disables its Load-model button with an
 actionable reason (test_ml_detection.py::test_run_ml_disabled_when_tensorflow_absent:
@@ -8,7 +8,7 @@ no TensorFlow message anywhere in that flow. Two surfaces for one operation
 disagreed, and the menu path left the user believing the model was usable.
 
 The fix gates the action in ``_sync_ml_detection_action`` — re-derived on the
-Analysis menu's own ``aboutToShow``, exactly where Run-ML and batch-detect already
+Detect menu's own ``aboutToShow``, exactly where Run-ML and batch-detect already
 re-gate — with the panel gate label's sentence as the tooltip, and makes
 ``_load_ml_model`` refuse with that same reason if it ever fires while stale.
 """
@@ -36,8 +36,10 @@ def window(qapp, qtbot):
 
 
 def _resync_via_menu(window) -> None:
-    """Drive the re-gate the way opening the menu does: its own aboutToShow."""
-    window._analysis_menu.aboutToShow.emit()
+    """Drive the re-gate the way opening the menu does: its own aboutToShow (the Detect
+    menu, which Load ML model… and Run ML detection… are rows of)."""
+    assert window._act_load_ml_model in window._detect_menu.actions()
+    window._detect_menu.aboutToShow.emit()
 
 
 # ================================================================================================

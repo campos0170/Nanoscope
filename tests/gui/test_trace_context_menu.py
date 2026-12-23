@@ -47,7 +47,7 @@ def test_a_right_click_on_the_target_pane_opens_the_trace_menu(rig, qtbot, monke
     texts = [a.text() for a in menu.actions() if not a.isSeparator()]
     assert texts == ["Add event here\tC", "Add the selection as an event\tD",
                      "Discard the selection\tX", "Delete this hand-made event",
-                     "Annotate: drag adds an event\tE"]
+                     "Drag adds an event\tE"]
     items = _items(menu)
     # No mask yet: only what can act is enabled.
     assert items["traceMenuAddHere"].isEnabled()

@@ -100,11 +100,11 @@ def _controls_area(win: MainWindow) -> QtWidgets.QScrollArea:
 # the page the work happens on is the page that opens
 # ================================================================================================
 
-def test_the_inspector_opens_on_the_analysis_page(win):
+def test_the_inspector_opens_on_the_detect_page(win):
     """It opened on Calibration — by insertion order, not by a decision."""
     tabs = win._inspector_tabs
     assert tabs.currentWidget() is win._analysis_panel
-    assert tabs.tabText(tabs.currentIndex()) == "Analysis"
+    assert tabs.tabText(tabs.currentIndex()) == "Detect"
 
 
 def test_the_detector_has_a_real_geometry_on_launch(win):

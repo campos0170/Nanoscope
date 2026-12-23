@@ -691,7 +691,7 @@ def test_another_tables_form_steps_are_named_where_they_are(window, tmp_path):
     _land(window, doc_id, "detect.study", min_dwell_s=2e-3)
     _show_table(window, "detect.study")
     assert window._act_undo.text() == (
-        "Undo — nothing on this table; the threshold detector (2 steps) on this channel")
+        "Undo — nothing on this table; the Schmitt detector (2 steps) on this channel")
 
     # ...and they are reached by switching back to the table they belong to.
     _show_table(window, S)

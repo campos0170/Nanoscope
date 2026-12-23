@@ -30,7 +30,8 @@ def _entries(window) -> dict[str, tuple[bool, bool]]:
 
 def test_the_window_menu_sits_before_help(private_settings, qtbot):
     window = build_window(qtbot, show=False, detection=False)
-    assert _menu_titles(window) == ["File", "Edit", "View", "Analysis", "Window", "Help"]
+    assert _menu_titles(window) == ["File", "Edit", "View", "Detect", "Events", "Analysis",
+                                    "Window", "Help"]
     # Its entries are built on the first open; until then it is one action, never empty
     # (macOS leaves an empty menu out of the menu bar).
     assert [a.text() for a in window._window_menu.actions()] == ["Bring All to Front"]

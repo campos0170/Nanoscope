@@ -31,6 +31,8 @@ import os
 import nanoscope  # noqa: F401  -> runs bootstrap.py, fixes the plugin path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import copy
+
 import numpy as np
 import pytest
 from PySide6.QtWidgets import QTabWidget, QWidget
@@ -45,7 +47,7 @@ from nanoscope.gui.workflow_status import Stage
 FS = 50_000.0
 N = 20_000
 
-TAB_TITLES = ["Preprocess", "Detection", "ML", "Measure"]
+TAB_TITLES = ["Preprocess", "Detection", "ML", "Manual"]
 
 # The three groups of widget attributes, keyed by the tab page they must live on.
 PREPROCESS_ATTRS = [
@@ -517,6 +519,37 @@ def test_contract_off_sentinels_and_gate(qtbot):
 # ================================================================================================
 # workflow-strip routing to the inner tabs (wired through a real MainWindow)
 # ================================================================================================
+
+def test_a_project_keeps_the_word_measure_for_the_manual_tab(win):
+    """The fourth tab reads Manual. A project stores which tab was in front by its name, and
+    for this one the stored word stays "Measure", the name it had: a project saved before the
+    rename opens with its tab in front, and one saved now reads the same in an older build."""
+    from nanoscope.core import analysis_workspace as workspace
+
+    panel = win._analysis_panel
+    tabs = panel.detection_panel.mode_tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == TAB_TITLES
+    tabs.setCurrentIndex(3)
+    artifact = workspace.capture_analysis_panel(panel)
+    assert artifact.payload["mode_tab"] == "Measure"
+
+    for stored in ("Measure", "Manual"):                  # the kept word, and the tab's own
+        saved = copy.deepcopy(artifact)
+        saved.payload["mode_tab"] = stored
+        tabs.setCurrentIndex(0)
+        report = workspace.restore_analysis_panel(panel, saved)
+        assert tabs.currentIndex() == 3, stored
+        assert not [w for w in report.warnings if "not available in this build" in w], report.warnings
+
+    unknown = copy.deepcopy(artifact)                     # a page this build does not have
+    unknown.payload["mode_tab"] = "No such page"
+    report = workspace.restore_analysis_panel(panel, unknown)
+    assert "Detect tab page 'No such page' is not available in this build" in report.warnings
+
+    for index, title in enumerate(TAB_TITLES[:3]):        # the others: the name on the tab
+        tabs.setCurrentIndex(index)
+        assert workspace.capture_analysis_panel(panel).payload["mode_tab"] == title
+
 
 def test_strip_filter_reveals_analysis_tab_and_raises_the_preprocess_inner_tab(win, tmp_path):
     doc_id = _install(win, _current_doc(tmp_path))

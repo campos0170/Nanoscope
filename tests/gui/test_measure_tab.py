@@ -61,7 +61,7 @@ from nanoscope.gui.workflow_status import Stage
 FS = 100_000.0
 N = 100_000
 
-TAB_TITLES = ["Preprocess", "Detection", "ML", "Measure"]
+TAB_TITLES = ["Preprocess", "Detection", "ML", "Manual"]
 MEASURE_TAB_INDEX = 3
 
 # Five clean 30 pA-deep squares the detector finds at a 1 ms dwell floor...
@@ -211,11 +211,12 @@ def _raise_other_tab(window: MainWindow, which: str = "detection") -> None:
 # ================================================================================================
 
 def test_manual_measurement_is_the_fourth_mode_tab(window):
-    """The request, literally: its own tab in the Analysis section, beside the other three."""
+    """The request, literally: its own tab in the Detect tab, beside the other three. It is
+    titled Manual, after the table its events go to; its tooltip still says what it is for."""
     tabs = _mode_tabs(window)
     assert tabs.count() == 4
     assert [tabs.tabText(i) for i in range(4)] == TAB_TITLES
-    assert tabs.tabText(MEASURE_TAB_INDEX) == "Measure"
+    assert tabs.tabText(MEASURE_TAB_INDEX) == "Manual"
     assert "Manual measurement" in tabs.tabToolTip(MEASURE_TAB_INDEX)
     assert tabs.widget(MEASURE_TAB_INDEX) is _measure_page(window)
 

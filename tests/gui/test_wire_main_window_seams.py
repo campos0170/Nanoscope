@@ -5,7 +5,7 @@ seam is proved inert by the thing the user cannot get, not by a missing ``connec
 
 * **W-EXPORTDOOR** — ``MeasurePanel.export_processed_trace`` wrote a real CSV + sidecar and
   had exactly one door: a button on the Manual-measurement tab, behind the Inspector's tab
-  bar. ``Analysis ▸ Export processed trace…`` is the browsable one, gated on the panel's own
+  bar. ``File ▸ Export ▸ Export processed trace…`` is the browsable one, gated on the panel's own
   sentence so a greyed item says which of its two conditions is missing.
 * **W-EXPORTDISCLOSE** — ``write_events_export`` grew a keyword-only ``n_total`` so the
   sidecar's ``curation.n_withheld`` is the EXACT number of rows the export left behind.
@@ -104,33 +104,34 @@ def _detect(window: MainWindow, doc_id: str, doc: TraceDocument) -> EventSet:
     return events
 
 
-def _analysis_menu(window: MainWindow) -> QtWidgets.QMenu:
-    menus = [m for m in window.menuBar().findChildren(QtWidgets.QMenu)
-             if m.title().replace("&", "") == "Analysis"]
-    assert menus, "no Analysis menu"
+def _export_menu(window: MainWindow) -> QtWidgets.QMenu:
+    """File ▸ Export, found by title: first File on the bar, then the Export submenu in it.
+    Submenus are found with ``findChildren`` — ``QAction.menu()`` would hand the live menu to
+    Python, which then deletes it."""
+    files = [m for m in window.menuBar().findChildren(
+                 QtWidgets.QMenu, options=QtCore.Qt.FindDirectChildrenOnly)
+             if m.title().replace("&", "") == "File"]
+    assert files, "no File menu"
+    menus = [m for m in files[0].findChildren(QtWidgets.QMenu)
+             if m.title().replace("&", "") == "Export"]
+    assert menus, "File has no Export submenu"
     return menus[0]
 
 
-def _analysis_rows(window: MainWindow) -> list:
-    """Every row a user can reach from the Analysis menu: its own, then its submenus' (Export
-    is one). Submenus are found with ``findChildren`` — ``QAction.menu()`` would hand the
-    live menu to Python, which then deletes it."""
-    menu = _analysis_menu(window)
-    rows = list(menu.actions())
-    for sub in menu.findChildren(QtWidgets.QMenu):
-        rows += sub.actions()
-    return rows
+def _export_rows(window: MainWindow) -> list:
+    """Every row a user can reach from File ▸ Export."""
+    return list(_export_menu(window).actions())
 
 
 def _processed_action(window: MainWindow):
     """The menu item this round exists to add — found the way a user finds it: by reading
-    the Analysis menu and the Export submenu in it, not by knowing an attribute name."""
-    hits = [a for a in _analysis_rows(window)
+    the File menu and the Export submenu in it, not by knowing an attribute name."""
+    hits = [a for a in _export_rows(window)
             if "processed trace" in a.text().replace("&", "").lower()]
     assert len(hits) == 1, (
-        "Analysis offers no 'Export processed trace…' item, so the conditioned samples "
+        "File ▸ Export offers no 'Export processed trace…' item, so the conditioned samples "
         "have no browsable door: "
-        + ", ".join(a.text() for a in _analysis_rows(window) if a.text()))
+        + ", ".join(a.text() for a in _export_rows(window) if a.text()))
     return hits[0]
 
 
@@ -148,7 +149,7 @@ def window(qapp, qtbot):
 # ================================================================================================
 # W-EXPORTDOOR — the processed trace gets a door, and the door says when it is shut
 # ================================================================================================
-def test_the_processed_trace_export_is_offered_by_the_analysis_menu(window):
+def test_the_processed_trace_export_is_offered_by_the_export_menu(window):
     """It exists at all. Before this round the only way to it was a button on a tab."""
     act = _processed_action(window)
     assert "conditioned samples" in act.toolTip()
@@ -161,13 +162,13 @@ def test_the_shut_door_names_which_of_its_two_conditions_is_missing(window, tmp_
     every Preprocess stage off. The sentence is the panel's own, so the menu and the panel
     cannot describe the same refusal differently."""
     act = _processed_action(window)
-    _analysis_menu(window).aboutToShow.emit()
+    _export_menu(window).aboutToShow.emit()
     assert not act.isEnabled()
     assert act.statusTip() == "Open a recording and select a channel first."
 
     doc = _doc(tmp_path)
     _install(window, doc)
-    _analysis_menu(window).aboutToShow.emit()
+    _export_menu(window).aboutToShow.emit()
     assert not act.isEnabled(), "offered with no filter stage enabled — it would write raw"
     assert "No filter stage is enabled on the Preprocess tab" in act.statusTip()
     assert window._analysis_panel.measure_panel.processed_export_gate() == act.statusTip()
@@ -188,14 +189,14 @@ def test_a_chain_on_the_preprocess_form_opens_the_door(window, tmp_path):
     _install(window, doc)
     _tick_low_pass(window)
 
-    _analysis_menu(window).aboutToShow.emit()      # what opening the menu does
+    _export_menu(window).aboutToShow.emit()      # what opening the menu does
     assert act.isEnabled(), (
         "a stage is enabled on the Preprocess form and the menu item is still grey — its "
         "gate never reaches the form, so the door cannot be opened from the app at all")
     assert act.statusTip() == ""                   # the tooltip describes the write again
 
     window._analysis_panel._detection.filter_enabled.setChecked(False)
-    _analysis_menu(window).aboutToShow.emit()
+    _export_menu(window).aboutToShow.emit()
     assert not act.isEnabled(), "the door stayed open after the chain was switched off"
 
 
@@ -211,7 +212,7 @@ def test_the_menu_item_writes_the_conditioned_samples_and_says_where(
     monkeypatch.setattr(mp_mod, "ask_export_path", lambda *a, **k: dest)
 
     act = _processed_action(window)
-    _analysis_menu(window).aboutToShow.emit()
+    _export_menu(window).aboutToShow.emit()
     tab_before = window._inspector_tabs.currentIndex()
     act.trigger()
 

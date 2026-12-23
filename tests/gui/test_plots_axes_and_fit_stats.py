@@ -508,7 +508,8 @@ def test_the_caption_names_the_detector_the_model_and_the_chain(qapp, qtbot):
     w.set_histogram_column("dwell_s")
 
     line = w._provenance_line(w.sources()[0])
-    assert "ML (Keras)" in line
+    assert line.startswith("ML · "), "the detector by the name its buttons use"
+    assert "Keras" not in line, "Keras is the library the model file is made with"
     assert "model zn_30h_student.keras" in line, "the FILE is what tells HG/Zn/Cu apart"
     assert "/Users/" not in line, "a home directory does not belong in a published figure"
     assert "preset zn_v2" in line and "decode zn_deep" in line

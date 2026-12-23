@@ -115,7 +115,7 @@ which.
 The door is the **Export processed trace…** button under the table, in this panel,
 because this is where the *measure on* choice is made. (It shipped for one round with no
 button, no menu item and no shortcut anywhere in the app — a feature only a test could
-open. MainWindow's Analysis menu is the second door; this one is the near one.) The
+open. MainWindow's File ▸ Export menu is the second door; this one is the near one.) The
 button never greys: :meth:`~MeasurePanel.processed_export_gate` returns the SENTENCE that
 says what is missing, the tooltip carries it, and a click with nothing to export opens it.
 
@@ -320,7 +320,7 @@ _STALE_ROW_TIP = (
     "Measured under a calibration that has since changed. The row's units / cal_gain / "
     "cal_offset columns hold the gain, offset and units it was measured under; the "
     "Calibration panel holds the current ones. Saved numbers are the record of what was "
-    "measured and are never rescaled. Analysis ▸ Export ▸ Convert old measurements to events… "
+    "measured and are never rescaled. Events ▸ Convert old measurements to events… "
     "re-measures the span, as an event, under the current calibration."
 )
 
@@ -343,11 +343,11 @@ _ROW_RATE_LAPSED = "rate_lapsed"  # WAS so when last checked; no longer checkabl
 # File Info ▸ Sample rate / time unit…) leaves every seconds column of such a row a record
 # of the old clock — marked, never rescaled, exactly as the event table's time columns are.
 _RATE_STALE_ROW_TIP = (
-    "Measured under a time base that has since been re-declared (File Info ▸ Sample rate / "
+    "Measured under a time base that has since been re-declared (File info ▸ Sample rate / "
     "time unit…). The row's t_start_s, dwell_s and area_ecd were computed at the recording's "
     "previous sample rate (and its t0_s was read before the column's unit was re-declared, "
     "when that is what changed); its start_idx / end_idx span is still right. Saved numbers "
-    "are the record of what was measured and are never rescaled. Analysis ▸ Export ▸ "
+    "are the record of what was measured and are never rescaled. Events ▸ "
     "Convert old measurements to events… re-measures the span, as an event, under the "
     "declared rate."
 )
@@ -398,7 +398,7 @@ _STAMP_COLUMN_TIPS = {
     "t0_s": "Instrument-clock origin of the row's recording — the experimental time of "
             "its first sample: t_start_s + t0_s is this row's start ON THE INSTRUMENT "
             "CLOCK. For a segment that is the parent recording's clock (the origin the "
-            "Files dock and the segment's notes show), not the segment's own axis, which "
+            "Recordings panel and the segment's notes show), not the segment's own axis, which "
             "this app rebased to 0. A layer alignment nudge is a display shift and is "
             "never included. NaN = unknown (a row saved before this column existed, or a "
             "recording with no time base).",
@@ -966,7 +966,7 @@ class MeasurePanel(QtWidgets.QWidget):
 
     Emits:
         measureActiveChanged(bool): the Measure toggle flipped (any cause) — lets
-            MainWindow keep its ``Analysis ▸ Measure event`` menu check in sync.
+            MainWindow keep its ``Detect ▸ Measure event`` menu check in sync.
         measurementsChanged(): the saved-measurements table gained, lost, or replaced a row through
             a user edit (Add to list / Update selected / Remove selected / a label edit) — lets MainWindow
             treat manual measurements as unsaved work. NOT emitted by
@@ -1152,7 +1152,7 @@ class MeasurePanel(QtWidgets.QWidget):
         self._annotate_button.setVisible(False)
         root.addWidget(self._annotate_button)
         self._key_legend = QtWidgets.QLabel(
-            "On the trace: drag across an event, or double-click it, to add it (Annotate on) · "
+            "On the trace: drag across an event, or double-click it, to add it (Add events on) · "
             "Shift at release keeps it · C catch · D add · X discard · ⌥-drag zooms · "
             "right-click for more")
         self._key_legend.setObjectName("measureKeyLegend")
@@ -1333,14 +1333,14 @@ class MeasurePanel(QtWidgets.QWidget):
         # -- the old measurement list ---------------------------------------
         # Measurements saved before an event could be added by hand. Shown only while the list
         # is not empty, labelled old, and no longer added to from here: Ctrl+M files an event.
-        # Go to, Remove, Export CSV and Analysis ▸ Export ▸ Convert old measurements to
+        # Go to, Remove, Export CSV and Events ▸ Convert old measurements to
         # events stay.
         # A GRID, not one long row: the un-wrappable 3-button row is exactly what used to
         # floor the whole Inspector dock's width.
         self._legacy_box = QtWidgets.QGroupBox("Old measurements (0)")
         self._legacy_box.setToolTip(
             "Measurements saved before events could be added by hand. They are kept and can "
-            "be exported or removed; Analysis ▸ Export ▸ Convert old measurements to events "
+            "be exported or removed; Events ▸ Convert old measurements to events "
             "turns them into events.")
         legacy_lay = QtWidgets.QVBoxLayout(self._legacy_box)
         legacy_lay.setContentsMargins(6, 6, 6, 6)
@@ -1456,7 +1456,7 @@ class MeasurePanel(QtWidgets.QWidget):
         # Calibration or Files. That contradicts the deliberate design that the cursors stay
         # LIVE when the tab is hidden — the whole loop is drag on the trace, press Ctrl+M,
         # drag again, without ever looking at this panel — while the Add button's tooltip
-        # went on advertising it. It is now a QAction on MainWindow's Analysis menu, which
+        # went on advertising it. It is now a QAction on MainWindow's Detect menu, which
         # is window-wide by construction and cannot be hidden by a tab.
         self._copy_shortcut = QtGui.QShortcut(QtGui.QKeySequence.Copy, self._table_view)
         self._copy_shortcut.setContext(Qt.WidgetWithChildrenShortcut)
@@ -1578,7 +1578,7 @@ class MeasurePanel(QtWidgets.QWidget):
         whole-recording measurement for it would be pure latency.
 
         AN UNCHANGED PUSH IS A NO-OP, and callers depend on it: ``MainWindow`` re-asks the
-        form and pushes on every measure-action refresh and on every Analysis-menu open,
+        form and pushes on every measure-action refresh and whenever a command menu opens,
         precisely so the export gate can never describe a chain the user edited three
         gestures ago. Throwing the conditioned-trace memo away on those would re-condition
         the whole recording (16-85 ms on the owner's 749 k-sample file, ~4x that at 3 M)
@@ -3239,7 +3239,7 @@ class MeasurePanel(QtWidgets.QWidget):
                 QtWidgets.QMessageBox.information(
                     self, "Export measurements",
                     "There are no old measurements to export. Events are exported from "
-                    "Analysis ▸ Export ▸ Export events… (every hand-made event included).")
+                    "File ▸ Export ▸ Export events… (every hand-made event included).")
             return None
         if path is None:
             chosen = ask_export_path(

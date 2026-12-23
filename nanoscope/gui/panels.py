@@ -205,7 +205,7 @@ _STALE_COLUMN_TIP = (
     "Measured against an open-pore baseline that is no longer the configured one. "
     "These values are shown exactly as they were stored -- nothing has been "
     "re-measured. Use the Re-measure depths button on the banner above, or "
-    "Analysis > Compare baseline estimators... to see how much they would change."
+    "Events > Compare baseline estimators... to see how much they would change."
 )
 
 #: The RAW, comparable cell value — what a sorted view must order on. Sorting on the
@@ -2103,7 +2103,7 @@ class DetectionPanel(QWidget):
             "It is fast enough that there is nothing to save by running it over less "
             "(the ML tab offers a range because inference is ~0.24x realtime).\n\n"
             "To detect over a zoomed region, cut it out first: turn on the Measure "
-            "tool, drag over the region, then Segment in the Files dock. The segment "
+            "tool, drag over the region, then Segment in the Recordings panel. The segment "
             "is its own recording with its own baseline probe and its own "
             "baseline_fingerprint — which is what makes its depths meaningful. "
             "Detecting a sub-range under the parent's baseline windows would measure "
@@ -2561,7 +2561,7 @@ class DetectionPanel(QWidget):
         self._gate_host.setVisible(not self._gate_label.isHidden())
         root.setStretch(root.indexOf(self.mode_tabs), 1)
         self.mode_tabs.setTabText(2, 'ML')
-        self.mode_tabs.setTabText(3, 'Measure')
+        self.mode_tabs.setTabText(3, 'Manual')
         self.mode_tabs.setTabToolTip(2, 'Machine-learning detection and its model preprocessing')
         self.mode_tabs.setTabToolTip(3, 'Manual measurement with trace cursors')
         self.mode_tabs.setElideMode(Qt.ElideRight)
@@ -4243,7 +4243,7 @@ class DetectionPanel(QWidget):
     def show_measure_tab(self) -> None:
         """Raise the Manual measurement (cursors) tab.
 
-        Mirrors the other three so ``Analysis ▸ Measure event`` can REVEAL what it just
+        Mirrors the other three so ``Detect ▸ Measure event`` can REVEAL what it just
         turned on. Raising a tab is pure layout — it never touches the measurement tool's
         active state (the cursors live on the shared TraceView and outlive any tab switch).
         """
@@ -4612,7 +4612,7 @@ class DetectionPanel(QWidget):
         if not os.path.isdir(start_dir):
             start_dir = str(Path.home())
         path, _ = QFileDialog.getOpenFileName(
-            self, "Load Keras model", start_dir,
+            self, "Load ML model", start_dir,
             "Keras model (*.keras);;All files (*)")
         if not path:
             return

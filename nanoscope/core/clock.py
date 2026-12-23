@@ -446,7 +446,7 @@ def field_note(clock: str, offset_s: float | None, *, display_unit: str = "s") -
                 f"is the instrument clock: the cut's first sample was recorded at "
                 f"t₀ = {format_t0(rebased, display_unit=shown)} {shown}, so add {format_t0(rebased, display_unit=shown)} {shown} to a "
                 f"number here to place it in the experiment (that is the number the "
-                f"segment's name, its File Info notes and the Files dock all show).")
+                f"segment's name, its File info notes and the Recordings panel all show).")
         return note
     if clocks_agree(offset_s):
         return (f"Time {names.get(clock, clock)}. This recording's "

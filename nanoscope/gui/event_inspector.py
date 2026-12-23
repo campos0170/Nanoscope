@@ -1,6 +1,6 @@
 """The Event Inspector / Browser: step through detected events one at a time.
 
-Opened from ``Analysis ▸ Event inspector…`` and hosted by MainWindow either as its own
+Opened from ``Events ▸ Event inspector…`` and hosted by MainWindow either as its own
 top-level window (the default) or docked beside the trace (:meth:`set_host`), it
 shows ONE event's measurement waveform at a time — the recorded conditioning of
 the calibrated current around ``[start_idx, end_idx)``. The baseline and equivalent
@@ -1445,7 +1445,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         self._gallery_btn = QtWidgets.QPushButton("Gallery…")
         self._gallery_btn.setToolTip(
             "Open the Event gallery — every detected event as a grid of tiles "
-            "(also under Analysis ▸ Event gallery…).")
+            "(also under Events ▸ Event gallery…).")
         self._gallery_btn.clicked.connect(self.galleryRequested.emit)
 
         # ...and the way back to the MAIN TRACE, which did not exist at all: the panel opens the
@@ -1581,7 +1581,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         self._label_combo.setToolTip(
             "The label Apply writes onto the event on screen, and whose KEY Clear removes "
             "from it. 1–9 (and any custom label keys) do the same from the keyboard. The "
-            "list is the shared palette — edit it under Analysis ▸ Event labels….")
+            "list is the shared palette — edit it under Events ▸ Event labels….")
         label_bar.addWidget(self._label_combo)
         self._label_apply_btn = _tool(
             "Apply",
@@ -4345,7 +4345,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
             return self._stale_note
         return (", ".join(self._stale_columns)
                 + " are stale — measured by an estimator that is no longer the configured "
-                  "one; see the banner on the Analysis panel")
+                  "one; see the banner in the Results panel")
 
     def _draw_cusum_levels(self, event_id: int, xs: np.ndarray, win_start: int) -> None:
         """Draw the fitted sub-states as FLAT HORIZONTAL SEGMENTS across the waveform.

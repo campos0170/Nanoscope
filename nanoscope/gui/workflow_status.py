@@ -7,7 +7,7 @@ without a QApplication and can never drift apart:
   conversion at its default, user-set, damaged, or unavailable. Neither an identity
   gain nor a non-default gain establishes physical calibration;
 * the **workflow strip** (above the signal viewer) — a stepper over the fixed pipeline
-  ``Open → Calibrate → Filter → Detect → Curate → Analyze`` telling the user where they
+  ``Open → Calibrate → Preprocess → Detect → Curate → Analyze`` telling the user where they
   are and what is unlocked next.
 
 Design rules honoured here (see ``gui/main_window.py`` for the wiring contract):
@@ -155,7 +155,7 @@ _CURRENT_WALK: tuple[Stage, ...] = (
 _STAGE_LABELS: dict[Stage, str] = {
     Stage.OPEN: "Open",
     Stage.CALIBRATE: "Calibrate",
-    Stage.FILTER: "Filter",
+    Stage.FILTER: "Preprocess",
     Stage.DETECT: "Detect",
     Stage.CURATE: "Curate",
     Stage.ANALYZE: "Analyze",

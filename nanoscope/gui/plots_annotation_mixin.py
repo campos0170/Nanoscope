@@ -97,9 +97,9 @@ class _PlotsAnnotationMixin:
     #: printed VERBATIM rather than dropped, because a detector this table does not know
     #: is exactly the case where the reader most needs to be told which one ran.
     _DETECTOR_NAMES: "dict[str, str]" = {
-        "schmitt_hysteresis": "Schmitt threshold",
+        "schmitt_hysteresis": "Schmitt",
         "cusum_sequential": "CUSUM",
-        "ml_keras": "ML (Keras)",
+        "ml_keras": "ML",
         "reconciled": "Reconciled detectors",
     }
 

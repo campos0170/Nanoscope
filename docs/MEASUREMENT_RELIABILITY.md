@@ -52,7 +52,7 @@ assessment remain explicitly unassessed; they are not retroactively certified.
 
 ## Enter acquisition bandwidth
 
-1. Select the recording and open **Inspector → File Info**.
+1. Select the recording and open **Inspector → File info**.
 2. Review **Acquisition low-pass (metadata only)**, then click **Acquisition bandwidth…**.
 3. Choose the exact channel in the dialog.
 4. Review the original file declaration. Its tooltip retains reader notes and raw

@@ -566,12 +566,12 @@ def test_hidden_annotation_target_refuses_measure_arm_and_shortcuts_out_loud(
     assert window._act_add_event.isEnabled() is True
     window._act_add_event.trigger()
     assert "not shown" in window.statusBar().currentMessage().lower()
-    assert "file manager" in window.statusBar().currentMessage().lower()
+    assert "recordings panel" in window.statusBar().currentMessage().lower()
 
     assert window._act_add_event.isEnabled() is True
     window._act_add_event.trigger()
     assert "not shown" in window.statusBar().currentMessage().lower()
-    assert "file manager" in window.statusBar().currentMessage().lower()
+    assert "recordings panel" in window.statusBar().currentMessage().lower()
 
 
 def test_shift_down_cannot_zoom_in_a_union_view_larger_than_the_target(

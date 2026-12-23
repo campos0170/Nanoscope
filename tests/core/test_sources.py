@@ -300,7 +300,7 @@ def test_a_channel_that_has_run_two_detectors_is_offered_twice(tmp_path):
     assert [s.module_id for s in sources] == ["detect.schmitt", "detect.keras"]
     assert [s.n_rows for s in sources] == [11, 3]
     # Two sources of ONE recording, so the legend has to name the detector.
-    assert [s.label for s in sources] == ["Schmitt · pore_a.dat", "Keras · pore_a.dat"]
+    assert [s.label for s in sources] == ["Schmitt · pore_a.dat", "ML · pore_a.dat"]
 
     # ...and the caller may ask for the other order.
     sources = discover_plot_sources([a], res.get,

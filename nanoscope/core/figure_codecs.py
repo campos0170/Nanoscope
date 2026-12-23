@@ -25,9 +25,9 @@ NATIVE_KINDS = {
     "builtin.distribution-summaries": ("nanoscope.distribution-summaries", "distribution_summaries", "Distribution summaries"),
     "builtin.comparison-figures": ("nanoscope.comparison-figures", "comparison_figures", "Comparison figures"),
     "builtin.event-plots": ("nanoscope.event-plots", "event_waveforms", "Event waveforms"),
-    "builtin.psd": ("nanoscope.psd", "noise", "Noise"),
-    "builtin.iv": ("nanoscope.iv", "iv", "I–V"),
-    "builtin.voltage-dependence": ("nanoscope.voltage-dependence", "voltage_series", "Voltage series"),
+    "builtin.psd": ("nanoscope.psd", "noise", "Noise spectrum"),
+    "builtin.iv": ("nanoscope.iv", "iv", "I-V / conductance"),
+    "builtin.voltage-dependence": ("nanoscope.voltage-dependence", "voltage_series", "Voltage dependence"),
     "builtin.subpopulation": ("nanoscope.subpopulation-report", "subpopulations", "Subpopulations"),
 }
 APPEARANCE_FIELDS = frozenset({"legend_visible", "legend_size", "font_family", "title_size",

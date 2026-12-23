@@ -317,7 +317,7 @@ def test_the_other_detector_sentence_never_sends_the_user_to_the_file_dock(two, 
     _run_cusum(w, qtbot)
     reason = w._subpop_window.assignment_state()[1]
     assert "select that recording again" not in reason, reason
-    assert "Files panel" not in reason and "File Manager" not in reason, reason
+    assert "Files panel" not in reason and "Recordings panel" not in reason, reason
 
     # Follow it anyway: the recording is re-selected and the state does NOT change, which
     # is exactly why the sentence must not offer it.
@@ -328,18 +328,18 @@ def test_the_other_detector_sentence_never_sends_the_user_to_the_file_dock(two, 
 
 
 def test_the_other_recording_sentence_names_a_dock_this_window_actually_has(two, qtbot):
-    """X-SURF-12: the dock is titled "File Manager"; nothing in the app is called "Files"."""
+    """X-SURF-12: the dock is titled "Recordings"; nothing in the app is called "Files"."""
     w, a, b = two
     _adopt(w, qtbot, a)
     _focus(w, qtbot, b)
     state, reason = w._subpop_window.assignment_state()
     assert state == SW.ASSIGNMENT_AWAY
     titles = {d.windowTitle() for d in w.findChildren(QtWidgets.QDockWidget)}
-    assert "File Manager" in titles, titles
-    assert "File Manager" in reason, reason
-    assert "Files panel" not in reason, reason
+    assert "Recordings" in titles, titles
+    assert "the Recordings panel" in reason, reason
+    assert "Files panel" not in reason and "File Manager" not in reason, reason
     named = [t for t in titles if t in reason]
-    assert named == ["File Manager"], (named, reason)
+    assert named == ["Recordings"], (named, reason)
 
 
 # ================================================================================================

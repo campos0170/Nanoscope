@@ -1,6 +1,6 @@
 """The Event Gallery: a contact sheet of every detected event, for triage at scale.
 
-A standalone top-level window (opened from ``Analysis ▸ Event gallery…``) that draws
+A standalone top-level window (opened from ``Events ▸ Event gallery…``) that draws
 EVERY event as a small waveform tile in a scrolling grid, so a detection with two
 thousand events can be judged by eye in one pass instead of two thousand clicks. It is
 the companion to :class:`~nanoscope.gui.event_inspector.EventInspectorWindow`, which
@@ -1937,7 +1937,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         self.view.doubleClicked.connect(self._on_double_clicked)
         # Right-click: the direct road to the OTHER surfaces (owner notes #2/#5 — the
         # gallery, the inspector and the main panel should link to each other, not only
-        # through the Analysis menu). A context menu rather than more toolbar buttons:
+        # through the Events menu). A context menu rather than more toolbar buttons:
         # the actions are per-tile, and the bar is already full of per-page ones.
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._on_context_menu)
@@ -3828,7 +3828,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         session that had not built a palette yet, the one line that enumerates this window's
         gestures advertised nine that wrote nothing and said nothing; with a two-entry
         palette, seven of the nine were silent (measured: flag unchanged, status unchanged).
-        Nothing on any surface named Analysis ▸ Event labels… as the place that arms them.
+        Nothing on any surface named Events ▸ Event labels… as the place that arms them.
         """
         armed = self.armed_digits()
         # "…acts on EVERY selected tile" is the half of this sentence the owner never had.
@@ -3842,7 +3842,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         tail = " — each acts on every selected tile"
         if not armed:
             return ("click to select, R to reject" + tail,
-                    "no labels defined — define some under Analysis ▸ Event labels… to arm "
+                    "no labels defined — define some under Events ▸ Event labels… to arm "
                     "the digit keys")
         return f"click to select, R to reject, {_digit_span(armed)} to label" + tail, ""
 
@@ -3877,10 +3877,10 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
             armed = self.armed_digits()
             self._hotkey_note = (
                 f"{ch} is not armed — "
-                + ("no labels defined; define some under Analysis ▸ Event labels… to arm "
+                + ("no labels defined; define some under Events ▸ Event labels… to arm "
                    "the digit keys"
                    if not armed else
-                   f"the palette arms {_digit_span(armed)} only; Analysis ▸ Event labels… "
+                   f"the palette arms {_digit_span(armed)} only; Events ▸ Event labels… "
                    "adds more"))
             self._sync_controls()
             return
@@ -4332,7 +4332,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         note = self._stale_note_text or (
             ", ".join(self._stale_columns)
             + " are stale — measured by an estimator that is no longer the configured one; "
-              "see the banner on the Analysis panel")
+              "see the banner in the Results panel")
         sort = self.sort_box.currentText() if hasattr(self, "sort_box") else _SORT_ORDER
         col = _SORT_COLUMNS.get(sort)
         if col in self._stale_columns:

@@ -224,7 +224,7 @@ def test_two_detectors_on_one_recording_are_named_apart_by_their_detector(tmp_pa
 
     labels = [s.label for s in discover_plot_sources([a], res.get)]
 
-    assert labels == ["Schmitt · pore_a.dat", "Keras · pore_a.dat"]
+    assert labels == ["Schmitt · pore_a.dat", "ML · pore_a.dat"]
     assert detector_name("detect.cusum") == "CUSUM"
 
 

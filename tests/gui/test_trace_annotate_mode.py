@@ -432,7 +432,7 @@ def test_four_doors_toggle_one_state(rig, qtbot):
     assert win._trace_keys.annotate() and tab.isChecked() and win._act_annotate.isChecked()
     tab.click()                                                  # the Measure tab
     assert not win._trace_keys.annotate() and not strip.isChecked()
-    win._act_annotate.trigger()                                  # View ▸ Annotate (⌘⇧E)
+    win._act_annotate.trigger()                        # View ▸ Drag adds an event (⌘⇧E)
     assert win._trace_keys.annotate() and strip.isChecked() and tab.isChecked()
     win._trace_keys.toggle_annotate()                            # E on the trace
     assert not win._act_annotate.isChecked() and not strip.isChecked()
@@ -442,7 +442,7 @@ def test_four_doors_toggle_one_state(rig, qtbot):
     assert not win._trace_keys.annotate()
     assert not (strip.isChecked() or tab.isChecked() or win._act_annotate.isChecked())
     assert win._act_annotate.shortcut().toString() == "Ctrl+Shift+E"
-    assert win._act_annotate.text().replace("&", "") == "Annotate: drag adds an event"
+    assert win._act_annotate.text().replace("&", "") == "Drag adds an event"
 
 
 def test_annotate_mode_is_off_in_a_new_window(rig, qtbot, tmp_path):
@@ -457,14 +457,14 @@ def test_annotate_mode_is_off_in_a_new_window(rig, qtbot, tmp_path):
         second.hide()
 
 
-def test_the_label_says_annotate_while_the_mode_is_on(rig, qtbot):
+def test_the_label_says_add_events_while_the_mode_is_on(rig, qtbot):
     win, _ = rig
     win._trace_keys.set_annotate(True)
     qtbot.wait(200)
-    assert "ANNOTATE: drag adds" in win._trace_view.target_label_text()
+    assert "ADD EVENTS: drag adds" in win._trace_view.target_label_text()
     win._trace_keys.set_annotate(False)
     qtbot.wait(200)
-    assert "ANNOTATE" not in win._trace_view.target_label_text()
+    assert "ADD EVENTS" not in win._trace_view.target_label_text()
 
 
 def test_annotate_pointer_differs_from_the_keys_cross(rig):

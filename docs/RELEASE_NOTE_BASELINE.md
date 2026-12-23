@@ -6,7 +6,7 @@
 
 Attach this to CSVs exported before the change. The app cannot repair them: it does
 not own them, and the estimator that produced them is not recorded in the file. From
-this version on, every `Analysis > Export events...` writes a `<name>.meta.json`
+this version on, every `File > Export > Export events...` writes a `<name>.meta.json`
 sidecar naming the estimator, so the question is answerable from the files.
 
 ```
@@ -50,7 +50,7 @@ section for why those rows had no measurable transition in the first place.
 On recordings without this pathology the same columns move by ~1.0x. The app
 cannot tell the two apart from an exported table alone, which is why this note
 exists: re-measure the recording in NanoScope v0.1.0 or later and compare, or
-use Analysis > Compare baseline estimators to see the factor for your own file
+use Events > Compare baseline estimators to see the factor for your own file
 before deciding.
 
 RE-MEASURING IS NOT THE SAME AS RE-DETECTING, AND ON THIS FILE THE DIFFERENCE IS
@@ -90,7 +90,7 @@ question is answerable from the files themselves from now on.
 1. Reopen the project (or re-open the recording and re-run the detection) in
    NanoScope. Old projects load unchanged; the results list marks them stale and the
    nine affected columns are badged in the event table.
-2. `Analysis > Compare baseline estimators...` measures, on that recording, exactly
+2. `Events > Compare baseline estimators...` measures, on that recording, exactly
    what a re-measure would change: old vs new `depth_pA` per event, the ratio
    distribution, and how many events have a stamped baseline that moves more than
    10 pA. Nothing is modified by looking.

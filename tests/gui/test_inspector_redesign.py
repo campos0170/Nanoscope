@@ -138,7 +138,7 @@ def test_the_results_tabs_are_direct_and_live_in_the_results_dock(window):
     from nanoscope.gui.analysis_panel import _RESULTS_EMPTY_TEXT
     panel = window._analysis_panel
     assert [panel.results_tabs.tabText(i) for i in range(panel.results_tabs.count())] == [
-        'Events', 'Summary', 'Fits', 'Quality']
+        'Events', 'Summary', 'Fits', 'Detector score']
     assert window._results_dock.isAncestorOf(panel.results_tabs)
     assert not window._inspector.isAncestorOf(panel.results_tabs)
     assert panel.results_tabs.isVisible()

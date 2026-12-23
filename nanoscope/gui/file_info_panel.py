@@ -43,7 +43,7 @@ class FileInfoPanel(QtWidgets.QWidget):
         root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(8)
 
-        self._title = QtWidgets.QLabel("No document")
+        self._title = QtWidgets.QLabel("No recording")
         # PLAIN TEXT, EXPLICITLY -- for the reason spelled out at the field labels below.
         # The title is the recording's own file NAME, straight off the path.
         self._title.setTextFormat(QtCore.Qt.PlainText)
@@ -290,7 +290,7 @@ class FileInfoPanel(QtWidgets.QWidget):
 
     def _show_empty(self) -> None:
         self._doc_id = None
-        self._title.setText("No document")
+        self._title.setText("No recording")
         for lbl in self._fields.values():
             lbl.setText("—")
         self._table.setRowCount(0)

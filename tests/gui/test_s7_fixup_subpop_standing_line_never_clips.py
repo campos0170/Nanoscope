@@ -122,7 +122,7 @@ def test_the_three_line_text_moves_no_widget_when_it_arrives(window, qtbot, size
 def _away_for(name: str) -> str:
     return (f"This report describes “{name}” (channel 2), which is not the detection on "
             f"screen — its colouring is held, not shown, until you select that recording "
-            f"again in the File Manager; nothing was retired.")
+            f"again in the Recordings panel; nothing was retired.")
 
 
 def test_a_text_past_the_budget_is_elided_at_a_word_and_the_tooltip_carries_the_whole(

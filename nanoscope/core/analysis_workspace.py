@@ -2674,6 +2674,14 @@ def restore_voltage_dependence(window: Any, artifact: WorkspaceArtifact) -> Rest
 # -------------------------------------------------------------------------------------------------
 
 
+#: THE WORD A PROJECT KEEPS FOR A DETECT-TAB PAGE, where it is not the word on the tab. A project
+#: stores which page was in front by its name, and the fourth page's tab was renamed from
+#: "Measure" to "Manual". The stored word stays "Measure": a project saved before the rename
+#: opens with its page in front, and one saved now reads the same in an older build.
+_MODE_TAB_STORED = {"Manual": "Measure"}
+_MODE_TAB_SHOWN = {stored: shown for shown, stored in _MODE_TAB_STORED.items()}
+
+
 def capture_analysis_panel(panel: Any) -> WorkspaceArtifact:
     resources = _Resources()
     detection = panel.detection_panel
@@ -2684,6 +2692,7 @@ def capture_analysis_panel(panel: Any) -> WorkspaceArtifact:
     tab_name = ""
     if tabs is not None:
         tab_name = str(tabs.tabText(tabs.currentIndex()))
+        tab_name = _MODE_TAB_STORED.get(tab_name, tab_name)
     target = panel.current_target()
     result = panel.current_detection()
     if result is not None:
@@ -2876,8 +2885,10 @@ def restore_analysis_panel(panel: Any, artifact: WorkspaceArtifact) -> RestoreRe
         _set_checked(stats, "use_filter_limited", fit.get("use_filter_limited", False))
 
         tab = str(payload.get("mode_tab") or "")
-        if tab and not _select_tab_by_text(getattr(detection, "mode_tabs", None), tab):
-            warnings.append(f"analysis tab {tab!r} is not available in this build")
+        mode_tabs = getattr(detection, "mode_tabs", None)
+        if tab and not (_select_tab_by_text(mode_tabs, _MODE_TAB_SHOWN.get(tab, tab))
+                        or _select_tab_by_text(mode_tabs, tab)):
+            warnings.append(f"Detect tab page {tab!r} is not available in this build")
         if bool(measure_state.get("active", False)):
             measure.set_active(True)
             if not measure.is_active():

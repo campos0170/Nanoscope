@@ -660,6 +660,78 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Changed
 
+- **The Analysis menu is now three menus in the order of the work, and exports are under File.**
+  The menu bar reads **File · Edit · View · Detect · Events · Analysis · Window · Help**. The one
+  Analysis menu held 27 commands and an Export submenu of 14 more; a user found it confusing, and
+  on a Mac its four group headings reach the native menu as plain lines, without their words.
+  - **Detect**: Preprocess workspace…, Run detection, Batch detect (all open recordings)…, Load ML
+    model…, Run ML detection…, Measure event, Add event from cursors.
+  - **Events**: Event inspector…, Event gallery…, Event labels…, Reconcile detector results…,
+    Discard this detection table…, Compare baseline estimators…, Convert old measurements to
+    events…, Copy hand-made events to….
+  - **Analysis**: Analysis home…, Distributions…, Distribution summaries…, Comparison figures…,
+    Event waveforms…, Fit sub-state levels (CUSUM)…, Generate Subpopulations…, Open saved
+    Subpopulations…, Noise spectrum…, Noise spectrum of the measured region, I-V / conductance…,
+    Voltage dependence…, Incubation study…, Figure Library….
+  - **File ▸ Export** (below Save Project As…): Export events…, Export processed trace…, Export
+    event statistics…, Export events for training…, Export sub-state levels…, Include hand-made
+    events in exports, Generate Report figures…, Edit standard report figure…, Export density
+    figure…, Edit density figure…, Density figure style….
+
+  Every command is still there and every shortcut is the one it had. Two rows that were listed
+  twice are listed once: **Guided first analysis…** is in Help, **Analysis home…** in Analysis.
+  Groups inside a menu are divided by lines only. On Windows three Alt letters moved so that no
+  two rows of Detect, Events, Analysis or Export share one: Run ML de**t**ection…, Cop**y**
+  hand-made events to…, **F**igure Library…. The sentences in the app and in the user guide that
+  send you to a command name its new menu. Earlier entries of this file keep the names their
+  commands had when they were written.
+- **One name for one thing.** What changed on screen:
+
+  | Where | Was | Is |
+  |---|---|---|
+  | Inspector, third tab | Analysis | **Detect** |
+  | Detect tab, fourth tab | Measure | **Manual** |
+  | Inspector, second tab | File Info | **File info** |
+  | Results panel, fourth tab | Quality | **Detector score** |
+  | Workflow strip, third step | Filter | **Preprocess** (it opens the Preprocess workspace) |
+  | Left panel, and View ▸ Panels | File Manager | **Recordings** |
+  | File menu | Close document | **Close recording** |
+  | The model detector | Keras, ML (Keras), Keras ML | **ML** |
+  | The Schmitt detector | the threshold detector, Schmitt threshold | **the Schmitt detector**, **Schmitt** |
+  | Switch under the trace and on the Manual tab | ✎ Annotate (E) | **✎ Add events (E)** |
+  | View menu and the trace's right-click menu | Annotate: drag adds an event | **Drag adds an event** |
+  | Caption on the trace while the switch is on | ANNOTATE: drag adds | **ADD EVENTS: drag adds** |
+  | File info tab with nothing selected | No document | **No recording** |
+  | Tooltip of the Recordings panel's Close button | Close the selected document | **Close the selected recording** |
+  | Stale-columns note in the Event inspector and gallery, when no reason was given | see the banner on the Analysis panel | **see the banner in the Results panel** (where the banner is) |
+  | Warning when a project names a Detect tab page this build does not have | analysis tab '…' is not available in this build | **Detect tab page '…' is not available in this build** |
+  | A new Explorer figure | Noise 1, I–V 1, Voltage series 1 | **Noise spectrum 1**, **I-V / conductance 1**, **Voltage dependence 1** |
+
+  Keras stays the word for the model file (`.keras`). The Detector list keeps *Schmitt trigger
+  (hysteresis)*. At the size the window opens at, the strip shows the third step as *Preprocess*
+  alone, dim; the *(optional)* that followed *Filter* there appears once the strip is about
+  30 px wider, and the step's tooltip still begins *Optional*. A figure saved before this version keeps
+  the name it was saved under; a project
+  from before the Explorer, whose Noise, I–V and Voltage pages had no names of their own, is given
+  the new names when it is opened. No file, column, key or setting was renamed, and the keys are
+  the same (E, Ctrl+Shift+E, Ctrl+W). A project still stores the Manual tab under the word
+  *Measure*, so one saved by this version or by an older one opens with that tab in front in the
+  other. What NanoScope writes for people to read uses the new names
+  from now on: captions and legends drawn into figures say *Schmitt* and *ML*, a batch export
+  names a new figure's file after the figure, and the clock note in the sidecar of an export from
+  a cut segment names the *File info* notes and the *Recordings* panel.
+- **The row of analysis buttons shows names, never a symbol alone.** The row had three forms:
+  full names, a symbol with a short name, and, where even that did not fit, the seven symbols
+  alone (◉ ▦ ∿ ╱ ↗ ↓ ▤), which is what the window showed at the size it opens at. The narrowest
+  form now keeps the short names and drops the symbols: **Distributions · Waveforms · Noise ·
+  I-V · Voltage · Report · Gallery**. With the Mac's system font all seven fit at that size
+  (1440 × 880 with both side panels shown); the ones that do not fit, there or in a narrower
+  window, move into a **More** menu at the end of the row, listed by their full names. A surface
+  you cannot use yet reads *(unavailable)* there, and choosing it posts the reason, as its
+  greyed button does. A button whose window is open is tinted, no longer bold, so opening one
+  does not change the widths the row measures; **More** is tinted while a window listed under it
+  is open, that row of its menu is ticked, and Tab reaches **More** like the buttons beside it.
+
 - **A new dwell-time histogram opens on a log x axis.** In Distributions, a histogram of a dwell
   column starts with **Log x** ticked (log axis, log-spaced bins), because dwell times span decades
   and linear bins put nearly every event in the first two bars. Depth and every other column open

@@ -118,9 +118,10 @@ def _help_texts(window) -> list[str]:
 
 
 def test_the_help_menu_leads_with_the_two_new_entries_and_keeps_the_rest(window):
+    # "Analysis home…" was listed here and in the Analysis menu; it is listed once now, there.
     assert _help_texts(window) == [
         "User guide…", "Keyboard shortcuts…", "",
-        "Guided first analysis…", "Analysis home…", "",
+        "Guided first analysis…", "",
         "About NanoScope…"]
     for act in (window._act_user_guide, window._act_keyboard_shortcuts):
         assert act.isEnabled()

@@ -144,7 +144,8 @@ def test_without_a_sentence_the_readout_names_the_columns_itself(wired, qtbot):
     qtbot.wait(10)
     body = _stale_body(insp)
     assert body.startswith("depth_pA, snr are stale"), body
-    assert "Analysis panel" in body, body
+    # The amber banner is above the event table, in the Results panel.
+    assert "Results panel" in body, body
 
 
 def test_the_tuple_the_events_table_badges_is_the_tuple_the_seam_takes(wired, qtbot):

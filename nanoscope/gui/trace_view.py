@@ -1203,7 +1203,7 @@ _overlay_seq = itertools.count(1)
 #: ("processed-trace preview unavailable: ..."), and it says how to get the curve back
 #: because the request is still standing — showing the channel redraws it.
 PREVIEW_CHANNEL_NOT_SHOWN = (
-    "that channel is not on the plot right now (hidden in the File Manager, or not part "
+    "that channel is not on the plot right now (hidden in the Recordings panel, or not part "
     "of the current view) — show it again and the preview comes back with it.")
 
 
@@ -1435,7 +1435,7 @@ class TraceView(pg.GraphicsLayoutWidget):
         view frames fresh; the region is re-seeded on the new axis by ``_reattach_measure``.
         """
         if doc_id not in self.session.shown_doc_ids():
-            return                              # nothing drawn changed; File Info and the
+            return                              # nothing drawn changed; File info and the
                                                 # status bar follow the signal themselves
         # The Measure region's x-range is on the old clock, but the SPAN it covers is a fact
         # about samples (the panel's own rate-stale tooltip says so): read the indices off

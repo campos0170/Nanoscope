@@ -167,7 +167,7 @@ _RUNNABLE_DETECTION_MODULES = ("detect.schmitt", "detect.cusum", "detect.keras")
 #: How a detector's ``module_id`` is spelled in a sentence the user reads. Used by the
 #: Edit menu to say WHICH other table holds the undo history it does not have here.
 _DETECTOR_LABELS = {
-    "detect.schmitt": "the threshold detector",
+    "detect.schmitt": "the Schmitt detector",
     "detect.cusum": "the CUSUM detector",
     "detect.keras": "the ML detector",
     "detect.study": "the imported study candidate table",

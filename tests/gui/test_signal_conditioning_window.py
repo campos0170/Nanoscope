@@ -545,9 +545,10 @@ def test_run_detection_follows_the_panels_own_gate(loaded, qtbot):
     qtbot.wait(20)
     assert ap._baseline.reference_error()
     assert states() == [False, False, False]
-    analysis = next(m for m in window.menuBar().findChildren(QtWidgets.QMenu)
-                    if m.menuAction().text().replace("&", "") == "Analysis")
-    analysis.aboutToShow.emit()
+    detect = next(m for m in window.menuBar().findChildren(QtWidgets.QMenu)
+                  if m.menuAction().text().replace("&", "") == "Detect")
+    assert window._act_run_detection in detect.actions()
+    detect.aboutToShow.emit()
     editor.mode.setCurrentIndex(0)          # back to automatic
     qtbot.wait(20)
     assert states() == [True, True, True]

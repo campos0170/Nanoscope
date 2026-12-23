@@ -473,12 +473,12 @@ class _SubpopMixin:
                     f"now, so its colouring is held, not shown. Re-run Analysis ▸ Generate "
                     f"Subpopulations to colour the detection on screen; nothing was retired.")
             # A DIFFERENT recording is on screen: the map comes back the moment its own
-            # recording is selected again. The dock the user picks it in is titled "File
-            # Manager" (X-SURF-12: there is no widget called "Files").
+            # recording is selected again. The dock the user picks it in is titled
+            # "Recordings" (X-SURF-12: there is no widget called "Files").
             return self._SUBPOP_AWAY, (
                 f"This report describes {where}, which is not the detection on screen — "
                 f"its colouring is held, not shown, until you select that recording again "
-                f"in the File Manager; nothing was retired.")
+                f"in the Recordings panel; nothing was retired.")
         if self._subpop_absent_reason:
             return self._SUBPOP_RETIRED, self._subpop_absent_reason
         return self._SUBPOP_NONE, (

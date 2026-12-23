@@ -1,4 +1,4 @@
-"""Sweep 7, S7-CAL1 / S7-CAL2, the MainWindow half: ``Analysis ▸ Run detection`` follows a
+"""Sweep 7, S7-CAL1 / S7-CAL2, the MainWindow half: ``Detect ▸ Run detection`` follows a
 Calibration-panel override the moment it is applied, and re-derives itself whenever the
 menu opens.
 
@@ -9,7 +9,8 @@ button was live while the menu action stayed grey (repro_S7-CAL1 "Run detection 
 and after the reverse override the button was dead while the action stayed live
 (repro_S7-CAL2 §B "Run detection True"), until the next click on a file row. Two surfaces
 for one gate, disagreeing. The action is now synced on ``Session.calibrationChanged`` and
-on the Analysis menu's ``aboutToShow``, the way the ML action already was.
+on its menu's ``aboutToShow``, the way the ML action already was (the Detect menu since
+the commands were split by stage; it was the Analysis menu).
 
 Driven through the real Calibration panel (combo, units, gain, Apply) on tmp_path-backed
 synthetic recordings — the sidecar Apply writes lands beside the tmp file, never beside a
@@ -85,10 +86,12 @@ def _apply_kind(window, qtbot, kind: ChannelKind, units: str, gain: str) -> None
     assert cp.status_text().startswith("Applied"), cp.status_text()
 
 
-def _analysis_menu(window) -> QtWidgets.QMenu:
+def _detect_menu(window) -> QtWidgets.QMenu:
+    """The menu Run detection is a row of, found by its title on the bar."""
     menus = [m for m in window.menuBar().findChildren(QtWidgets.QMenu)
-             if m.title().replace("&", "") == "Analysis"]
+             if m.title().replace("&", "") == "Detect"]
     assert menus, [m.title() for m in window.menuBar().findChildren(QtWidgets.QMenu)]
+    assert window._act_run_detection in menus[0].actions()
     return menus[0]
 
 
@@ -105,7 +108,7 @@ def test_correcting_an_undeclared_channel_to_current_enables_the_menu_action_at_
     assert panel.can_run(), "the panel's gate still reads the header (C2's half regressed)"
     # NO _sync_detection_action() here: the wiring itself has to have done it.
     assert window._act_run_detection.isEnabled(), (
-        "Analysis ▸ Run detection kept its pre-override state; the panel's Detect button "
+        "Detect ▸ Run detection kept its pre-override state; the panel's Detect button "
         "and the menu action disagree about one recording")
 
 
@@ -124,21 +127,21 @@ def test_the_reverse_override_disables_the_menu_action_at_once(window, qtbot, tm
         "voltage channel — Run detection offered on a recording with nothing to run on")
 
 
-def test_opening_the_analysis_menu_re_derives_the_action_from_the_panel_gate(
+def test_opening_the_detect_menu_re_derives_the_action_from_the_panel_gate(
         window, qtbot, tmp_path):
     """The belt to the calibration braces: whatever moved the gate, the menu opens true."""
     _open(window, _undeclared(tmp_path), 0)
     qtbot.wait(20)
     assert not window._analysis_panel.can_run()
     window._act_run_detection.setEnabled(True)          # a stale state, planted
-    _analysis_menu(window).aboutToShow.emit()
+    _detect_menu(window).aboutToShow.emit()
     qtbot.wait(5)
     assert not window._act_run_detection.isEnabled()
 
     # ...and the other way round, so this is a re-derivation and not a one-way clamp.
     _apply_kind(window, qtbot, ChannelKind.CURRENT, "pA", "1")
     window._act_run_detection.setEnabled(False)
-    _analysis_menu(window).aboutToShow.emit()
+    _detect_menu(window).aboutToShow.emit()
     qtbot.wait(5)
     assert window._act_run_detection.isEnabled()
 

@@ -233,7 +233,7 @@ def test_a_saved_window_state_beats_the_defaults(isolated_settings, qapp, qtbot)
 def test_the_file_manager_owns_the_left_column(win):
     dock = win._file_dock
     assert win.dockWidgetArea(dock) == QtCore.Qt.LeftDockWidgetArea
-    assert dock.windowTitle() == "File Manager"
+    assert dock.windowTitle() == "Recordings"
     # objectName is what saveState/restoreState key on — it must survive the rename
     assert dock.objectName() == "FileDock"
     # nothing else competes for the left column any more

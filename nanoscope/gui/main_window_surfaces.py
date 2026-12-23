@@ -77,7 +77,7 @@ class _SurfacesMixin:
     # only one of the seven gates stated its condition anywhere the user could read it.
 
     def _surface_actions(self) -> dict:
-        """Surface id -> the EXISTING ``&Analysis`` QAction that opens it.
+        """Surface id -> the EXISTING menu QAction that opens it.
 
         The launcher never duplicates an open/gating code path: it triggers these.
         """
@@ -114,7 +114,8 @@ class _SurfacesMixin:
     def _sync_analysis_surfaces(self) -> None:
         """Re-derive every analysis surface's gate. Connected to every signal that can change
         one (a document opens/closes, a detection is stored/cleared, an event is curated, a
-        measurement is saved, the selection moves) AND to the Analysis menu's aboutToShow."""
+        measurement is saved, the selection moves) AND to the aboutToShow of every menu that
+        holds a gated command."""
         for sid in SURFACE_ORDER:
             self._apply_surface_gate(sid)
         self._sync_analysis_open_state()
@@ -153,7 +154,7 @@ class _SurfacesMixin:
             return False, ("Open a recording first — the density map and the ensemble are "
                            "built from a detection's events.")
         if self._workflow_target()[0] is None:
-            return False, ("Select a recording in the Files panel first — the density map and "
+            return False, ("Select a recording in the Recordings panel first — the density map and "
                            "the ensemble are built from the selected recording's events.")
         res = self._analysis_panel.current_detection()
         if res is None or not isinstance(res.payload, EventSet):
@@ -201,7 +202,7 @@ class _SurfacesMixin:
         if self._workspace_has_artifact(VOLTAGE_DEPENDENCE_ARTIFACT_ID):
             return True, ""
         return False, (f"Needs at least 2 detected recordings with a known applied voltage — "
-                       f"{n} so far. Open the voltage series and run Analysis ▸ Batch detect.")
+                       f"{n} so far. Open the voltage series and run Detect ▸ Batch detect.")
 
     def _gate_figures(self) -> tuple[bool, str]:
         """Export figures: needs a detection on the CURRENT selection — the figures are drawn
@@ -213,7 +214,7 @@ class _SurfacesMixin:
             return False, ("Open a recording first — the figures are drawn from a detection's "
                            "events.")
         if self._workflow_target()[0] is None:
-            return False, ("Select a recording in the Files panel first — the figures are "
+            return False, ("Select a recording in the Recordings panel first — the figures are "
                            "drawn from the selected recording's events.")
         return False, ("Run detection on the selected recording first — the figures are drawn "
                        "from its events.")
@@ -234,7 +235,7 @@ class _SurfacesMixin:
             return False, ("Open a recording first — the gallery lays out a detection's events "
                            "as a grid of waveform tiles.")
         if self._workflow_target()[0] is None:
-            return False, ("Select a recording in the Files panel first — the gallery lays out "
+            return False, ("Select a recording in the Recordings panel first — the gallery lays out "
                            "the selected recording's detected events.")
         return False, ("Run detection on the selected recording first — the gallery lays out "
                        "its detected events as a grid of waveform tiles.")

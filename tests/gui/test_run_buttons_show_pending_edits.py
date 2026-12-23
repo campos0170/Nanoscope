@@ -333,7 +333,7 @@ def test_the_preprocess_workspace_run_button_follows_the_same_verdict(window, tm
     assert ws.run_button.text() == "Run detection… ●"
     assert ws.run_button.toolTip().startswith(
         "The form differs from the table on screen; Run detection runs it.\n\n"
-        "Analysis ▸ Run detection with the form's chain")
+        "Detect ▸ Run detection with the form's chain")
     assert ws.run_button.width() == width, "the mark never moves the status row"
     ws.set_run_enabled(False)
     assert ws.run_button.text() == "Run detection…"

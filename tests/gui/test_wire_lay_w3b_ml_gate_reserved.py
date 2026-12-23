@@ -162,9 +162,8 @@ def test_in_the_real_window_the_ml_gate_moves_nothing(qtbot, monkeypatch):
         win.show()
         _settle(win)
         tabs = win._inspector.widget()
-        for i in range(tabs.count()):
-            if tabs.tabText(i).startswith("Analysis"):
-                tabs.setCurrentIndex(i)
+        tabs.setCurrentIndex(next(i for i in range(tabs.count())
+                                  if tabs.tabText(i) == "Detect"))
         _settle(win)
         from nanoscope.gui.analysis_panel import AnalysisPanel
         det = win.findChild(AnalysisPanel)._detection

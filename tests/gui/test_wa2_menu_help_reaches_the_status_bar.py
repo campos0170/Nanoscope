@@ -129,7 +129,7 @@ def _hover(qapp, menu: QtWidgets.QMenu, label: str) -> QtGui.QAction:
 
 def test_hovering_event_gallery_puts_its_batch_curation_sentence_in_the_status_bar(
         qapp, win_with_events):
-    menu = _menus(win_with_events)["&Analysis"]
+    menu = _menus(win_with_events)["Eve&nts"]
     try:
         act = _hover(qapp, menu, GALLERY_LABEL)
         message = win_with_events.statusBar().currentMessage()
@@ -152,7 +152,7 @@ def test_the_clause_naming_batch_curation_paints_inside_the_status_bar_at_1512x9
     batch-curation clause is on screen and only the closing restatement is cut. A status bar
     clips (it does not elide), so this measures the prefix, not the full string."""
     bar = win_with_events.statusBar()
-    menu = _menus(win_with_events)["&Analysis"]
+    menu = _menus(win_with_events)["Eve&nts"]
     try:
         _hover(qapp, menu, GALLERY_LABEL)
         message = bar.currentMessage()

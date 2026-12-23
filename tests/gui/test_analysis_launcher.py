@@ -51,7 +51,7 @@ from nanoscope.core.types import ChannelInfo, ChannelKind, Provenance, Recording
 from nanoscope.gui.analysis_launcher import (
     DENSITIES,
     DENSITY_FULL,
-    DENSITY_MINIMAL,
+    DENSITY_NAMES,
     DENSITY_SHORT,
     SURFACE_EVENT_PLOTS,
     SURFACE_FIGURES,
@@ -191,6 +191,12 @@ def detached_launcher(qapp, qtbot):
         host.close()
 
 
+def _command_menus(win: MainWindow) -> tuple:
+    """The four menus that hold the commands the one Analysis menu used to: Detect, Events,
+    Analysis, and File ▸ Export."""
+    return (win._detect_menu, win._events_menu, win._analysis_menu, win._export_menu)
+
+
 def _voltage_series(win: MainWindow, tmp_path, n: int, *, prefix: str = "v") -> list[str]:
     """``n`` recordings that each have a current channel, a known voltage AND a detection —
     exactly what the voltage-dependence gate counts."""
@@ -272,8 +278,7 @@ def test_the_two_curation_windows_have_keyboard_shortcuts(win):
     assert win._act_event_inspector.shortcut() == QtCore.QKeyCombination(
         QtCore.Qt.ControlModifier, QtCore.Qt.Key_I)
     # ...and they are not taken from anything else in this window.
-    others = [a.shortcut() for a in (win._analysis_menu.actions()
-                                     + win._analysis_export_menu.actions())
+    others = [a.shortcut() for menu in _command_menus(win) for a in menu.actions()
               if not a.isSeparator()
               and a not in (win._act_event_gallery, win._act_event_inspector)]
     assert win._act_event_gallery.shortcut() not in others
@@ -293,10 +298,13 @@ def test_launcher_sits_in_the_visible_central_column_under_the_workflow_strip(wi
 
 def test_launcher_buttons_stay_visible_when_their_surface_is_locked(win, qtbot):
     """The entire discoverability point: a greyed "V-dependence" button still advertises that
-    voltage dependence exists. On an empty session all six are locked — and all six are still
-    on screen, in the layout, at a non-zero size."""
+    voltage dependence exists. On an empty session all seven are locked — and all seven are
+    still on screen, in the layout, at a non-zero size. (At the opening size, where all seven
+    fit: narrower, a surface that does not fit is under More by name, locked or not.)"""
     win.show()
     qtbot.waitExposed(win)
+    win.resize(1440, 880)           # the offscreen screen is smaller than the opening size
+    qtbot.wait(50)
     launcher = win._analysis_launcher
     assert all(not launcher.is_enabled(s) for s in SURFACE_ORDER)
     for sid in SURFACE_ORDER:
@@ -700,11 +708,12 @@ def test_density_ladder_is_the_widest_that_fits(win, detached_launcher):
     launcher = detached_launcher(win)
     for density in DENSITIES:
         assert launcher.density_for(launcher.width_for(density)) == density
-    assert launcher.density_for(launcher.width_for(DENSITY_MINIMAL) - 1) == DENSITY_MINIMAL
-    assert launcher.density_for(0) == DENSITY_MINIMAL
+    assert launcher.density_for(launcher.width_for(DENSITY_NAMES) - 1) == DENSITY_NAMES
+    assert launcher.density_for(0) == DENSITY_NAMES
     # monotonic: wider never means a poorer rendering
     assert launcher.width_for(DENSITY_FULL) > launcher.width_for(DENSITY_SHORT)
-    assert launcher.width_for(DENSITY_SHORT) > launcher.width_for(DENSITY_MINIMAL)
+    assert launcher.width_for(DENSITY_SHORT) > launcher.width_for(DENSITY_NAMES)
+    assert launcher.width_for(DENSITY_NAMES) > launcher.minimum_width()
 
 
 def test_launcher_degrades_instead_of_forcing_the_window_wider(win, detached_launcher):
@@ -718,36 +727,247 @@ def test_launcher_degrades_instead_of_forcing_the_window_wider(win, detached_lau
     assert launcher.density() == DENSITY_SHORT
     assert launcher.shown_text(SURFACE_EVENT_PLOTS) == "Waveforms"
     assert launcher.shown_text(SURFACE_POPULATIONS) == "Distributions"
+    assert all(launcher.surface_button(s).shows_glyph() for s in SURFACE_ORDER)
 
-    launcher.resize(launcher.width_for(DENSITY_MINIMAL), launcher.height())
-    assert launcher.density() == DENSITY_MINIMAL
-    assert all(launcher.shown_text(s) == "" for s in SURFACE_ORDER)
-    # ...and every surface is still there, still clickable, still named in its tooltip.
+    launcher.resize(launcher.width_for(DENSITY_NAMES), launcher.height())
+    assert launcher.density() == DENSITY_NAMES
+    # ...and every surface is still there, by NAME: the symbol goes, never the word.
+    assert [launcher.shown_text(s) for s in SURFACE_ORDER] == [
+        "Distributions", "Waveforms", "Noise", "I-V", "Voltage", "Report", "Gallery"]
+    assert not any(launcher.surface_button(s).shows_glyph() for s in SURFACE_ORDER)
+    assert launcher.overflow_ids() == () and launcher.more_button().isHidden()
     for sid in SURFACE_ORDER:
         assert not launcher.surface_button(sid).isHidden()
         assert launcher.label(sid) in launcher.tooltip(sid)
 
 
+def test_a_button_is_never_a_symbol_alone(win, detached_launcher):
+    """The row used to end at seven bare symbols (◉ ▦ ∿ ╱ ↗ ↓ ▤), and that is what the window
+    showed at its opening size. At every width each surface now has a name on screen: on its
+    button, or on its row of the More menu."""
+    launcher = detached_launcher(win)
+    widest = launcher.width_for(DENSITY_FULL) + 40
+    for width in range(launcher.minimum_width(), widest, 7):
+        launcher.resize(width, launcher.height())
+        under_more = launcher.overflow_ids()
+        for sid in SURFACE_ORDER:
+            if sid in under_more:
+                assert launcher.surface_button(sid).isHidden()
+            else:
+                assert launcher.shown_text(sid), f"{sid} has no name on its button at {width} px"
+        assert launcher.more_menu_texts() == tuple(launcher.label(s) + " (unavailable)"
+                                                   for s in under_more)
+        assert launcher.more_button().isHidden() == (not under_more)
+
+
+def test_what_does_not_fit_goes_under_more_from_the_end(win, detached_launcher):
+    """Narrower than the seven short names, the last ones move into the More menu, one at a
+    time, and the buttons that stay keep their order. At the minimum all seven are there."""
+    launcher = detached_launcher(win)
+    launcher.resize(launcher.width_for(DENSITY_NAMES) - 1, launcher.height())
+    assert launcher.density() == DENSITY_NAMES
+    assert launcher.overflow_ids() == SURFACE_ORDER[-len(launcher.overflow_ids()):] != ()
+    assert not launcher.more_button().isHidden()
+    seen = [launcher.overflow_ids()]
+    for width in range(launcher.width_for(DENSITY_NAMES) - 1, launcher.minimum_width() - 1, -1):
+        launcher.resize(width, launcher.height())
+        under_more = launcher.overflow_ids()
+        if under_more != seen[-1]:
+            seen.append(under_more)
+        assert under_more == SURFACE_ORDER[len(SURFACE_ORDER) - len(under_more):]
+        shown = [s for s in SURFACE_ORDER if not launcher.surface_button(s).isHidden()]
+        assert shown == list(SURFACE_ORDER[:len(shown)]) and len(shown) + len(under_more) == 7
+        # what is drawn fits the width it was given: nothing is cut
+        used = (launcher.minimum_width()
+                + sum(launcher.surface_button(s).width_for(DENSITY_NAMES) + 4 for s in shown))
+        assert used <= width
+    assert [len(u) for u in seen] == sorted(len(u) for u in seen), "More only ever grows"
+    assert seen[-1] == SURFACE_ORDER                  # at the minimum: the home button and More
+
+
+def test_a_surface_under_more_opens_and_explains_itself_like_its_button(win, detached_launcher):
+    """A row of the More menu does what the button did: it emits the surface, available or
+    not, and MainWindow decides between opening it and posting the reason. A locked one
+    says so in its row, and its tooltip is the button's."""
+    launcher = detached_launcher(win)
+    launcher.resize(launcher.minimum_width(), launcher.height())
+    assert launcher.overflow_ids() == SURFACE_ORDER
+    launcher.set_gate(SURFACE_PSD, True, "")
+    launcher.set_gate(SURFACE_VDEP, False, "Needs two detected recordings.")
+    texts = dict(zip(SURFACE_ORDER, launcher.more_menu_texts()))
+    assert texts[SURFACE_PSD] == "Noise spectrum"
+    assert texts[SURFACE_VDEP] == "Voltage dependence (unavailable)"
+    fired: list[str] = []
+    launcher.surfaceActivated.connect(fired.append)
+    launcher.activate_from_more(SURFACE_PSD)
+    launcher.activate_from_more(SURFACE_VDEP)
+    assert fired == [SURFACE_PSD, SURFACE_VDEP]
+    row = launcher.more_rows()[SURFACE_ORDER.index(SURFACE_VDEP)]
+    assert row.toolTip() == launcher.tooltip(SURFACE_VDEP)
+    assert "Needs two detected recordings." in row.toolTip()
+    # A tick marks a surface whose window is open, as the tint does on its button. No other row
+    # is checkable: a box on every row would read as a list of switches.
+    assert not any(a.isCheckable() for a in launcher.more_rows())
+    launcher.set_open(SURFACE_PSD, True)
+    ticks = [(a.isCheckable(), a.isChecked()) for a in launcher.more_rows()]
+    assert ticks == [(sid == SURFACE_PSD,) * 2 for sid in SURFACE_ORDER]
+    launcher.set_open(SURFACE_PSD, False)
+    assert not any(a.isCheckable() or a.isChecked() for a in launcher.more_rows())
+
+
+def test_the_more_menu_keeps_its_seven_rows_and_shows_the_ones_under_it(win, detached_launcher):
+    """The rows are made once and shown or hidden: nothing is created or destroyed when the
+    menu opens or the row is resized (that is what this PySide6 handles worst)."""
+    launcher = detached_launcher(win)
+    menu = launcher.more_button().menu()
+    made = menu.actions()
+    assert len(made) == len(SURFACE_ORDER)
+    for width in (launcher.width_for(DENSITY_FULL), launcher.width_for(DENSITY_NAMES) - 1,
+                  launcher.minimum_width(), launcher.width_for(DENSITY_SHORT)):
+        launcher.resize(width, launcher.height())
+        menu.aboutToShow.emit()                                  # what opening the menu does
+        assert menu.actions() == made
+        shown = tuple(sid for sid, row in zip(SURFACE_ORDER, made) if row.isVisible())
+        assert shown == launcher.overflow_ids()
+        assert launcher.more_rows() == tuple(made[SURFACE_ORDER.index(s)] for s in shown)
+    with pytest.raises(ValueError):
+        launcher.activate_from_more(SURFACE_ORDER[0])            # it is on the row, not under More
+
+
+def test_more_is_tinted_while_a_window_under_it_is_open(win, detached_launcher):
+    """A surface under More has no button on the row to tint, so More carries the tint (and
+    the surface's row of the menu its tick). Otherwise nothing on the row says the window is
+    open. The tint is a colour only: the width More is counted at stays the same."""
+    launcher = detached_launcher(win)
+    for sid in SURFACE_ORDER:
+        launcher.set_gate(sid, True, "")
+    launcher.resize(launcher.width_for(DENSITY_NAMES) - 1, launcher.height())
+    under = launcher.overflow_ids()
+    on_row = [s for s in SURFACE_ORDER if s not in under]
+    assert under and on_row
+    more = launcher.more_button()
+    plain, width = more.styleSheet(), launcher.more_width()
+    assert not launcher.more_shows_open()
+
+    launcher.set_open(on_row[0], True)                  # its own button is tinted, not More
+    assert not launcher.more_shows_open() and more.styleSheet() == plain
+    launcher.set_open(under[-1], True)
+    assert launcher.more_shows_open() and more.styleSheet() != plain
+    assert launcher.more_width() == width
+    launcher.set_open(under[-1], False)
+    assert not launcher.more_shows_open() and more.styleSheet() == plain
+
+    launcher.set_open(under[-1], True)                  # ...and the tint follows the row's width
+    launcher.resize(launcher.width_for(DENSITY_FULL) + 40, launcher.height())
+    assert launcher.overflow_ids() == () and not launcher.more_shows_open()
+    assert more.styleSheet() == plain
+    launcher.resize(launcher.minimum_width(), launcher.height())
+    assert launcher.more_shows_open() and more.styleSheet() != plain
+
+
+def test_tab_reaches_more_like_the_buttons_beside_it(win, detached_launcher):
+    """A Mac tabs only to controls that take strong focus unless the system is set to tab to
+    every control, and a QToolButton takes less by default. Tab would then step over More,
+    and with it over every surface listed under it."""
+    launcher = detached_launcher(win)
+    strong = QtCore.Qt.FocusPolicy.StrongFocus
+    assert launcher.more_button().focusPolicy() == strong
+    assert all(launcher.surface_button(s).focusPolicy() == strong for s in SURFACE_ORDER)
+
+
+def test_the_row_laid_out_at_the_width_it_asks_for_cuts_and_squeezes_nothing(qapp, qtbot):
+    """The width the row asks for in each form is exactly what its layout uses. It was short
+    by the row's own 1 px border on each side and by the pixel a label can need over the sum
+    of its letters' advances: at the widths where one form gives way to the next a name lost
+    up to 4 px, or the home button gave up the difference."""
+    host = QtWidgets.QWidget()
+    qtbot.addWidget(host)
+    lay = QtWidgets.QVBoxLayout(host)
+    lay.setContentsMargins(0, 0, 0, 0)
+    launcher = AnalysisLauncher()
+    lay.addWidget(launcher)
+    lay.addStretch(1)
+    host.resize(launcher.width_for(DENSITY_FULL) + 40, 200)
+    host.show()
+    qtbot.waitExposed(host)
+    home = launcher.findChild(QtWidgets.QPushButton, "analysisLauncherHome")
+    assert launcher.width() - launcher.contentsRect().width() == 2      # the border it draws
+    for density in DENSITIES:
+        want = launcher.width_for(density)
+        host.resize(want, 200)
+
+        def settled(d=density, w=want):
+            return (launcher.width() == w and launcher.density() == d
+                    and home.width() == home.sizeHint().width())
+        # Passes over the event queue, not a wait on the clock. The first nested event loop a
+        # test runs also deletes every widget the tests before it left for later, and after
+        # this file's earlier tests that takes Qt 6.9.3 longer than a wait worth writing here.
+        for _ in range(50):
+            if settled():
+                break
+            qapp.processEvents()
+        assert settled(), (density, launcher.width(), want, launcher.density(),
+                           home.width(), home.sizeHint().width())
+        assert launcher.overflow_ids() == ()
+        for sid in SURFACE_ORDER:
+            button = launcher.surface_button(sid)
+            assert button.width() == button.width_for(density), (density, sid)
+            name = button.findChildren(QtWidgets.QLabel)[-1]
+            assert name.text() == launcher.shown_text(sid)
+            assert name.width() >= name.sizeHint().width(), (density, sid, "its name is cut")
+        last = launcher.surface_button(SURFACE_ORDER[-1])
+        assert last.geometry().right() < launcher.contentsRect().right() + 1
+
+
+def test_an_open_surface_is_no_wider_than_a_closed_one(win, detached_launcher):
+    """An open surface used to be drawn bolder, which made its name wider than the width the
+    row had measured for it. It is tinted now, and takes the same room."""
+    launcher = detached_launcher(win)
+    before = {d: launcher.width_for(d) for d in DENSITIES}
+    for sid in SURFACE_ORDER:
+        launcher.set_gate(sid, True, "")
+        launcher.set_open(sid, True)
+    qapp_widths = {d: launcher.width_for(d) for d in DENSITIES}
+    assert qapp_widths == before
+    assert all(launcher.is_open(s) for s in SURFACE_ORDER)
+
+
 def test_launcher_fits_the_narrow_central_column_both_docks_open(win, detached_launcher):
-    """With both docks open the central column can be ~820 px. The row must render SOMETHING
-    sensible there rather than clipping — its short density is what that width buys."""
+    """With both docks open the central column is ~610 px when the window opens. The row must
+    show every surface by name there: that width buys the seven short names."""
     launcher = detached_launcher(win)
     launcher.resize(820, launcher.height())
     assert launcher.density() in DENSITIES
     assert launcher.width_for(launcher.density()) <= 820
     assert launcher.width_for(DENSITY_SHORT) <= 820   # at worst it drops to short labels here
+    launcher.resize(608, launcher.height())
+    assert launcher.width_for(DENSITY_NAMES) <= 608 and launcher.overflow_ids() == ()
+
+
+def test_the_window_opens_with_all_seven_names_on_the_row(win, qtbot):
+    """The opening size (1440 x 880, both docks) is where the row showed seven bare symbols.
+    It shows the seven names there now, and nothing is under More."""
+    launcher = win._analysis_launcher
+    win.show()
+    qtbot.waitExposed(win)
+    win.resize(1440, 880)           # MainWindow asks for this; the offscreen screen is smaller
+    qtbot.wait(50)
+    assert (win.width(), win.height()) == (1440, 880)
+    assert launcher.overflow_ids() == ()
+    assert [launcher.shown_text(s) for s in SURFACE_ORDER] == [
+        "Distributions", "Waveforms", "Noise", "I-V", "Voltage", "Report", "Gallery"]
 
 
 def test_launcher_never_becomes_the_windows_width_floor(win, detached_launcher):
-    """Its minimum is the glyphs-only width whatever it is currently rendering, so a wide row
-    cannot pin the main window (or the docks either side of it) at its full-label width."""
+    """Its minimum is the home button and More whatever it is currently rendering, so a wide
+    row cannot pin the main window (or the docks either side of it) at its full-label width."""
     launcher = detached_launcher(win)
     launcher.resize(launcher.width_for(DENSITY_FULL), launcher.height())
     assert launcher.density() == DENSITY_FULL
 
     floor = launcher.minimumSizeHint().width()
-    assert floor == launcher.width_for(DENSITY_MINIMAL)
-    assert floor < launcher.width_for(DENSITY_FULL)
+    assert floor == launcher.minimum_width()
+    assert floor < launcher.width_for(DENSITY_NAMES) < launcher.width_for(DENSITY_FULL)
     assert floor < win.statusBar().minimumSizeHint().width()
 
 
@@ -766,9 +986,13 @@ def test_a_real_window_drives_the_ladder_and_never_clips_below_the_minimum(win, 
 
     win.resize(600, 700)
     qtbot.wait(50)
-    assert launcher.density() == DENSITY_MINIMAL          # degraded, not clipped
+    assert launcher.density() == DENSITY_NAMES            # degraded, not clipped
     assert launcher.width() >= launcher.minimumSizeHint().width()
-    assert all(not launcher.surface_button(s).isHidden() for s in SURFACE_ORDER)
+    # every surface is still one click or two away, by name: on the row or under More
+    under_more = launcher.overflow_ids()
+    assert under_more and not launcher.more_button().isHidden()
+    for sid in SURFACE_ORDER:
+        assert launcher.surface_button(sid).isHidden() == (sid in under_more)
     assert win.minimumSizeHint().width() >= launcher.minimumSizeHint().width()
 
 
@@ -832,7 +1056,7 @@ def test_fit_button_tracks_the_live_detection_in_a_real_window(win, tmp_path):
 
 
 # ================================================================================================
-# 7. the &Analysis menu: sectioned, but nothing lost
+# 7. the Detect, Events and Analysis menus and File ▸ Export: four menus, nothing lost
 # ================================================================================================
 
 _ANALYSIS_ACTION_ATTRS = (
@@ -842,8 +1066,7 @@ _ANALYSIS_ACTION_ATTRS = (
     "_act_plots", "_act_event_plots", "_act_event_gallery", "_act_reconcile",
     # Beside Reconcile: the two commands that decide WHICH event tables a recording has.
     "_act_discard_table", "_act_labels",
-    # Change D: Signal conditioning… joins Explore this recording just before the PSD,
-    # after _act_plots (which must stay item 8).
+    # Change D: the Preprocess workspace (first row of Detect since the menus were split).
     "_act_signal_conditioning",
     # ``_act_psd_selection`` sits immediately after ``_act_psd``: it opens the SAME
     # surface over the region the Measure tool is bracketing, carrying the selection as
@@ -860,64 +1083,39 @@ _ANALYSIS_ACTION_ATTRS = (
     # test was red at 1aeb651 for exactly that omission).
     "_act_incubation_study",
 )
-# ``_act_compare_baseline`` is in *Curate*, beside the Event inspector, because it is
-# about the events already on screen -- it changes nothing by itself, it measures what
-# a re-measure would change (§4.2.7). It is deliberately NOT in *Explore this
-# recording* with the five plot surfaces: those open a window onto the data, this one
-# answers a question about the table you are curating.
-#
-# ``_act_fit_levels`` sits at the END of *Explore this recording*, after the three
-# same-recording surfaces. It is an analysis OF this recording, so the section name is
-# right; it is last within it because it is the one entry that opens no window (it fills
-# the Event Inspector's readout and enables the level export instead).
-#
-# It reads as a Curate action -- it answers a question about the event table, like
-# ``_act_compare_baseline`` -- and that is where it was first put. Anywhere ahead of
-# ``_act_plots`` pushes the plot surfaces to menu item 10, which is precisely the
-# position ``test_the_five_plot_surfaces_are_no_longer_buried_at_the_end`` exists to keep
-# them out of. Section fit lost to a live product invariant; the invariant was not
-# widened to accommodate a new action.
-#
-# ``_act_subpop`` (Event subpopulations -- the ported Zn2-insulin pipeline) sits
-# immediately AFTER ``_act_fit_levels``, in the same section and for the same
-# reasons: it is an analysis OF this recording's event table, it opens no plot
-# surface, it writes nothing back, and it runs only when chosen. Behind the plot
-# surfaces, so their position is undisturbed.
+# WHERE each of these lives, row by row, is pinned in ``test_menus_follow_the_workflow.py``.
+# This file keeps the other half: none of them was lost, and each kept its key and its copy.
 
-
-# Fourteen of the forty live in the Analysis ▸ Export submenu, in three groups divided by
-# lines: what is written out (5), the hand-made events (3), the figures (6). Every other name
-# in the tuple above is a direct row of the Analysis menu.
+# Eleven of them are in File ▸ Export, in three groups divided by lines: what is written out
+# (5), the switch that says whether hand-made events go with it, and the figures (5).
 _EXPORT_SUBMENU_GROUPS = (
     ("_act_export_events", "_act_export_processed", "_act_export_event_statistics",
      "_act_export_training", "_act_export_levels"),
-    ("_act_include_hand_made", "_act_convert_measurements", "_act_copy_hand_made"),
-    ("_act_export_density", "_act_edit_density", "_act_density_style", "_act_export_figure",
-     "_act_edit_report_figure", "_act_figure_library"),
+    ("_act_include_hand_made",),
+    ("_act_export_figure", "_act_edit_report_figure", "_act_export_density",
+     "_act_edit_density", "_act_density_style"),
 )
 _EXPORT_SUBMENU_ATTRS = tuple(a for group in _EXPORT_SUBMENU_GROUPS for a in group)
 
 
-def _analysis_commands(win):
-    """The Analysis menu's commands as (its own rows, the Export submenu's rows). The
-    submenu's own row is a menu, not a command, so it is in neither list."""
-    export = win._analysis_export_menu
-    own = [a for a in win._analysis_menu.actions()
-           if not a.isSeparator() and a is not export.menuAction()]
-    return own, [a for a in export.actions() if not a.isSeparator()]
+def _commands(menu) -> list:
+    return [a for a in menu.actions() if not a.isSeparator()]
 
 
-def test_analysis_menu_still_contains_every_action(win):
-    own, exported = _analysis_commands(win)
-    items = own + exported
-    assert len(items) == len(_ANALYSIS_ACTION_ATTRS)
+def test_the_menus_still_contain_every_action(win):
+    """Forty-one commands were rows of the old Analysis menu and its Export submenu. Forty are
+    in the four menus that replaced it; the forty-first, Guided first analysis…, is in Help,
+    where it also was."""
+    placed = [a for menu in _command_menus(win) for a in _commands(menu)]
+    assert len(placed) == len(set(placed)) == len(_ANALYSIS_ACTION_ATTRS) - 1
     for attr in _ANALYSIS_ACTION_ATTRS:
-        assert getattr(win, attr) in items, f"{attr} vanished from the Analysis menu"
-    # ...each exactly where it belongs: the fourteen in the Export submenu, the rest direct
-    # rows of the Analysis menu, and the submenu itself reachable from it.
-    assert exported == [getattr(win, a) for a in _EXPORT_SUBMENU_ATTRS]
-    assert len(own) == len(_ANALYSIS_ACTION_ATTRS) - len(_EXPORT_SUBMENU_ATTRS)
-    assert win._analysis_export_menu.menuAction() in win._analysis_menu.actions()
+        if attr != "_act_first_analysis_guide":
+            assert getattr(win, attr) in placed, f"{attr} is in none of the four menus"
+    help_menu = next(m for m in win.menuBar().findChildren(QtWidgets.QMenu)
+                     if m.title().replace("&", "") == "Help")
+    assert win._act_first_analysis_guide in help_menu.actions()
+    assert _commands(win._export_menu) == [getattr(win, a) for a in _EXPORT_SUBMENU_ATTRS]
+    assert win._export_menu.menuAction() in win._file_menu.actions()
 
 
 def test_analysis_menu_keeps_every_shortcut_and_flag(win):
@@ -931,7 +1129,7 @@ def test_analysis_menu_keeps_every_shortcut_and_flag(win):
     assert win._act_add_event.shortcut() == QtCore.QKeyCombination(
         QtCore.Qt.ControlModifier, QtCore.Qt.Key_M)
     # Ctrl+Shift+M no longer adds: two adjacent keys with different targets invited misfiled
-    # events. Since 2026-11-01 it toggles Analysis ▸ Measure event, which files nothing.
+    # events. Since 2026-11-01 it toggles Detect ▸ Measure event, which files nothing.
     # Reserved for Signal conditioning… (change D), and always enabled: disabled, the key
     # would fall through to the event table's modifier-blind curation keys (F = flag).
     assert win._act_signal_conditioning.shortcut() == QtCore.QKeyCombination(
@@ -942,25 +1140,19 @@ def test_analysis_menu_keeps_every_shortcut_and_flag(win):
             assert getattr(win, attr).toolTip()
 
 
-def test_analysis_menu_is_sectioned_instead_of_one_flat_list(win):
-    """Ordering and separators only — but there must actually BE sections, and each one must
-    hold something. Export is a submenu rather than a section: it holds the fourteen export
-    commands in three groups."""
-    actions = win._analysis_menu.actions()
-    sections = [a.text() for a in actions if a.isSeparator() and a.text()]
-    assert sections == ["Detect", "Curate", "Explore this recording", "Compare recordings"]
-    # every section is followed by at least one real action
-    for i, act in enumerate(actions):
-        if act.isSeparator() and act.text():
-            rest = actions[i + 1:]
-            assert any(not a.isSeparator() for a in rest), f"empty section {act.text()}"
-    # the Export submenu holds the fourteen, three groups divided by plain lines
-    export = win._analysis_export_menu
-    assert export.title() == "E&xport" and export.menuAction() in actions
+def test_the_commands_are_four_short_menus_instead_of_one_long_list(win):
+    """One menu of twenty-eight rows with a fourteen-row submenu became four menus, none
+    longer than fourteen commands. The groups inside each are divided by plain lines (a Mac
+    does not draw a section heading), and Export keeps its three groups."""
+    sizes = [len(_commands(menu)) for menu in _command_menus(win)]
+    assert sizes == [7, 8, 14, 11]
+    for menu in _command_menus(win):
+        assert [a.text() for a in menu.actions() if a.isSeparator() and a.text()] == []
+    export = win._export_menu
+    assert export.title() == "E&xport"
     groups: list[list] = [[]]
     for act in export.actions():
         if act.isSeparator():
-            assert not act.text(), "the lines inside Export are plain, not headings"
             groups.append([])
         else:
             groups[-1].append(act)
@@ -968,12 +1160,14 @@ def test_analysis_menu_is_sectioned_instead_of_one_flat_list(win):
 
 
 def test_the_five_plot_surfaces_are_no_longer_buried_at_the_end(win):
-    """They used to be items 10-14 of a flat list. They are now inside two named sections that
-    start much earlier — and, more importantly, they are on the launcher row as well."""
-    items = [a for a in win._analysis_menu.actions() if not a.isSeparator()]
+    """They used to be items 10-14 of a flat list. They are now what the Analysis menu starts
+    with, straight after Analysis home — and, more importantly, they are on the launcher row
+    as well."""
+    items = _commands(win._analysis_menu)
+    assert items[0] is win._act_analysis_home
     first_surface = min(items.index(getattr(win, a)) for a in
                         ("_act_plots", "_act_event_plots", "_act_psd", "_act_iv", "_act_vdep"))
-    assert first_surface < 9
+    assert first_surface == 1
 
 
 # ================================================================================================

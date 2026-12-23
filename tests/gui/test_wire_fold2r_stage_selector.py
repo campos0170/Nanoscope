@@ -106,9 +106,8 @@ class _Column:
     def __init__(self, win: MainWindow) -> None:
         self.win = win
         tabs = win._inspector.widget()
-        for i in range(tabs.count()):
-            if tabs.tabText(i).startswith("Analysis"):
-                tabs.setCurrentIndex(i)
+        tabs.setCurrentIndex(next(i for i in range(tabs.count())
+                                  if tabs.tabText(i) == "Detect"))
         settle(win)
         self.analysis: AnalysisPanel = win.findChild(AnalysisPanel)
         self.detection = self.analysis._detection

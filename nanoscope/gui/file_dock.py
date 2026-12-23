@@ -162,7 +162,7 @@ class FileDock(QtWidgets.QDockWidget):
         # Titled for what it is — the left column's file manager (recordings, their segments
         # and their channels). The objectName is unchanged, so saveState/restoreState still
         # match this dock across the rename.
-        super().__init__("File Manager", parent)
+        super().__init__("Recordings", parent)
         self.setObjectName("FileDock")
         self._session = session
         self._updating = False
@@ -297,7 +297,7 @@ class FileDock(QtWidgets.QDockWidget):
         self._btn_segment.setText("Segment")
         self._btn_segment.setToolTip(
             "Create a new derived recording from the current on-trace selection.\n"
-            "Turn on Measure (Analysis ▸ Measure event) and drag a region first. The "
+            "Turn on Measure (Detect ▸ Measure event) and drag a region first. The "
             "segment is analysed independently of the parent.")
         self._btn_segment.setEnabled(False)
         self._btn_segment.clicked.connect(self.createSegmentRequested)
@@ -305,7 +305,7 @@ class FileDock(QtWidgets.QDockWidget):
 
         self._btn_close = QtWidgets.QToolButton()
         self._btn_close.setText("Close")
-        self._btn_close.setToolTip("Close the selected document")
+        self._btn_close.setToolTip("Close the selected recording")
         self._btn_close.clicked.connect(self._close_selected)
         bar.addWidget(self._btn_close)
 

@@ -31,7 +31,7 @@ def window(qtbot):
 
 
 @pytest.mark.parametrize('width', [320, 460, 560])
-@pytest.mark.parametrize('page', ['Preprocess', 'Detection', 'ML', 'Measure'])
+@pytest.mark.parametrize('page', ['Preprocess', 'Detection', 'ML', 'Manual'])
 def test_current_parameter_pages_have_no_horizontal_scrollbar(window, width, page):
     window.resizeDocks([window._inspector], [width], QtCore.Qt.Horizontal)
     area = show_page(window, page)

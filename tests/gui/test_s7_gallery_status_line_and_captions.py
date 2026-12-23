@@ -144,7 +144,7 @@ def test_the_status_line_names_only_the_digits_the_palette_arms(wired, qtbot):
     status = gal.status.text()
     assert "1–9 to label" not in status, status
     assert "click to select, R to reject" in status, status
-    assert "Analysis ▸ Event labels…" in status, status
+    assert "Events ▸ Event labels…" in status, status
     assert gal.armed_digits() == ()
 
     vocab = LabelVocabulary()
@@ -178,7 +178,7 @@ def test_an_unarmed_digit_says_so_on_the_status_line_instead_of_doing_nothing(wi
     assert df["flag"].astype(str).tolist() == flags_before
     status = gal.status.text()
     assert "1 is not armed — no labels defined" in status, status
-    assert "Analysis ▸ Event labels…" in status, status
+    assert "Events ▸ Event labels…" in status, status
 
     vocab = LabelVocabulary()
     vocab.add("molecule", "apo")

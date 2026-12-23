@@ -2,7 +2,7 @@
 
 MEASURED DEFECT (sweep 9, a six-event synthetic recording, the Event inspector docked beside the
 trace, Measure on). ``MainWindow._wire`` registered ``self._inspector`` as the trace's key owner:
-the right-hand *Inspector* panel, with its Calibration, File Info and Analysis pages. The docked
+the right-hand *Inspector* panel, with its Calibration, File info and Detect pages. The docked
 Event inspector lives in a dock of its own, ``self._inspector_dock``, tabbed beside that one, so
 the focus-follows-pointer rule (``TraceView._focus_holder_is_free``) guarded the wrong dock. With
 the inspector's waveform focused and its curation keys live (R had just rejected the event on
@@ -265,8 +265,8 @@ def test_a_click_on_empty_inspector_panel_space_gives_way_to_the_pointer(
 
 @pytest.mark.parametrize("page, kind", [
     ("Calibration", QtWidgets.QLineEdit),
-    ("Analysis", QtWidgets.QAbstractSpinBox),
-    ("File Info", QtWidgets.QAbstractItemView),
+    ("Detect", QtWidgets.QAbstractSpinBox),
+    ("File info", QtWidgets.QAbstractItemView),
 ], ids=["text_field", "spin_box", "table"])
 def test_the_inspector_panels_fields_and_tables_keep_their_keys(
         private_settings, qtbot, free_mouse, page, kind):
@@ -276,7 +276,7 @@ def test_the_inspector_panels_fields_and_tables_keep_their_keys(
     tv, vb = _arm(window, qtbot)
     tabs = window._inspector_tabs
     tabs.setCurrentIndex(next(i for i in range(tabs.count()) if tabs.tabText(i) == page))
-    if page == "Analysis":
+    if page == "Detect":
         # 2026-11-11: the page opens on Preprocess, which since 8661d35 is the workspace
         # overview and holds no spin box; Detection does.
         window._analysis_panel.detection_panel.show_detection_tab()

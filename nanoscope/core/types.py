@@ -29,7 +29,7 @@ class Provenance(Enum):
     MEASURED = "measured"    # read out of the signal itself
     FILE_META = "file_meta"  # declared in the file header
     FILENAME = "filename"    # parsed from the filename — UNRELIABLE. Render visibly differently.
-    USER = "user"            # declared by the user in Inspector ▸ File Info; saved with the project
+    USER = "user"            # declared by the user in Inspector ▸ File info; saved with the project
     UNKNOWN = "unknown"
 
 

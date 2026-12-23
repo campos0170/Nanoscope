@@ -237,9 +237,9 @@ class _LayoutMixin:
               self._bring_main_to_front)
         entry(_ROLE_INSPECTOR, "Event inspector",
               "Open the Event inspector or bring it forward, in its own window or docked — "
-              "the same as Analysis ▸ Event inspector… (⌘I).", self._open_event_inspector)
+              "the same as Events ▸ Event inspector… (⌘I).", self._open_event_inspector)
         entry(_ROLE_GALLERY, "Event gallery",
-              "Open the Event gallery or bring it forward — the same as Analysis ▸ Event "
+              "Open the Event gallery or bring it forward — the same as Events ▸ Event "
               "gallery… (⌘G).", self._open_event_gallery)
         entry("analysis_explorer", "Analysis Explorer",
               "Open the Analysis Explorer or bring it forward on the page it is showing.",
@@ -254,10 +254,10 @@ class _LayoutMixin:
             self._window_menu_pages.append((page_id, act))
         entry("figure_library", "Figure Library",
               "Open this project's Figure Library or bring it forward — the same as "
-              "Analysis ▸ Export ▸ Figure Library….", self._open_figure_library)
+              "Analysis ▸ Figure Library….", self._open_figure_library)
         entry("signal_conditioning", "Preprocess workspace",
               "Open the Preprocess workspace or bring it forward — the same as "
-              "Analysis ▸ Preprocess workspace… (⇧⌘F).", self._open_signal_conditioning)
+              "Detect ▸ Preprocess workspace… (⇧⌘F).", self._open_signal_conditioning)
         menu.addSeparator()
         for key, label in _CHILD_WINDOW_LABELS.items():
             act = entry(key, label, f"Bring the {label} window forward.",

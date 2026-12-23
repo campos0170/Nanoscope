@@ -1,6 +1,6 @@
-"""The Measure tab's share of manual annotation: the ✎ Annotate button and the key legend at the
-top, Clear mask keeping Measure on (as X does), a status line that does not outlive its mask, and
-Ctrl+Shift+M on Analysis ▸ Measure event. Plus the guard that the trace modules stay free of
+"""The Manual tab's share of adding events by hand: the ✎ Add events button and the key legend at
+the top, Clear mask keeping Measure on (as X does), a status line that does not outlive its mask,
+and Ctrl+Shift+M on Detect ▸ Measure event. Plus the guard that the trace modules stay free of
 Python event filters (one raised the PySide segfault rate about fourfold on 2026-11-01).
 """
 
@@ -22,7 +22,7 @@ def test_measure_tab_has_the_annotate_button_and_key_legend(rig):
     button = panel.annotate_button()
     assert not button.isHidden()
     assert button.defaultAction() is win._act_annotate
-    assert button.text() == "✎ Annotate (E)"
+    assert button.text() == "✎ Add events (E)"
     legend = panel._key_legend.text()
     for words in ("drag across an event", "double-click", "Shift at release keeps it",
                   "C catch", "D add", "X discard", "right-click for more"):
@@ -101,4 +101,4 @@ def test_add_with_no_mask_points_to_annotate_mode(rig):
         assert panel.clear_mask() is True
     assert win._trace_view.measure_empty()
     win._trace_keys.add()
-    assert "drag in Annotate mode (E)" in win.statusBar().currentMessage()
+    assert "drag with Add events on (E)" in win.statusBar().currentMessage()

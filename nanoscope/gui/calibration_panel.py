@@ -265,7 +265,7 @@ class CalibrationPanel(QtWidgets.QWidget):
         # commits it, is what the channel IS everywhere -- Session.effective_kind is the one
         # resolver: the pane and overlay group (trace_view) AND whether the pipeline acts on
         # the channel at all. Measured after sweep 7: "treat as voltage" on IN15 greys out
-        # Analysis > Run detection, Batch detect, Power spectrum and I-V and locks
+        # Run detection, Batch detect, Noise spectrum and I-V in the menus and locks
         # CALIBRATE / FILTER / DETECT (Session.resolve_current_channel 1 -> None). A tooltip
         # that said "which pane" over that reach sent the user looking for a layout change
         # when the analysis had been switched off.

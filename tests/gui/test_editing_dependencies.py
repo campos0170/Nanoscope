@@ -305,7 +305,7 @@ def test_a_rate_the_recording_no_longer_knows_is_declared_before_the_re_run(wind
 
     text = _details(window)
 
-    assert ("• Sample rate: 50 kHz → unknown — Declare the rate (Inspector ▸ File Info ▸ "
+    assert ("• Sample rate: 50 kHz → unknown — Declare the rate (Inspector ▸ File info ▸ "
             "Sample rate / time unit…), then Re-run") in text, text
 
 

@@ -182,7 +182,7 @@ def test_a_merge_carries_the_pair_across_without_raising():
 def test_the_source_token_is_the_module_id_verbatim_so_no_caller_invents_a_spelling():
     """Identity by design: there is no second vocabulary to keep in step with
     ``sources.DETECTOR_NAMES``, which is already the one writer of "Schmitt"/"CUSUM"/
-    "Keras" for a legend."""
+    "ML" for a legend."""
     for module_id in ("detect.schmitt", "detect.cusum", "detect.keras"):
         assert source_for_module(module_id) == module_id
 

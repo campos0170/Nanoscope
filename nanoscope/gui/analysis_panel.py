@@ -1248,7 +1248,7 @@ class _StaleBanner(QtWidgets.QFrame):
 class AnalysisPanel(QtWidgets.QWidget):
     """Detection params + run + results table + event navigation + staleness.
 
-    The results half (status line, Events/Summary/Fits/Quality, the event table) is one
+    The results half (status line, Events/Summary/Fits/Detector score, the event table) is one
     widget, ``_results_host``, which a host may take with :meth:`take_results_widget` and
     dock elsewhere; this panel keeps owning and wiring everything inside it.
 
@@ -1797,7 +1797,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self.results_tabs.addTab(events_scroll, "Events")
         self.results_tabs.addTab(InspectorScrollArea(self._stats), "Summary")
         self.results_tabs.addTab(InspectorScrollArea(self._stats.fits_page), "Fits")
-        self.results_tabs.addTab(InspectorScrollArea(self._score), "Quality")
+        self.results_tabs.addTab(InspectorScrollArea(self._score), "Detector score")
         for index, tip in enumerate((
                 "The event table: one row per event, curated with the checkbox or a/r/f. "
                 "On the trace, a dashed edge is a boundary moved by hand (an Event Inspector "
@@ -2947,12 +2947,12 @@ class AnalysisPanel(QtWidgets.QWidget):
         return self._detection.model_path() is not None
 
     def trigger_ml_detection(self) -> None:
-        """Public entry point for MainWindow's Analysis ▸ Run ML detection action.
+        """Public entry point for MainWindow's Detect ▸ Run ML detection action.
         Runs with the current ML form parameters (gating is enforced downstream)."""
         self._on_ml_detect_requested(self._detection.ml_params())
 
     def load_ml_model(self) -> None:
-        """Public entry point for MainWindow's Analysis ▸ Load ML model action —
+        """Public entry point for MainWindow's Detect ▸ Load ML model action —
         opens the panel's own file dialog so the model state lives in one place."""
         self._detection.browse_model()
 
@@ -3102,7 +3102,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         place. Called when the target is (re)pointed and when a calibration edit lands on
         it, because a "Treat this channel as" override IS a calibration edit and it moves
         the gate: without this the panel's Detect button kept the answer from the last
-        repoint while the Analysis menu (which asks `can_run` afresh) had moved on -- two
+        repoint while the Detect menu (which asks `can_run` afresh) had moved on -- two
         surfaces disagreeing about one fact. Returns the gate so `set_selection` can
         thread it on.
 
@@ -3272,7 +3272,7 @@ class AnalysisPanel(QtWidgets.QWidget):
     @property
     def measure_panel(self) -> MeasurePanel:
         """The owned manual-measurement panel. Exposed so MainWindow can wire its
-        ``Analysis ▸ Measure event`` menu toggle to the same widget — the panel stays
+        ``Detect ▸ Measure event`` menu toggle to the same widget — the panel stays
         the owner; MainWindow only drives it, exactly as it does with detection."""
         return self._measure
 
@@ -3354,7 +3354,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         return {**self._detection.params(), **self._baseline.batch_params()}
 
     def batch_detector(self) -> str:
-        """The module id Analysis ▸ Batch detect runs: the detector THE FORM names
+        """The module id Detect ▸ Batch detect runs: the detector THE FORM names
         (``detect.schmitt`` or ``detect.cusum``), which is also the ``"detector"`` of
         :meth:`batch_detection_params` and what a single Detect would start
         (:meth:`_run_detection`). The form decides, not the table on screen: with an ML,
@@ -3402,7 +3402,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         * the Detection tab's ML **Run** button → :meth:`_on_ml_detect_requested`;
         * the stale banner's **Re-run** button → :meth:`_on_stale_action`.
 
-        Plus MainWindow's Analysis ▸ Run detection (⌘D), which is a gesture in another
+        Plus MainWindow's Detect ▸ Run detection (⌘D), which is a gesture in another
         module and therefore gets its own gated door here,
         :meth:`trigger_detection_from_menu` — as do Signal Conditioning's "Run
         detection…" button and the event table's "Run detection with the form's chain…"
@@ -3414,7 +3414,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._run_detection(self._form_params())
 
     def trigger_detection_from_menu(self) -> None:
-        """MainWindow's Analysis ▸ Run detection action, curation prompt and all.
+        """MainWindow's Detect ▸ Run detection action, curation prompt and all.
 
         The menu item is a person's click exactly as the Detect button is, so it asks the
         same question (:meth:`confirm_replacing_curation`) — and it is a separate method
@@ -3540,7 +3540,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         THIS IS THE GESTURE'S GATE, NOT THE RUN'S. It sits on EVERY door a user presses,
         and the whole list is here so a fourth one cannot be added by accident:
         the Detect button (:meth:`_on_detect_requested`), the ML Run button
-        (:meth:`_on_ml_detect_requested`), Analysis ▸ Run detection
+        (:meth:`_on_ml_detect_requested`), Detect ▸ Run detection
         (:meth:`trigger_detection_from_menu`) and the stale banner's Re-run
         (:meth:`_on_stale_action`) — because it is a question about intent, and only a
         person can answer it. The banner was the one that got away: it is a button, but it
@@ -3840,8 +3840,8 @@ class AnalysisPanel(QtWidgets.QWidget):
                 if self._trace_view.visible_x_range_for(doc_id, channel) is None:
                     self.runRefused.emit(
                         f"“{doc.display_name} — {name}” is not on screen, so there is no "
-                        f"visible view of it to detect over. Tick that channel in the File "
-                        f"Manager, or choose “Whole recording”.")
+                        f"visible view of it to detect over. Tick that channel in the "
+                        f"Recordings panel, or choose “Whole recording”.")
                 else:
                     axis = self._trace_view.x_axis_for(doc_id, channel)
                     unit = axis.unit
@@ -7328,13 +7328,13 @@ class AnalysisPanel(QtWidgets.QWidget):
         track, so a fitted bound is a bound of the same measurement the row will get."""
         channel = int(channel)
         if self._sel != (doc_id, channel) or not self._session.has_document(doc_id):
-            return "The cursors are not on the channel shown in the Analysis panel."
+            return "The cursors are not on the channel shown in the Detect tab."
         runnable, _why = self._gate_for(doc_id, channel)
         if not runnable:
             meta = self._session.document(doc_id).meta
             if meta.sample_rate_hz is None:
                 return ("An event needs a sample rate for its dwell time: declare one in "
-                        "File Info.")
+                        "File info.")
             return "Events are added on a current channel."
         module_id = self.target_module_id(doc_id, channel)
         if module_id == CONSENSUS_MODULE_ID:
@@ -7787,7 +7787,7 @@ class AnalysisPanel(QtWidgets.QWidget):
 
         if self._sel != (doc_id, channel) or not self._session.has_document(doc_id):
             return refuse("Nothing was added: the span is not on the channel shown in the "
-                          "Analysis panel. Select that channel, then add the event.")
+                          "Detect tab. Select that channel, then add the event.")
         gate = self._gate_add_refusal(doc_id, channel)
         if gate is not None:
             return refuse(gate)
@@ -7874,7 +7874,7 @@ class AnalysisPanel(QtWidgets.QWidget):
             return None
         if self._session.document(doc_id).meta.sample_rate_hz is None:
             return ("Nothing was added: an event needs a sample rate for its dwell time. The "
-                    "readout works without one; declare a rate in File Info to add events.")
+                    "readout works without one; declare a rate in File info to add events.")
         kind = self._session.effective_kind(doc_id, channel)
         return ("Nothing was added: events are added on a current channel, and this is a "
                 f"{kind.value} channel.")
@@ -7943,8 +7943,8 @@ class AnalysisPanel(QtWidgets.QWidget):
             return None
         if target != self._sel:
             self.last_missed_refusal = (
-                "The cursors are on another recording or channel than the one in the Analysis "
-                "panel. Select that channel and try again.")
+                "The cursors are on another recording or channel than the one in the Detect "
+                "tab. Select that channel and try again.")
             return None
         out = self.add_manual_event(doc_id, channel, int(bounds[0]), int(bounds[1]))
         return out.event_id if out.ok else None
@@ -9051,7 +9051,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         Session and to its TraceView and to no sibling panel, so the form's parameters
         can only arrive from outside, through ``set_conditioning``. Until this call there
         was exactly one pusher — ``MainWindow._sync_processed_export``, which re-asks the
-        form when the Analysis menu opens or the Measure action re-syncs — so a filter
+        form when a command menu opens or the Measure action re-syncs — so a filter
         ticked on the Preprocess tab reached the Measure panel only if the user happened
         to open a menu first. Before that it fell back to
         ``MeasurePanel._stored_detection_chain``, i.e. a STORED detection, and with none
@@ -9472,7 +9472,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         rate_moved = any(v.name == "rate" and v.state == "changed" for v in verdicts)
         actions = {
             "rate": rerun if rate else (
-                "Declare the rate (Inspector ▸ File Info ▸ Sample rate / time unit…), then "
+                "Declare the rate (Inspector ▸ File info ▸ Sample rate / time unit…), then "
                 + rerun),
             "calibration": "Run detection" if reference_changed else rerun,
             "baseline": ("Run detection" if reference_changed else
@@ -9675,7 +9675,7 @@ class AnalysisPanel(QtWidgets.QWidget):
                 "open-pore estimator now in use. Depth, frac_depth, ECD, mean/max "
                 "deviation and SNR can change by more than 10x on recordings whose "
                 "events are long compared with half that window. Nothing has been "
-                "re-measured: use Analysis ▸ Compare baseline estimators… to see the "
+                "re-measured: use Events ▸ Compare baseline estimators… to see the "
                 "size of the change on this recording first.")
         return (
             f"The open-pore estimator changed since this detection ran: these events "
@@ -9833,7 +9833,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         # and whether the target passes the gate (S7-CAL1). Follow the session: if the
         # override made another channel the recording's current channel, repoint there
         # exactly as MainWindow's own push would; if the target stands, re-gate it in
-        # place so the Detect button and the Analysis menu (`can_run`) keep one answer.
+        # place so the Detect button and the Detect menu (`can_run`) keep one answer.
         target = self._resolve_analysis_channel(doc_id, self._sel[1])
         if target != self._sel[1]:
             self.set_selection(doc_id, target)

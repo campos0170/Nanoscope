@@ -852,7 +852,7 @@ def test_undo_says_which_other_detector_holds_this_channel_s_history(win, tmp_pa
     win._on_edit_menu_about_to_show()
 
     assert win._act_undo.text() == (
-        "Undo — nothing on this table; the threshold detector (2 steps) on this channel")
+        "Undo — nothing on this table; the Schmitt detector (2 steps) on this channel")
     assert not win._act_undo.isEnabled()
     assert win._history.can_undo((doc_id, ch, _MODULE_ID))
 
@@ -872,9 +872,8 @@ def test_an_ml_run_on_a_curated_channel_is_its_own_step_and_the_curation_waits(w
     NO MODEL RUNS HERE. The table arrives as this file's other ML tests land one, through
     ``results.put``, which announces nothing; it becomes a step when the Edit menu's
     checkpoint finds it, the net that catches any table nobody announced. The step is named
-    with the detector's name as ``DETECTOR_NAMES`` spells it, which is "Keras" today where
-    the sentence above says "the ML detector": which word the menu should use is not what
-    this test pins."""
+    with the detector's name as ``DETECTOR_NAMES`` spells it ("ML"); which word the menu
+    should use is not what this test pins."""
     doc_id, ch = _curated_schmitt_table(win, tmp_path)
 
     _store_ml_result(win, doc_id, ch, {})

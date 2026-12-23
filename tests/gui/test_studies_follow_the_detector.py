@@ -1020,13 +1020,13 @@ def test_a_result_is_shown_only_under_its_detectors_table(window, qtbot, tmp_pat
     assert _readout(window)[0].startswith("CUSUM (k 0.75, h 28, no low-pass): ")
     _pick_table(window, qtbot, "Schmitt")
     assert _readout(window) == _hidden(CUSUM_LABEL, "CUSUM")
-    _pick_table(window, qtbot, "Keras")
+    _pick_table(window, qtbot, "ML")
     assert _shown(window) == "detect.keras"
     assert _readout(window) == _hidden(CUSUM_LABEL, "CUSUM")
 
     # With nothing on file the readout is "not measured" under every table.
     del panel._fdr[sel]
-    for name in ("Schmitt", "CUSUM", "Keras"):
+    for name in ("Schmitt", "CUSUM", "ML"):
         _pick_table(window, qtbot, name)
         assert _readout(window) == unmeasured, (name, _readout(window))
 

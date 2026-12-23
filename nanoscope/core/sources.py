@@ -169,13 +169,14 @@ DETECTION_MODULE_IDS: tuple[str, ...] = (
 DEFAULT_DETECTION_MODULE_ID: str = "detect.schmitt"
 
 #: Short human name per detector, for a legend entry and a source row. THE one place
-#: this project spells them for a plot; ``gui/main_window.py`` still keeps a private
-#: copy (``_DETECTOR_DISPLAY_NAMES``, which says "ML" where this says "Keras") for its
-#: report-window sentence, and should import this instead -- see the report.
+#: this project spells them for a plot; ``gui/main_window_subpop.py`` still keeps a private
+#: copy (``_DETECTOR_DISPLAY_NAMES``) for its report-window sentence, and should import this
+#: instead. Both call the model detector "ML", the word on every button (Keras is the
+#: library the model file is made with, and stays the word for that file).
 DETECTOR_NAMES: Mapping[str, str] = MappingProxyType({
     "detect.schmitt": "Schmitt",
     "detect.cusum": "CUSUM",
-    "detect.keras": "Keras",
+    "detect.keras": "ML",
     "detect.reconciled": "Reconciled",
     "detect.study": "Study candidates",
     "detect.study.schmitt": "Study Schmitt",
@@ -184,7 +185,7 @@ DETECTOR_NAMES: Mapping[str, str] = MappingProxyType({
 
 
 def detector_name(module_id: Any) -> str:
-    """The short name a legend calls ``module_id`` by ("Schmitt", "CUSUM", "Keras").
+    """The short name a legend calls ``module_id`` by ("Schmitt", "CUSUM", "ML").
 
     An id this project does not run reads back AS ITS ID rather than as a guess or a
     blank: a source labelled with a module id is ugly, and a source labelled with
