@@ -181,15 +181,16 @@ def test_a_redo_the_reseed_has_reached_is_withdrawn(window, tmp_path):
 
 
 def test_an_undo_step_the_reseed_emptied_goes_with_its_journal_entry(window, tmp_path):
-    """Min dwell typed to 1 ms on Schmitt, then CUSUM and back: the way back re-seeds 1 ms to
-    20 µs, and the step 20 µs → 1 ms moved nothing any more."""
+    """Min dwell typed to 1 ms and back to 20 µs (the Schmitt default, as good as untouched),
+    then CUSUM: the re-seed moves 20 µs to 1 ms, and both steps moved nothing any more."""
     _install(window, tmp_path)
     det = _det(window)
     det.min_dwell_s.setValue(1e-3)
     _commit(window)
+    det.min_dwell_s.setValue(2e-5)
+    _commit(window)
     _combo(window, C)
-    _combo(window, S)
-    assert _knobs(window) == SCHMITT_KNOBS, "setup: no re-seed on the way back"
+    assert det.min_dwell_s.value() == pytest.approx(1e-3), "setup: no re-seed"
     _commit(window)
     assert not window._act_undo.isEnabled(), window._act_undo.text()
     assert window._settings_history.undo_depth(_scope(window)) == 0
@@ -354,6 +355,9 @@ def test_only_the_knob_the_combo_reseeded_follows_the_first_table(window, tmp_pa
     assert _knobs(window) == (pytest.approx(1e-3), pytest.approx(0.5)), "setup: no re-seed"
     _look(window, doc_a)
     _combo(window, S)
+    # The forms are one set of widgets: the merge gap typed on b is still the user's here.
+    assert _knobs(window) == (pytest.approx(2e-5), pytest.approx(0.5))
+    _det(window).merge_gap_ms.setValue(0.0)      # a's own batch is made at Schmitt's defaults
     assert _knobs(window) == SCHMITT_KNOBS, "setup: a is not at Schmitt's defaults"
     _batch(window, qtbot)
 

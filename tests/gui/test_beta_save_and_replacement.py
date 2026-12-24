@@ -131,7 +131,7 @@ def test_replacement_releases_subpopulation_input_and_clears_stale_fit_status(qt
     assert window._subpop_accepted_ids_pending is None
     assert window._subpop_source_recipe_pending is None
     assert window._level_fit_pending is None
-    assert 'Replaced fit.levels with detect.schmitt' in window.statusBar().currentMessage()
+    assert 'Replaced Fit sub-state levels with Schmitt' in window.statusBar().currentMessage()
     window._on_analysis_finished(None)
     assert window._active_analysis_label is None
 
@@ -163,11 +163,11 @@ def test_shared_cancel_discloses_both_jobs_and_progress_is_indeterminate(qtbot, 
     window._on_progress(.5, 'Detecting candidates')
     assert window._progress.maximum() == 0
     assert 'second.csv' in window._progress.format()
-    assert 'detect.schmitt' in window._progress.format()
+    assert 'Schmitt detection' in window._progress.format()
     assert 'second.csv' in window._cancel_btn.toolTip()
     window._cancel_load()
     message = window.statusBar().currentMessage()
-    assert 'second.csv' in message and 'detect.schmitt' in message
+    assert 'second.csv' in message and 'Schmitt detection' in message
     assert 'Cancelled.' in message
     monkeypatch.setattr(window._controller, 'is_busy', lambda: False)
     window._on_progress(.5, 'Detecting candidates')

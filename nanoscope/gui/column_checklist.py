@@ -177,6 +177,30 @@ class ColumnChecklist(QtWidgets.QWidget):
         self._defaults = {str(k) for k in defaults}
         self._rebuild({str(k) for k in checked})
 
+    def relabel(self, entries) -> None:
+        """New words for rows already listed: ``(key, label, tooltip)``, as
+        :meth:`set_entries` takes them. Each row is rewritten where it stands, so ticks and
+        order stay and no row is destroyed. That matters: a host may rename from inside
+        ``changed``, while Qt is still delivering the clicked row's own signal, and
+        :meth:`set_entries` would delete that row under it. Silent."""
+        words = {str(key): (str(label if label is not None else key), str(tip or ""))
+                 for key, label, tip in entries}
+        self._entries = [(key, *words.get(key, (label, tip)))
+                         for key, label, tip in self._entries]
+        was, self._quiet = self._quiet, True
+        try:
+            for item in self._rows():
+                key = item.data(_KEY_ROLE)
+                if key not in words:
+                    continue
+                label, tip = words[key]
+                item.setText(label)
+                item.setData(f"{label} {key}", _FILTER_ROLE)
+                item.setData(tip or (key if key != label else ""), _TIP_ROLE)
+        finally:
+            self._quiet = was
+        self._sync()   # puts each row's tooltip on it, keeping a bound's note
+
     def checked(self) -> list[str]:
         """The checked keys, in entry order."""
         out = []

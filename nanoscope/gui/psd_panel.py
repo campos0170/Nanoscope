@@ -430,7 +430,7 @@ _SIGNAL_CHOICES = (("Raw (calibrated)", BASIS_RAW),
                    ("Processed (Preprocess chain)", BASIS_PROCESSED))
 _SIGNAL_TIP = (
     "Raw: the calibrated trace.\n"
-    "Processed: the trace after the Detection panel's Preprocess chain as it is set now, "
+    "Processed: the trace after the Detect tab's Preprocess chain as it is set now, "
     "applied to every compared recording. Normalize is left out.")
 #: What a chain with no stage on is called (the processed trace is then the raw one).
 _NO_STAGE = "no stage enabled"
@@ -737,6 +737,16 @@ def _fmt_q(value: float | None, units: str) -> str:
     return f"{value:.4g} {_unit_or_unknown(units)}"
 
 
+#: A time in milliseconds in plain figures, as Start and End write it (``12,000``).
+_ms_text = clock.ms_text
+
+
+def _measured_time_rms(curve: PSDCurve) -> float:
+    """The CSV cell of ``time_domain_rms``: the time-domain RMS where it was measured (only
+    under an underflowed spectrum, :attr:`PSDCurve.underflow`), else empty, never 0.0."""
+    return curve.time_rms if curve.time_rms > 0.0 else np.nan
+
+
 def _swatch_ink(hex_color: str) -> str:
     """Black or white ink for a colour swatch button, whichever is legible on it."""
     c = QtGui.QColor(hex_color)
@@ -878,6 +888,10 @@ class PSDWindow(QtWidgets.QMainWindow):
         #: :meth:`_reconfigure_for_recording`: the four control values are the user's
         #: choice, and they are only overwritten when the recording under them changes.
         self._configured_for: tuple[str, float | None, float | None] | None = None
+        #: A Measure region's own times, which Start and End can only round to their 0.1 ms:
+        #: ``(recording key, what the two fields read, (start_s, end_s))``. They are the
+        #: window while both fields still read that: :meth:`_segment_window`.
+        self._exact_segment: tuple[str, tuple[float, float], tuple[float, float]] | None = None
 
         #: Last result per added view, with the signature it was computed for, so flipping
         #: between the four pages is free and only a real parameter change recomputes.
@@ -2558,12 +2572,45 @@ class PSDWindow(QtWidgets.QMainWindow):
                     line.label.setFont(font)
 
     # -- public setters (owner + tests) ----------------------------------------------------------
-    def set_segment(self, start_s: float, end_s: float) -> None:
+    def set_segment(self, start_s: float, end_s: float, *, exact: bool = False) -> None:
+        """Set Start and End, and compute. ``exact`` (a Measure region): analyse these very
+        times, not the 0.1 ms the two fields round them to, while the fields read so."""
         self._updating = True
         self._start_spin.setValue(float(start_s))
         self._end_spin.setValue(float(end_s))
         self._updating = False
+        self._exact_segment = None
+        if exact:
+            self._hold_segment(float(start_s), float(end_s))
         self._recompute()
+
+    def _hold_segment(self, start_s: float, end_s: float) -> None:
+        """Keep ``start_s``..``end_s`` as the window for as long as Start and End read it."""
+        shown = (self._start_spin.value(), self._end_spin.value())
+        self._exact_segment = (self._pending_target_key(), shown, (start_s, end_s))
+
+    def _segment_window(self) -> tuple[float, float]:
+        """``(start, end)`` of the window in seconds: what Start and End read, except while
+        they read a held Measure region (:meth:`_hold_segment`) on its recording."""
+        shown = (self._start_spin.value(), self._end_spin.value())
+        held = self._exact_segment
+        if held is not None and held[:2] == (self._pending_target_key(), shown):
+            return held[2]
+        return shown
+
+    def _hold_restored_window(self) -> None:
+        """A project restores the spectrum of a Measure region with Start and End reading its
+        times rounded: hold the saved samples' own times, so that Update takes them again."""
+        head = self._curves[0] if self._curves else None
+        if head is None or not head.fs or head.key != self._pending_target_key():
+            return
+        shown = (self._start_spin.value(), self._end_spin.value())
+        times = (head.i0 / head.fs, (head.i0 + head.n_samples) / head.fs)
+        half_step = 0.5 * 10.0 ** -self._start_spin.decimals()
+        # Only samples the fields do not name themselves: a typed window stays what is typed.
+        if (tuple(int(round(t * head.fs)) for t in shown) != (head.i0, head.i0 + head.n_samples)
+                and all(abs(a - b) <= half_step + 1e-9 for a, b in zip(shown, times))):
+            self._hold_segment(*times)
 
     def set_nperseg(self, nperseg: int | str) -> None:
         """Choose the Welch segment length: an int (matched to a combo entry, else
@@ -2947,17 +2994,18 @@ class PSDWindow(QtWidgets.QMainWindow):
             data, chain_note = built
             chain = self._chain_in_force()
         n_total = data.size
-        want0, want1 = self._start_spin.value(), self._end_spin.value()
+        want0, want1 = self._segment_window()
         i0 = int(np.clip(int(round(want0 * fs)), 0, n_total))
         i1 = int(np.clip(int(round(want1 * fs)), 0, n_total))
         seg = data[i0:i1]
         if seg.size < 2:
-            return (f"{label}: the selected {want0*1000.:.4g}–{want1*1000.:.4g} ms window holds "
+            return (f"{label}: the selected {_ms_text(want0*1000.)}–"
+                    f"{_ms_text(want1*1000.)} ms window holds "
                     f"{seg.size} sample(s) of this recording — nothing to transform.")
         note = ""
         if i1 < int(round(want1 * fs)):
             note = (f"window clipped to this recording's length "
-                    f"({i0 / fs*1000.:.4g}–{i1 / fs*1000.:.4g} ms)")
+                    f"({_ms_text(i0 / fs*1000.)}–{_ms_text(i1 / fs*1000.)} ms)")
         if chain is None:
             return _Span(chan=chan, seg=seg, fs=float(fs), i0=int(i0), i1=int(i1), note=note)
         return _Span(chan=chan, seg=seg, fs=float(fs), i0=int(i0), i1=int(i1),
@@ -3691,7 +3739,7 @@ class PSDWindow(QtWidgets.QMainWindow):
         """
         fs = self._fs or 0.0
         dur = (i1 - i0) / fs if fs else 0.0
-        text = f"{n:,} samples · {dur*1000.:.4g} ms"
+        text = f"{n:,} samples · {_ms_text(dur*1000.)} ms"
         offset = getattr(self, "_clock_offset_s", None)
         if fs and offset is not None and not clock.clocks_agree(offset):
             a = clock.to_instrument_s(offset, i0 / fs)
@@ -3712,7 +3760,7 @@ class PSDWindow(QtWidgets.QMainWindow):
             # Which signal these numbers describe, before any of them: one chain, the
             # Detection panel's, for the primary and every compared recording.
             text = (f"Signal: processed — {self._result_chain}\n"
-                    f"The Detection panel's Preprocess chain, applied to every curve.\n\n"
+                    f"The Detect tab's Preprocess chain, applied to every curve.\n\n"
                     + text)
         notes = list(getattr(self, "_compute_notes", [])) + self._comparison_cautions()
         if notes:
@@ -4239,6 +4287,7 @@ class PSDWindow(QtWidgets.QMainWindow):
         exact arrays even when the source recording has moved or is unavailable; only a
         deliberate Refresh or parameter edit is allowed to compute a replacement.
         """
+        self._hold_restored_window()
         self._redraw()  # Stored PSD curves only; this path never calls Welch.
 
         view = self.current_view()
@@ -4415,7 +4464,7 @@ class PSDWindow(QtWidgets.QMainWindow):
         nseg = self._nseg_used or 1
         lines = [
             f"Single-shot FFT: ONE {spec.window}-tapered transform of {spec.n_samples:,} "
-            f"samples ({dur*1000.:.4g} ms). Resolution {spec.df_hz:.4g} Hz over "
+            f"samples ({_ms_text(dur*1000.)} ms). Resolution {spec.df_hz:.4g} Hz over "
             f"{spec.n_bins:,} bins.",
         ]
         if spec.reduced:
@@ -4664,27 +4713,27 @@ class PSDWindow(QtWidgets.QMainWindow):
             pooled = sg.source_columns / max(int(sg.times.size), 1)
             timing = (
                 f"Each source block is {sg.nperseg:,} samples "
-                f"({sg.block_duration_s * 1e3:.4g} ms) with a "
-                f"{sg.hop_s * 1e3:.4g} ms hop. Each drawn bin pools about "
+                f"({_ms_text(sg.block_duration_s * 1e3)} ms) with a "
+                f"{_ms_text(sg.hop_s * 1e3)} ms hop. Each drawn bin pools about "
                 f"{pooled:.3g} source columns; drawn-bin spacing is "
-                f"{sg.time_step_s * 1e3:.4g} ms and nominal contributing support is "
-                f"{sg.time_resolution_s * 1e3:.4g} ms."
+                f"{_ms_text(sg.time_step_s * 1e3)} ms and nominal contributing support is "
+                f"{_ms_text(sg.time_resolution_s * 1e3)} ms."
             )
         else:
             timing = (
                 f"Each column is one {sg.nperseg:,}-sample block covering "
-                f"{sg.block_duration_s * 1e3:.4g} ms; centres advance by "
-                f"{sg.hop_s * 1e3:.4g} ms."
+                f"{_ms_text(sg.block_duration_s * 1e3)} ms; centres advance by "
+                f"{_ms_text(sg.hop_s * 1e3)} ms."
             )
         lines = [
             f"{sg.freqs.size:,} frequency bins x {sg.times.size:,} time columns over "
-            f"{t0*1000.:.4g}–{t1*1000.:.4g} ms. {timing} Frequency spacing is "
+            f"{_ms_text(t0*1000.)}–{_ms_text(t1*1000.)} ms. {timing} Frequency spacing is "
             f"{sg.fs / sg.nperseg:.4g} Hz.",
         ]
         if sg.uncovered_tail_samples:
             lines.append(
                 f"The final {sg.uncovered_tail_samples:,} requested sample(s) "
-                f"({sg.uncovered_tail_samples / sg.fs * 1e3:.4g} ms) do not fill a "
+                f"({_ms_text(sg.uncovered_tail_samples / sg.fs * 1e3)} ms) do not fill a "
                 "complete source block and are not represented; all complete source "
                 "columns are retained before display averaging.")
         if same_blocks:
@@ -4960,6 +5009,7 @@ class PSDWindow(QtWidgets.QMainWindow):
 
     def _export_common(self, view: str, curve: PSDCurve | None = None) -> dict:
         head = curve or (self._curves[0] if self._curves else None)
+        want0, want1 = self._segment_window()
         return {
             "view": view,
             **self._source_fields(curve),
@@ -4972,8 +5022,8 @@ class PSDWindow(QtWidgets.QMainWindow):
                                     getattr({VIEW_FFT: self._fft,
                                              VIEW_SPECTROGRAM: self._spec}.get(view),
                                             "n_samples", np.nan),
-            "requested_start_s": self._start_spin.value(),
-            "requested_end_s": self._end_spin.value(),
+            "requested_start_s": want0,
+            "requested_end_s": want1,
             "window": self._window_combo.currentText(),
             "welch_nperseg": self._nperseg_used or np.nan,
             "welch_noverlap": self._noverlap_used if self._nperseg_used else np.nan,
@@ -5017,7 +5067,7 @@ class PSDWindow(QtWidgets.QMainWindow):
                 "n_segments": curve.nseg, "n_samples": curve.n_samples,
                 "constant_signal": curve.constant,
                 "spectral_underflow": curve.underflow,
-                "time_domain_rms": curve.time_rms,
+                "time_domain_rms": _measured_time_rms(curve),
             }
             for index, (frequency, value) in enumerate(zip(xs, ys)):
                 rows.append({
@@ -5043,7 +5093,7 @@ class PSDWindow(QtWidgets.QMainWindow):
                 "n_segments": head.nseg, "n_samples": head.n_samples,
                 "constant_signal": head.constant,
                 "spectral_underflow": head.underflow,
-                "time_domain_rms": head.time_rms,
+                "time_domain_rms": _measured_time_rms(head),
             }
             for index, (frequency, value) in enumerate(zip(x, y)):
                 rows.append({

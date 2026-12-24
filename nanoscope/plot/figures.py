@@ -47,6 +47,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from ..analysis import events as events_mod
 from ..analysis.events import FLAG_NON_FINITE, FLAG_ZERO_BASELINE
+from ..analysis.scoring import table_export_path
 from ..analysis.stats import _row_labels
 from ..core import clock
 from ..core.quantity_display import quantity_for, QuantityPresentation, to_display
@@ -68,6 +69,7 @@ __all__ = [
     "image_write_failure_text",
     "ImageNotRendered",
     "figure_output_paths",
+    "figure_stem",
     "FIGURE_OUTPUT_EXTENSIONS",
     "export_plot_pdf",
     "plot_source_data",
@@ -952,9 +954,11 @@ def dwell_histogram(
 
         fit_at_centers = np.full(centers.shape, np.nan)
         if fit is not False:
+            from ..analysis.modules import resolve_t_max   # both limits, as the app's own fits
             fitted = _resolve_fit(
                 fit,
-                lambda: _stats_module().fit_dwell_exponential(dwell, t_min=t_min),
+                lambda: _stats_module().fit_dwell_exponential(
+                    dwell, t_min=t_min, t_max=resolve_t_max(prov, dwell)),
             )
             # Scale the curve by the sample the FIT saw, not by what the histogram
             # shows. They are the same number for a fit made here; they differ when
@@ -1490,7 +1494,9 @@ def trace_preview(
             f"xaxis length {xvals.size} != channel length {current.size}; "
             "pass the XAxis for this exact document/channel"
         )
-    units = getattr(channel, "units", "") or "pA"
+    # A recording that declares no unit is not in pA: the app's own words for it
+    # (``gui.panels._UNKNOWN_UNITS``) go on the axis instead.
+    units = getattr(channel, "units", "") or "units unknown"
     x_is_time = bool(getattr(xaxis, "is_time", True))
 
     # THE ORIGIN OF THE AXIS WE WERE HANDED. On a time axis this is
@@ -1667,10 +1673,28 @@ def _harvest_lines(fig: Figure) -> pd.DataFrame:
 FIGURE_OUTPUT_EXTENSIONS: tuple[str, ...] = ("pdf", "png", "csv")
 
 
+def figure_stem(path: str | Path) -> Path:
+    """``path`` without the figure extension it may carry: the name a figure family shares.
+
+    ONLY .pdf, .png and .csv are stripped. A base name may hold dots of its own ("Zn 0.5mM",
+    "run 2026.12.23"), and ``Path.with_suffix`` takes the last of them for an extension: it cut
+    such a name at the dot, so the four report figures were written to the same three files.
+    """
+    p = Path(path)
+    if p.suffix.lower().lstrip(".") in FIGURE_OUTPUT_EXTENSIONS:
+        return p.with_suffix("")
+    return p
+
+
+def _figure_sibling(stem: Path, ext: str) -> Path:
+    """``<stem>.<ext>``, keeping the dots ``stem`` already has (see :func:`figure_stem`)."""
+    return stem.with_name(f"{stem.name}.{ext}")
+
+
 def figure_output_paths(path: str | Path) -> tuple[Path, ...]:
     """Every file :func:`save_figure` may write for ``path`` — NOT just ``path`` itself.
 
-    ``save_figure`` ignores the extension it is handed and writes a whole family of
+    ``save_figure`` ignores a figure extension it is handed and writes a whole family of
     siblings: ``<stem>.pdf``, ``<stem>.png`` and ``<stem>.csv``. A caller that confirms
     an overwrite of the single name the user typed is therefore confirming a file that
     is frequently never written, while silently clobbering up to three that are — the
@@ -1681,8 +1705,8 @@ def figure_output_paths(path: str | Path) -> tuple[Path, ...]:
     path the write MAY touch, and over-naming is a false alarm while under-naming is
     data loss.
     """
-    stem = Path(path).with_suffix("")
-    return tuple(stem.with_suffix("." + ext) for ext in FIGURE_OUTPUT_EXTENSIONS)
+    stem = figure_stem(path)
+    return tuple(_figure_sibling(stem, ext) for ext in FIGURE_OUTPUT_EXTENSIONS)
 
 
 def save_figure(fig: Figure, path: str | Path, *, data: Any = None,
@@ -1715,7 +1739,8 @@ def save_figure(fig: Figure, path: str | Path, *, data: Any = None,
 
     Args:
         fig: figure to save.
-        path: output path; any extension is replaced (.pdf/.png/.csv siblings).
+        path: output path; a .pdf/.png/.csv extension is replaced by each sibling's, any other
+            dot is part of the name (see :func:`figure_stem`).
         data: DataFrame / EventSet / dict of arrays to export. If None, the data
             the figure function attached is used, falling back to the plotted
             line data.
@@ -1732,7 +1757,7 @@ def save_figure(fig: Figure, path: str | Path, *, data: Any = None,
         are the paths the files WILL occupy when the caller commits.
     """
     p = Path(path)
-    stem = p.with_suffix("")
+    stem = figure_stem(p)
     # THE FOLDER IS MADE BY ``stage``, NOT HERE (EXP3-03). This function used to run
     # ``stem.parent.mkdir(parents=True, exist_ok=True)`` at exactly this point -- before a
     # single member was staged. :meth:`StagedSet.stage` creates the parent too, and records
@@ -1764,7 +1789,7 @@ def save_figure(fig: Figure, path: str | Path, *, data: Any = None,
     mine: list[Path] = []    # the members THIS call staged — all this call may touch
     try:
         for ext in ("pdf", "png"):
-            f = stem.with_suffix("." + ext)
+            f = _figure_sibling(stem, ext)
             assert f in declared
             mine.append(f)
             metadata = {"Subject" if ext == "pdf" else "Description": _details_json(fig)}
@@ -1775,7 +1800,7 @@ def save_figure(fig: Figure, path: str | Path, *, data: Any = None,
                 fig.savefig(owned.stage(f), dpi=_EXPORT_DPI, bbox_inches="tight", metadata=metadata)
             out[ext] = f
         if len(df):
-            csv = stem.with_suffix(".csv")
+            csv = _figure_sibling(stem, "csv")
             assert csv in declared
             mine.append(csv)
             df.to_csv(owned.stage(csv), index=False)
@@ -2353,7 +2378,7 @@ def plot_data_paths(path: str | Path) -> tuple[Path, ...]:
     A single-file export needs no enumerator today; having one means the seam does
     not have to be re-plumbed the day this grows a sidecar.
     """
-    return (Path(path).with_suffix(".csv"),)
+    return (table_export_path(path),)
 
 
 def _undo_log(values: np.ndarray, is_log: bool) -> np.ndarray:

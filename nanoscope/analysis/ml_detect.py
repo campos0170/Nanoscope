@@ -424,6 +424,31 @@ def _load_quantization_stripped(tf, abspath: str, custom_objects: dict[str, Any]
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def model_file_problem(path: str | os.PathLike) -> str:
+    """Why the model file named ``.keras`` at ``path`` cannot be a Keras model, in a sentence,
+    or ``""``: it is no zip archive holding ``config.json`` (a download that did not finish has
+    none). A file of another name and a missing one are left to the loader. No TensorFlow."""
+    import zipfile
+
+    path = os.fspath(path)
+    if not path.lower().endswith(".keras") or not os.path.exists(path):
+        return ""
+    if os.path.isdir(path):
+        if os.path.isfile(os.path.join(path, "config.json")):
+            return ""
+    else:
+        try:
+            with zipfile.ZipFile(path) as archive:
+                if "config.json" in archive.namelist():
+                    return ""
+        except zipfile.BadZipFile:
+            pass
+        except OSError:
+            return ""
+    return (f"{os.path.basename(path)} is not a Keras model file: it is not a complete .keras "
+            "archive (it may be a download that did not finish).")
+
+
 def load_keras_model(path: str | os.PathLike) -> KerasEventModel:
     """Load a ``.keras`` event detector at runtime (``compile=False``) and wrap it
     with its window length + channel count.
@@ -476,6 +501,11 @@ def load_keras_model(path: str | os.PathLike) -> KerasEventModel:
             try:
                 model = _load_quantization_stripped(tf, abspath, _CUSTOM_OBJECTS)
             except Exception:
+                # Keras words a cut-off download "File not found" and an archive with no
+                # model in it as a bare KeyError; say what the file is instead.
+                problem = model_file_problem(abspath)
+                if problem:
+                    raise ValueError(problem) from exc
                 raise exc
 
     ishape = tuple(model.input_shape) if not isinstance(model.input_shape, list) else None

@@ -1727,7 +1727,8 @@ def test_the_inventory_quotes_the_button_and_the_dialog(qtbot):
     # the sentences it says are quoted word for word, from the live strings
     notes = " ".join(c.get("what_it_does", "") + " " + c.get("notes", "")
                      for c in _controls() if c.get("group") == group)
-    for sentence in (dialog_mod.OUT_OF_DATE_TEXT, dialog_mod.TAKEN_TEXT, dialog_mod.MEASURING_TEXT,
+    for sentence in (dialog_mod.OUT_OF_DATE_TEXT, dialog_mod.TAKEN_TEXT,
+                     dialog_mod.TAKEN_DETECTED_TEXT, dialog_mod.MEASURING_TEXT,
                      AnalysisPanel._SUGGEST_NEEDS_HIGHPASS_OFF,
                      AnalysisPanel._SUGGEST_DETECTORS_ONLY, AnalysisPanel._SUGGEST_NO_SELECTION,
                      AnalysisPanel._SUGGEST_STEP_LABEL):
@@ -1748,7 +1749,7 @@ def test_the_user_guide_describes_it_and_quotes_what_the_app_says():
                    AnalysisPanel._SUGGEST_NEEDS_HIGHPASS_OFF,
                    AnalysisPanel._SUGGEST_SAVGOL_DETREND_NOTE,
                    AnalysisPanel._SUGGEST_DETECTORS_ONLY, AnalysisPanel._SUGGEST_NO_SELECTION,
-                   dialog_mod.TAKEN_TEXT, dialog_mod.MEASURING_TEXT,
+                   dialog_mod.TAKEN_TEXT, dialog_mod.TAKEN_DETECTED_TEXT, dialog_mod.MEASURING_TEXT,
                    f"Undo {AnalysisPanel._SUGGEST_STEP_LABEL}"):
         assert needle in flat, f"the guide's Suggest settings section lacks {needle!r}"
     studies = guide[guide.index("### Threshold sweep & controls"):guide.index("### Batch detect")]

@@ -23,6 +23,7 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 
 from ..core.atomic_write import staged_write_set
+from .scoring import table_export_path
 from .open_pore_reference import OpenPoreReference, build_reference
 
 __all__ = [
@@ -374,13 +375,8 @@ def correct_background(
 
 
 def background_export_paths(path: str | Path) -> tuple[Path, Path]:
-    data = Path(path)
-    if not data.suffix:
-        data = data.with_suffix(".csv")
-    meta = data.with_suffix(".meta.json")
-    if data == meta:
-        raise ValueError("Choose a CSV filename distinct from its metadata sidecar")
-    return data, meta
+    data = table_export_path(path)
+    return data, data.with_suffix(".meta.json")
 
 
 def export_background(path: str | Path, result: BackgroundResult) -> dict[str, Path]:

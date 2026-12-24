@@ -18,6 +18,7 @@ from ..core.types import (
     RecordingMeta,
     SampleRange,
     detect_dead,
+    detect_quiet,
     kind_for_units,
     normalise_units,
 )
@@ -71,8 +72,8 @@ class AbfReader(BaseReader):
 
     # -- probe -----------------------------------------------------------------------------------
     def probe(self) -> RecordingProbe:
-        """Cheap: parse_header() + get_signal_size(), no bulk reads. Does NOT set is_dead or the
-        measured nominal voltage (both need sampled data; load() sets them)."""
+        """Cheap: parse_header() + get_signal_size(), no bulk reads. Does NOT set is_dead,
+        is_quiet or the measured nominal voltage (they need sampled data; load() sets them)."""
         magic = read_magic(self.path, 4)
         if magic == b"CPYA":
             raise UnsupportedFormatError(
@@ -170,9 +171,11 @@ class AbfReader(BaseReader):
 
         # Per-channel dead detection now that we have data.
         channels: list[ChannelInfo] = []
-        for info, arr in zip(base_channels, buffers):
-            is_dead, reason = detect_dead(arr)
-            channels.append(replace(info, is_dead=is_dead, dead_reason=reason))
+        for info, arr, lsb in zip(base_channels, buffers, self._digitiser_steps(reader)):
+            is_dead, reason = detect_dead(arr, known_step=lsb)
+            channels.append(replace(
+                info, is_dead=is_dead, dead_reason=reason,
+                is_quiet=not is_dead and detect_quiet(arr, known_step=lsb)))
         channels_t = tuple(channels)
 
         nominal_mV, v_prov = self._measure_nominal_voltage(channels_t, buffers)
@@ -342,8 +345,8 @@ class AbfReader(BaseReader):
     @staticmethod
     def _channel_infos(reader: AxonRawIO) -> tuple[ChannelInfo, ...]:
         """Build ChannelInfo from header['signal_channels']. Units are spelling-normalised only
-        ('PA'->'pA', 'V' stays 'V'); kind is derived from the normalised units. is_dead is left
-        False here — it needs sampled data and is set in load()."""
+        ('PA'->'pA', 'V' stays 'V'); kind is derived from the normalised units. is_dead and
+        is_quiet are left False here — they need sampled data and are set in load()."""
         sc = reader.header["signal_channels"]
         infos: list[ChannelInfo] = []
         for i, row in enumerate(sc):
@@ -357,6 +360,21 @@ class AbfReader(BaseReader):
                 acquisition_bandwidth=AbfReader._acquisition_bandwidth(reader, rec.get("id")),
             ))
         return tuple(infos)
+
+    @staticmethod
+    def _digitiser_steps(reader: AxonRawIO) -> list[float | None]:
+        """The size of one ADC count of each channel, in that channel's unit: the gain neo derives
+        from the header to turn stored counts into it. None for a channel stored as floats (neo
+        then gives a gain of 1, which is the step of nothing) and where the table does not say."""
+        sc = reader.header["signal_channels"]
+        if not {"gain", "dtype"} <= set(sc.dtype.names):
+            return [None] * len(sc)
+        steps: list[float | None] = []
+        for gain, dtype in zip(sc["gain"], sc["dtype"]):
+            step = abs(float(gain))
+            counts = np.issubdtype(np.dtype(str(dtype)), np.integer)
+            steps.append(step if counts and np.isfinite(step) and step > 0 else None)
+        return steps
 
     @staticmethod
     def _acquisition_bandwidth(reader: AxonRawIO, signal_id) -> AcquisitionBandwidth:

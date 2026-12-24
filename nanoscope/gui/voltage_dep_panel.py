@@ -743,7 +743,8 @@ class VDepWindow(QtWidgets.QMainWindow):
         # xData/yData are storage coordinates; getData would apply a log display transform.
         x = np.asarray(self._scatter_item.xData, dtype=float)
         y = np.asarray(self._scatter_item.yData, dtype=float)
-        return [CurveDataset("voltage-series", "Voltage series: " + self._drawn_metric,
+        named = "Voltage dependence: " + _METRIC_LABEL.get(self._drawn_metric, self._drawn_metric)
+        return [CurveDataset("voltage-series", named,
             x.copy(), y.copy(), "absolute_voltage_V" if self._drawn_abs else "voltage_V",
             self._drawn_metric, "V", _metric_unit(self._drawn_metric), {},
             {"recordings": [p.recording for p in self._points],
@@ -776,10 +777,9 @@ class VDepWindow(QtWidgets.QMainWindow):
         self._nonlinear_controller().restore(state)
         self._nonlinear_controller().sync_controls()
         if state:
-            from .nonlinear_fit_dialog import result_summary
-            summary = result_summary(state)
-            if summary not in self.details_text():
-                self._details.setPlainText(self.details_text() + "\n\n" + summary)
+            from .nonlinear_fit_dialog import with_result_summary
+            # The saved Details already state this fit, perhaps in an earlier build's words.
+            self._details.setPlainText(with_result_summary(self.details_text(), state))
 
     # -- window templates ------------------------------------------------------------------------
     def template_settings(self) -> tuple[dict, dict]:

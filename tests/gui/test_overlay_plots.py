@@ -420,8 +420,9 @@ def test_each_overlaid_source_is_fit_with_its_own_t_min(window):
         _independent_tau(b.df, dict(b.provenance)), rel=1e-9)
 
     # Each fit RECORDS the floor it used, and they are the two different real ones.
-    assert fits["pore-a"].meta["t_min"] == pytest.approx(_T_MIN_LOOSE)
-    assert fits["pore-b"].meta["t_min"] == pytest.approx(_T_MIN_TIGHT)
+    # (each half a sample below its own gate, as whole-sample dwells require: S11-66)
+    assert fits["pore-a"].meta["t_min"] == pytest.approx(_T_MIN_LOOSE - 0.5 / FS)
+    assert fits["pore-b"].meta["t_min"] == pytest.approx(_T_MIN_TIGHT - 0.5 / FS)
     assert fits["pore-a"].meta["t_min_source"] == "min_dwell_s"
     assert fits["pore-b"].meta["t_min_source"] == "min_dwell_s"
 

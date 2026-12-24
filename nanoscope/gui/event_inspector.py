@@ -75,7 +75,7 @@ from ..analysis.curation_view import (
     prev_member_before,
     row_unchanged,
     can_keep_place,
-    same_events,
+    same_events_after_edit,
     unlabel_rows,
 )
 from ..analysis.event_amplitude import amplitude_is_current, invalidate_event_amplitudes
@@ -87,12 +87,14 @@ from ..analysis.events import (
     mark_reviewed,
     original_bounds,
     reviewed_mask,
+    stale_calibration_reason,
     stale_rate_reason,
 )
 from ..analysis.modules import detection_signal, detection_signal_key
 from ..analysis.labels import LabelVocabulary, format_labels
 from ..analysis.reconcile import CONSENSUS_MODULE_ID, clear_curation_conflicts
 from ..analysis.events import MANUAL_MODULE_ID, KIND_MANUAL, source_kind, source_of
+from ..core.quantity_display import result_units
 from ..core.session import Session
 from ..core import clock
 from .curation_keys import CurationKeyGuard
@@ -400,8 +402,18 @@ def _refusal_note(kept: int, repaired: int, blocked: int, noun: str) -> str:
 # :meth:`EventInspectorWindow.note_level_gap`, and this window derives one itself for the
 # cases it can read off the frame it already holds. Two copies of this wording is how the
 # window and the status bar would come to prescribe different remedies for one event.
+#
+# A stale table takes no level fit at all: *Fit sub-state levels* refuses it until it is
+# current again. Each builder then takes ``first_step``, what has to happen before the command
+# runs ("run the detection again"), and names that in place of the remedy that would not work
+# (``AnalysisPanel.level_fit_first_step`` is the judge).
 
-def _refit_clause(standing_fit: bool) -> str:
+def _first_then_fit(first_step: str) -> str:
+    """The way back to levels on a table the fit command refuses, as a sentence of its own."""
+    return f"{first_step[:1].upper()}{first_step[1:]}, then fit the levels."
+
+
+def _refit_clause(standing_fit: bool, refits: bool = True) -> str:
     """How a declined event gets its levels back -- and it is a BRANCH, not one sentence.
 
     MEASURED on the five-event fixture. With the other four events still fitted, widening
@@ -411,7 +423,11 @@ def _refit_clause(standing_fit: bool) -> str:
     ``_refit_levels_for_event`` then returns at its first guard (``fit is None``) -- so
     widening the mask back restored nothing at all, twice over. Telling that user "widen it
     again" prescribes a gesture that provably does nothing; they have to re-run the fit.
+    ``refits=False`` is a standing fit whose re-fit inputs are not in memory (reopened with a
+    project, or let go for later fits): a mask edit measures nothing there either.
     """
+    if standing_fit and not refits:
+        return "re-run Analysis ▸ Fit sub-state levels (CUSUM)… to measure it"
     if standing_fit:
         return "edit the mask again and they are re-fitted on release"
     return ("re-run Analysis ▸ Fit sub-state levels (CUSUM)… — the last fitted group "
@@ -419,71 +435,100 @@ def _refit_clause(standing_fit: bool) -> str:
 
 
 def level_gap_too_short(event_id: int, *, n_samples: int, min_samples: int,
-                        standing_fit: bool = True) -> str:
+                        standing_fit: bool = True, first_step: str = "",
+                        refits: bool = True) -> str:
     """Below ``MIN_SAMPLES_FOR_LEVELS`` the fit does not fail, it returns one "level"
     spanning the whole event -- which says nothing and would sit in the export looking like
     a measurement. The remedy is the MASK, not the menu: measured, re-running the whole fit
     over a 9-sample event writes exactly that one meaningless row (``_fit_levels`` applies
     no minimum), so "re-run the fit" would be prescribing the very artefact the guard
     declines to invent."""
+    said = (f"Sub-state levels dropped for event {int(event_id)}: its new span is "
+            f"{int(n_samples)} sample(s), below the {int(min_samples)} a level fit needs to "
+            f"resolve a boundary. ")
+    if first_step:
+        return (said + f"{first_step[:1].upper()}{first_step[1:]}, widen the mask past "
+                       f"{int(min_samples)} samples if it is still shorter, then fit the levels.")
+    if standing_fit and not refits:
+        return said + (f"Widen the mask past {int(min_samples)} samples, then "
+                       f"{_refit_clause(True, False)}.")
     tail = ("and they are re-fitted on release" if standing_fit else
             "and then re-run Analysis ▸ Fit sub-state levels (CUSUM)… — the last fitted "
             "group retired with this one, so a mask edit has no standing fit to splice into")
-    return (f"Sub-state levels dropped for event {int(event_id)}: its new span is "
-            f"{int(n_samples)} sample(s), below the {int(min_samples)} a level fit needs to "
-            f"resolve a boundary. Widen the mask past {int(min_samples)} samples {tail}.")
+    return said + f"Widen the mask past {int(min_samples)} samples {tail}."
 
 
-def level_gap_rejected(event_id: int, *, standing_fit: bool = True) -> str:
+def level_gap_rejected(event_id: int, *, standing_fit: bool = True,
+                       first_step: str = "", refits: bool = True) -> str:
     """THE SENTENCE F2-a IS ABOUT. The fit runs ``accepted_only=True``, so a rejected event
     has no levels by construction -- and the message this route used to fall back to told
     the user to re-run the fit, which measurably returns 0 rows for it however many times
     it is run. Naming the accept is naming something the user can actually do."""
-    return (f"Sub-state levels dropped for event {int(event_id)}: it is rejected, and the "
-            f"fit measures accepted events only — re-running Analysis ▸ Fit sub-state "
+    said = (f"Sub-state levels dropped for event {int(event_id)}: it is rejected, and the "
+            f"fit measures accepted events only")
+    if first_step:
+        return f"{said}. Accept it again, {first_step}, then fit the levels."
+    return (f"{said} — re-running Analysis ▸ Fit sub-state "
             f"levels (CUSUM)… leaves this event with none. Accept it again, then "
-            f"{_refit_clause(standing_fit)}.")
+            f"{_refit_clause(standing_fit, refits)}.")
 
 
-def level_gap_cold(event_id: int) -> str:
+def level_gap_cold(event_id: int, *, reopened: bool = True, first_step: str = "") -> str:
     """A fit RESTORED FROM A PROJECT has no re-fit inputs behind it, and re-deriving them
     means a 644 ms open-pore baseline estimate on the GUI thread inside a mouse-release
     handler. Wording kept as it shipped: measured, the re-run it names does restore the
-    levels (3 rows back on the fixture) and does make every later edit re-fit itself."""
-    return (f"Sub-state levels dropped for event {int(event_id)}: re-fitting needs the "
-            "open-pore baseline this fit was measured against, which is not in memory "
-            "after reopening a project. Re-run Analysis ▸ Fit sub-state levels (CUSUM)… "
-            "once and later edits will re-fit themselves.")
+    levels (3 rows back on the fixture) and does make every later edit re-fit itself.
+    ``reopened=False`` is the other way to be cold: the inputs were let go to save memory,
+    which happens to all but the two fits held last among those that still have them
+    (``MainWindow._park_level_fit``) and, counted apart, the two set aside last by a discard
+    (``MainWindow._set_aside_level_fit``). Going back to a fit that has lost them does not
+    bring them back, so the sentence names neither count nor which recordings were looked at."""
+    why = ("not in memory after reopening a project" if reopened else
+           "no longer in memory (it is kept for only a few fits at a time)")
+    said = (f"Sub-state levels dropped for event {int(event_id)}: re-fitting needs the "
+            f"open-pore baseline this fit was measured against, which is {why}. ")
+    if first_step:
+        return said + _first_then_fit(first_step)
+    return said + ("Re-run Analysis ▸ Fit sub-state levels (CUSUM)… once and later edits "
+                   "will re-fit themselves.")
 
 
-def level_gap_failed(event_id: int, *, detail: str) -> str:
+def level_gap_failed(event_id: int, *, detail: str, first_step: str = "") -> str:
     """The re-fit raised. ``detail`` is the exception text, kept verbatim -- it is the only
     record of what went wrong, and a message that hides it leaves the user with a
     disappearance and no name for it."""
-    return (f"Sub-state levels dropped for event {int(event_id)}: they could not be "
-            f"re-fitted over the new span ({detail}). Move the mask edge to try again, or "
-            "re-run Analysis ▸ Fit sub-state levels (CUSUM)… to re-measure the whole "
-            "detection.")
+    said = (f"Sub-state levels dropped for event {int(event_id)}: they could not be "
+            f"re-fitted over the new span ({detail}). ")
+    if first_step:
+        return said + _first_then_fit(first_step)
+    return said + ("Move the mask edge to try again, or re-run Analysis ▸ Fit sub-state "
+                   "levels (CUSUM)… to re-measure the whole detection.")
 
 
-def level_gap_empty(event_id: int, *, standing_fit: bool = True) -> str:
+def level_gap_empty(event_id: int, *, standing_fit: bool = True, first_step: str = "") -> str:
     """The re-fit returned zero rows -- and "re-run the fit" is the one thing that cannot
     help, because a re-run measures the same samples against the same baseline with the
     same sigma and tau and returns the same nothing. Only the SPAN can change the answer."""
+    said = (f"Sub-state levels dropped for event {int(event_id)}: the re-fit resolved no "
+            f"levels over its new span. ")
+    if first_step:
+        return said + _first_then_fit(first_step)
     tail = ("Move the mask edge — that is the only input a re-fit sees change"
             if standing_fit else
             "Move the mask edge, then re-run Analysis ▸ Fit sub-state levels (CUSUM)… — "
             "the last fitted group retired with this one")
-    return (f"Sub-state levels dropped for event {int(event_id)}: the re-fit resolved no "
-            f"levels over its new span. {tail}.")
+    return said + f"{tail}."
 
 
-def level_gap_unfitted(event_id: int) -> str:
+def level_gap_unfitted(event_id: int, *, first_step: str = "") -> str:
     """A fit is standing, this event is in no group, and nothing announced why -- a merge,
     an undo or a re-measure moved its span and the drop is all that ran (those paths
     announce nothing to re-fit from, deliberately). Re-running the fit does cover it."""
-    return (f"No sub-state levels for event {int(event_id)}: the standing fit does not "
-            "cover it. Re-run Analysis ▸ Fit sub-state levels (CUSUM)… to measure it.")
+    said = (f"No sub-state levels for event {int(event_id)}: the standing fit does not "
+            "cover it. ")
+    if first_step:
+        return said + _first_then_fit(first_step)
+    return said + "Re-run Analysis ▸ Fit sub-state levels (CUSUM)… to measure it."
 
 
 # =================================================================================================
@@ -1217,8 +1262,10 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         #: per event and frozen at 20 columns, and this is one row per (event, level).
         self._levels: pd.DataFrame | None = None
         #: WHY an event has no group in :attr:`_levels` — ``{event_id: (start, end,
-        #: sentence)}``, the sentence MainWindow's re-fit handed over when it declined or
-        #: failed (see :meth:`note_level_gap`), stamped with the bounds it was true of.
+        #: sentence, (first_step, refits))}``, the sentence MainWindow's re-fit handed over
+        #: when it declined or failed (see :meth:`note_level_gap`), stamped with the bounds it
+        #: was true of and with what :attr:`_level_fit_first_step` and
+        #: :attr:`_level_fit_refits` then were.
         #:
         #: NOT A LATCH, in three independent ways, because a false explanation standing
         #: over the picture is worse than the silence F2 replaced: :meth:`_level_gap_note`
@@ -1228,7 +1275,13 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         #: there, a further widen re-fits nothing (the whole fit has retired), so without it
         #: the window would go on saying "its new span is 9 sample(s)" over a 600-sample
         #: event that had just been dragged back out.
-        self._level_gaps: dict[int, tuple[int | None, int | None, str]] = {}
+        self._level_gaps: dict[int, tuple[int | None, int | None, str, tuple[str, bool]]] = {}
+        #: What the table needs before *Fit sub-state levels* will run on it, "" when it runs
+        #: as it stands (see :meth:`set_level_fit_first_step`).
+        self._level_fit_first_step: str = ""
+        #: Whether a mask edit can re-fit an event into the standing fit (see
+        #: :meth:`set_level_fit_refits`).
+        self._level_fit_refits: bool = True
         # -- THE LOADED WINDOW -------------------------------------------------------------
         #: The half-open sample range currently HELD BY THE CURVE, ``[_win_lo, _win_hi)``.
         #: It exists because the window and the VIEW used to be the same thing: the slice was
@@ -2171,7 +2224,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         self._advanced_from = None
         self.undoRequested.emit()
         after = self._df
-        if back is None or after is before or not same_events(before, after):
+        if back is None or after is before or not same_events_after_edit(before, after):
             return
         row = self._row_for_id(back)
         if row is None or back == self._current_id or row_unchanged(before, after, row):
@@ -2409,7 +2462,8 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         redo, a hand-made add, a Delete): the filter, the event on screen and the hand-framed
         context are kept -- but only when the incoming frame holds the very same events, or
         those and more, or those less some (``can_keep_place``: each kept ``event_id`` at its
-        ``start_idx``; a merge renumbers ids, and a kept id would then name another event).
+        ``start_idx``, save the one a mask edit moved; a merge renumbers ids, and a kept id
+        would then name another event).
         When the event on screen is one of those gone, the window lands, quietly, on the next
         event of its filter after it, else the one before. When there was no event on screen
         because the filter was empty, the filter stays and the window shows its first event,
@@ -2529,8 +2583,8 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         first = int(self._df["event_id"].iloc[0])
         self._render_and_sync(first, emit=False)
 
-    def clear(self) -> None:
-        """Empty the inspector (no detection). Safe to call at any time."""
+    def clear(self, message: str = _NO_DETECTION_MSG) -> None:
+        """Empty the inspector (no detection), showing ``message``. Safe to call at any time."""
         self._doc_id = None
         self._channel = None
         self._df = None
@@ -2548,7 +2602,17 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         self._advanced_from = None
         self._note = ("", "")
         self._sync_progress()
-        self._show_empty(_NO_DETECTION_MSG)
+        self._show_empty(message)
+
+    def _release_closed_recording(self) -> bool:
+        """Drop the table of a recording that has left the session, and say so.
+
+        Its samples, time axis and calibration went with it, so nothing here may read them
+        again, whoever feeds the window next. ``True`` when a table was dropped."""
+        if self._doc_id is None or self._session.has_document(self._doc_id):
+            return False
+        self.clear("The recording for this detection was closed.")
+        return True
 
     def set_levels(self, levels_df: pd.DataFrame | None) -> None:
         """Install (or drop) the CUSUM level table whose per-level breakdown the readout shows.
@@ -2558,6 +2622,8 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         re-run with different parameters, or be dropped without touching the events. Passing
         ``None`` returns the readout to the ``n_levels`` count alone.
         """
+        if self._release_closed_recording():
+            return
         self._levels = levels_df if levels_df is not None and not levels_df.empty else None
         # A GROUP THAT CAME BACK ANSWERS ITS OWN "why is there none". Forgetting the
         # recorded reason here is what keeps the round trip clean: drag event 0 down to 9
@@ -2606,12 +2672,40 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         if reason and not self._has_levels(eid):
             # STAMPED with the bounds it is true of — the sentences quote sample counts and
             # spans, so a reason outlives its own accuracy the moment the mask moves again.
-            self._level_gaps[eid] = (*self._bounds_of(eid), str(reason))
+            self._level_gaps[eid] = (*self._bounds_of(eid), str(reason),
+                                     (self._level_fit_first_step, self._level_fit_refits))
         else:
             self._level_gaps.pop(eid, None)
         row = self._row_for_id(self._current_id)
         if row is not None:
             self._refresh_readout(row)      # the CUSUM block carries the reason too
+        self._sync_level_note()
+
+    def set_level_fit_first_step(self, step: str = "") -> None:
+        """What the table needs before *Fit sub-state levels* will run on it ("run the
+        detection again"), or "" when it runs as it stands. The notes on missing levels name
+        this in place of the command (see :meth:`_level_gap_note`)."""
+        if str(step) == self._level_fit_first_step:
+            return
+        self._level_fit_first_step = str(step)
+        self._reread_level_note()
+
+    def set_level_fit_refits(self, refits: bool) -> None:
+        """Whether a mask edit can fit an event into the standing level fit. It cannot once the
+        fit's re-fit inputs are gone from memory (reopened with a project, or let go for later
+        fits), and the notes on missing levels then name the command instead."""
+        if bool(refits) == self._level_fit_refits:
+            return
+        self._level_fit_refits = bool(refits)
+        self._reread_level_note()
+
+    def _reread_level_note(self) -> None:
+        """Say the note on missing levels again, after what it may promise has changed."""
+        if self._release_closed_recording():
+            return
+        row = self._row_for_id(self._current_id)
+        if row is not None:
+            self._refresh_readout(row)      # the CUSUM block carries the note too
         self._sync_level_note()
 
     def level_note(self) -> str:
@@ -2658,12 +2752,15 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
            the moment the span it was stamped against moves, because these sentences quote
            sample counts — see :attr:`_level_gaps`. (That retirement PRUNES the entry, so
            this reader has one small write in it; it is idempotent and keeps the dict from
-           accumulating sentences no surface could ever show.)
+           accumulating sentences no surface could ever show.) It is passed over, not
+           pruned, while what the fit command needs first, or whether a mask edit can re-fit,
+           differs from when it was written: its remedy is for the table and fit as they were.
         3. **Derived**, for the groups nothing announced. A rejected row and a span below
            ``MIN_SAMPLES_FOR_LEVELS`` are both readable straight off the frame this window
            already holds, and they are the two cases where "re-run the fit" would be the
            wrong advice — so deriving them here is not a second copy of MainWindow's
-           decision, it is this window answering from the data in its hands.
+           decision, it is this window answering from the data in its hands. On a stale
+           table, which the fit command refuses, each names what has to happen first.
         4. **Silence** when no fit is standing at all — including after the whole fit has
            retired. A level fit is on demand, so most of the time there is no table and the
            window must look exactly as it did before the feature existed; "there was one a
@@ -2676,31 +2773,37 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         ev = int(event_id)
         if self._has_levels(ev):
             return ""
+        first, refits = self._level_fit_first_step, self._level_fit_refits
         told = self._level_gaps.get(ev)
         if told is not None:
-            lo, hi, sentence = told
-            if lo is None or (lo, hi) == self._bounds_of(ev):
+            lo, hi, sentence, then = told
+            if lo is not None and (lo, hi) != self._bounds_of(ev):
+                # THE SPAN MOVED UNDER THE SENTENCE. Measured on the single-event case: with
+                # the whole fit retired, widening the mask back re-fits nothing, and the
+                # window went on reporting "its new span is 9 sample(s)" over a 600-sample
+                # event. Drop it and answer from what is true now.
+                self._level_gaps.pop(ev, None)
+            elif then == (first, refits):
                 return sentence
-            # THE SPAN MOVED UNDER THE SENTENCE. Measured on the single-event case: with
-            # the whole fit retired, widening the mask back re-fits nothing, and the window
-            # went on reporting "its new span is 9 sample(s)" over a 600-sample event. Drop
-            # it and answer from what is true now.
-            self._level_gaps.pop(ev, None)
+            # Otherwise its remedy is for the table and fit as they were: what brings the levels
+            # back has changed since. It is kept, for when they are as they were again.
         row = self._row_for_id(ev)
         if row is None:
             return ""
         r = self._df.iloc[row]
         if self._levels is not None:
             if "accepted" in self._df.columns and not bool(r["accepted"]):
-                return level_gap_rejected(ev, standing_fit=True)
+                return level_gap_rejected(ev, standing_fit=True, first_step=first,
+                                          refits=refits)
             from ..analysis.cusum import MIN_SAMPLES_FOR_LEVELS
 
             span = int(r["end_idx"]) - int(r["start_idx"])
             if span < MIN_SAMPLES_FOR_LEVELS:
                 return level_gap_too_short(ev, n_samples=span,
                                            min_samples=MIN_SAMPLES_FOR_LEVELS,
-                                           standing_fit=True)
-            return level_gap_unfitted(ev)
+                                           standing_fit=True, first_step=first,
+                                           refits=refits)
+            return level_gap_unfitted(ev, first_step=first)
         return ""
 
     def _sync_level_note(self) -> None:
@@ -2725,6 +2828,41 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         except Exception:  # noqa: BLE001 — a readout label must never crash the window
             return ""
         return ""
+
+    def _stored_result(self):
+        """The result the session stores for the frame on screen, or None."""
+        if self._doc_id is None or self._channel is None:
+            return None
+        res = self._session.results.get(self._doc_id, self._channel, self._module_id)
+        return res if res is not None and getattr(res.payload, "df", None) is self._df else None
+
+    def _table_units(self) -> str:
+        """The unit the shown table's stored currents are in (``result_units``).
+
+        ``_units`` is the channel's unit now and labels what is read off the trace: the axis
+        and the level fit. A gain edit after detection leaves the table's own numbers in the
+        unit they were measured in. A normalized table is dimensionless, and a frame the
+        session does not store is named as the channel is now."""
+        res = None if self._units == "dimensionless" else self._stored_result()
+        return self._units if res is None else result_units(self._session, res)
+
+    def _stale_calibration(self) -> str | None:
+        """Why the shown table takes no bounds measured now: it was measured under another
+        gain or offset than its channel has (``stale_calibration_reason``). None for a frame
+        the session does not store."""
+        res = self._stored_result()
+        if res is None:
+            return None
+        return stale_calibration_reason(
+            res.calibration_fingerprint,
+            self._session.calibration(self._doc_id, self._channel).fingerprint(),
+            manual=self._module_id == MANUAL_MODULE_ID)
+
+    def _sync_amplitude(self, row) -> None:
+        """Hand ``row`` to the amplitude controls. Their level box reads the red line, which on
+        a stale table stands at the stored depth's level, so the box takes the table's unit."""
+        self._amplitude.sync(row)
+        self._amplitude.level.setSuffix(" " + self._table_units())
 
     # -- navigation ------------------------------------------------------------------------------
     def next_event(self) -> None:
@@ -3586,12 +3724,14 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
             return
         if new_start == cur_start and new_end == cur_end:
             return                          # rounded back onto the same samples — nothing to do
-        # A TABLE ON ANOTHER CLOCK IS NOT RE-MEASURED IN PLACE (S8-DATA1). The row below is
-        # rebuilt with ``start / fs`` at the LIVE rate; in a table the amber line calls entirely
-        # the old one that is a second clock (a Revert goes through here too, and writes the
-        # same). Nothing has been read or written yet: the handles go back where the row says
-        # they are, and the owner is told why -- no ``eventEdited``, so no undo step.
-        stale = stale_rate_reason(self._provenance, self._sample_rate())
+        # A TABLE ON ANOTHER CLOCK OR CALIBRATION IS NOT RE-MEASURED IN PLACE (S8-DATA1). The
+        # row below is rebuilt with ``start / fs`` at the LIVE rate and from the signal at the
+        # LIVE gain and offset; in a table the amber line calls entirely the old one that is a
+        # second clock or a second gain (a Revert goes through here too, and writes the same).
+        # Nothing has been read or written yet: the handles go back where the row says they
+        # are, and the owner is told why -- no ``eventEdited``, so no undo step.
+        stale = (stale_rate_reason(self._provenance, self._sample_rate())
+                 or self._stale_calibration())
         if stale is not None:
             self._render_event(row)
             self.editRefused.emit(f"The event's bounds were not changed. {stale}")
@@ -3902,6 +4042,8 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
 
     # -- rendering -------------------------------------------------------------------------------
     def _render_and_sync(self, event_id: int, *, emit: bool) -> None:
+        if self._release_closed_recording():
+            return
         row = self._row_for_id(event_id)
         if row is None:
             return
@@ -3949,8 +4091,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         """Draw the measurement trace and explicitly named equivalent amplitude level."""
         if self._df is None or self._doc_id is None or self._channel is None:
             return
-        if not self._session.has_document(self._doc_id):
-            self._show_empty("The recording for this detection was closed.")
+        if self._release_closed_recording():
             return
         r = self._df.iloc[row]
         view_box = self._plot.getViewBox()
@@ -4042,7 +4183,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
             self._amplitude._error = str(exc)
             self._set_line_visible(self._baseline_line, False)
             self._set_line_visible(self._level_line, False)
-        self._amplitude.sync(r)
+        self._sync_amplitude(r)
 
         # Frame the loaded window in x; y autoranges to the slice (annotations are ignoreBounds).
         self._set_event_title(r)
@@ -4238,7 +4379,8 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
     def _event_title(self, r: pd.Series) -> str:
         # The waveform title is numerical artwork. Warnings remain in the Event
         # readout and its fixed-height staleness note, not in captured plots.
-        units = f" {self._units}" if self._units else ""
+        units = self._table_units()
+        units = f" {units}" if units else ""
         dwell_us = float(r["dwell_s"]) * 1e6 if np.isfinite(r["dwell_s"]) else float("nan")
         parts = [
             f"Event {int(r['event_id'])}",
@@ -4256,7 +4398,8 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         clauses -- the event number first (the toolbar shows it), then the dwell -- and keep
         depth and dI/I0 to the last."""
         full = self._event_title(r)
-        units = f" {self._units}" if self._units else ""
+        units = self._table_units()
+        units = f" {units}" if units else ""
         dwell_us = float(r["dwell_s"]) * 1e6 if np.isfinite(r["dwell_s"]) else float("nan")
         event = f"Event {int(r['event_id'])}"
         dwell = f"dwell {_fmt_dwell(dwell_us)}"
@@ -4277,7 +4420,8 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
             self._readout.setText("")
             return
         r = self._df.iloc[row]
-        units = f" {self._units}" if self._units else ""
+        stored = self._table_units()
+        stored = f" {stored}" if stored else ""
         subset = self._subset_ids()
         ev_id = int(r["event_id"])
         if ev_id in subset:
@@ -4296,7 +4440,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
             f"accepted:        {'yes' if bool(r['accepted']) else 'no'}",
             f"dwell:           {_fmt_num(float(r['dwell_s']) * 1000., ' ms', 5)}"
             f"{stale('dwell_s')}",
-            f"median depth:    {_fmt_num(r['depth_pA'], units, 5)}{stale('depth_pA')}",
+            f"median depth:    {_fmt_num(r['depth_pA'], stored, 5)}{stale('depth_pA')}",
             f"dI/I0:           {_fmt_num(r['frac_depth'], '', 4)}"
             f"{frac_depth_flag(r['frac_depth'])}{stale('frac_depth')}",
         ]
@@ -4311,7 +4455,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
             f"levels:          {int(r['n_levels'])}",
             f"filter-limited:  {'yes' if bool(r['filter_limited']) else 'no'}",
             *( [f"labels:          {_labels}"] if _labels else [] ),
-            f"baseline:        {_fmt_num(r['baseline_pA'], units, 5)}{stale('baseline_pA')}",
+            f"baseline:        {_fmt_num(r['baseline_pA'], stored, 5)}{stale('baseline_pA')}",
         ]
         if amplitude_is_current(r):
             lines.append(f"amplitude:       {_fmt_num(r['amplitude_pA'], ' ' + str(r['amplitude_units']), 5)} "
@@ -4320,7 +4464,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         source_line = self._source_line(r)
         if source_line:
             lines.append(source_line)
-        lines.extend(self._level_lines(ev_id, units))
+        lines.extend(self._level_lines(ev_id, f" {self._units}" if self._units else ""))
         # The labels line comes and goes with a label write: its height is held either way.
         self._readout.set_spare_lines(0 if _labels else 1)
         self._readout.setText("\n".join(lines))
@@ -4615,6 +4759,8 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
     # -- controls sync ---------------------------------------------------------------------------
     def _sync_controls(self) -> None:
         """Reconcile the nav widgets + accept checkbox with the current subset + displayed event."""
+        if self._release_closed_recording():
+            return              # clear() has set the controls of the empty window
         subset = self._subset_ids()
         n = len(subset)
         cur = self._current_id
@@ -4684,7 +4830,7 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         # every navigation rather than sitting where the last mask edit left it.
         self._sync_level_note()
         row = self._row_for_id(self._current_id)
-        self._amplitude.sync(self._df.iloc[row] if row is not None and self._df is not None else None)
+        self._sync_amplitude(self._df.iloc[row] if row is not None and self._df is not None else None)
 
     def _pan_view(self, frac: float) -> None:
         """Scroll ``frac`` of a window along the RECORDING (owner note #8). The mask region,

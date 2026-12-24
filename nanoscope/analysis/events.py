@@ -563,6 +563,29 @@ def stale_rate_reason(provenance: Any, live_fs: float | None) -> str | None:
             f"Re-run detection under the declared rate.")
 
 
+#: What the amber line says of a detection measured under another gain or offset.
+STALE_CALIBRATION_TEXT = (
+    "Calibration changed since this detection ran — the blockade depths and ECDs are computed "
+    "against the old gain/offset and are now stale.")
+
+
+def stale_calibration_reason(stamped: Any, live: Any, *, manual: bool = False) -> str | None:
+    """Why a table takes no row measured now, or ``None`` when it does.
+
+    ``stamped`` is the (gain, offset) the table was measured under and ``live`` its channel's.
+    A row measured now would be on the live pair, so the table holding it would be on two
+    calibrations and no one unit could name its numbers. ``manual`` words it for the Manual
+    table, which is rebuilt and not re-run. The editing doors that refuse repeat the sentence
+    after their own outcome ("Nothing was added."), as they do for
+    :func:`stale_rate_reason`."""
+    if tuple(stamped) == tuple(live):
+        return None
+    if manual:
+        return ("The calibration changed since this Manual table was built, so its depths "
+                "are on the old gain. Rebuild the Manual table first.")
+    return f"{STALE_CALIBRATION_TEXT} Re-run detection first."
+
+
 #: Provenance key holding how many rows are boundary-clipped. Spelled once so the
 #: producers and :class:`EventSet`'s reconciliation cannot drift apart.
 CLIPPED_COUNT_KEY = "n_clipped_boundary"

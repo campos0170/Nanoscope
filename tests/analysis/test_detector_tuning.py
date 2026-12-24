@@ -1062,7 +1062,8 @@ def test_a_short_cusum_recording_says_how_little_noise_it_measured_and_what_that
     assert s.false_suggested.noise_minutes == pytest.approx(0.5, abs=0.01) and s.polarity == 1
     short = next(n for n in s.notes if "noise measured here is" in n)
     assert "0.5 min" in short and "4.0 min that 1 false event per minute needs" in short
-    assert f"as high as {_shown(dt.upper95_per_min(0, 0.5))} per minute" in short
+    counted = s.false_suggested.noise_minutes      # the 0.5 min less the spans left out
+    assert f"as high as {_shown(dt.upper95_per_min(0, counted))} per minute" in short
     assert not any("surrogate" in n.lower() for n in s.notes)
     assert any("precomputed baseline or excluded regions" in n for n in s.notes)
 
@@ -1100,9 +1101,11 @@ def test_a_short_recording_is_counted_on_its_own_minutes_and_no_others(short_sug
 def test_a_short_recording_says_the_bench_is_short_for_either_detector(short_suggestion, short_white):
     s = short_suggestion
     minutes = short_white.n / short_white.sample_rate_hz / 60.0
+    counted = s.candidates["noise_minutes"].max()   # the recording less the spans left out
+    assert counted < minutes
     short = next(n for n in s.notes if "noise measured here is" in n)
-    assert f"{minutes:.1f} min, shorter than the 4.0 min that 1 false event per minute needs" in short
-    assert f"as high as {_shown(dt.upper95_per_min(0, minutes))} per minute (95 % bound)" in short
+    assert f"{counted:.1f} min, shorter than the 4.0 min that 1 false event per minute needs" in short
+    assert f"as high as {_shown(dt.upper95_per_min(0, counted))} per minute (95 % bound)" in short
     assert not any("surrogate" in n.lower() for n in s.notes)
 
 
@@ -1346,7 +1349,10 @@ def test_the_guard_hides_only_what_lies_beside_an_event(tiny_study):
             raw = tiny_study.false_events(full, give_up_above=10**9)
         finally:
             tiny_study.pieces = saved
-        assert guarded.noise_minutes == raw.noise_minutes and 0 <= raw.n_false - guarded.n_false
+        # the guarded time is not searched, so it is not among the minutes counted on either
+        assert guarded.noise_minutes == pytest.approx(
+            raw.noise_minutes * (1.0 - tiny_study.guarded_share))
+        assert 0 <= raw.n_false - guarded.n_false
         gone_total += raw.n_false - guarded.n_false
         counted_total += raw.n_false
     assert gone_total <= 0.1 * counted_total + 2, (gone_total, counted_total)

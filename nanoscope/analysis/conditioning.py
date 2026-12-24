@@ -114,6 +114,7 @@ import pandas as pd
 
 from ..core.atomic_write import staged_path, staged_write_set
 from . import filters
+from .scoring import table_export_path
 from .modules import (
     DETREND_PARAM_KEYS,
     FILTER_PARAM_KEYS,
@@ -458,8 +459,7 @@ def processed_trace_export_paths(path: str | Path) -> tuple[Path, ...]:
     contract, and the same reason, as ``scoring.events_export_paths``. A caller that has
     to ask "may I overwrite?" must ask about both files, not just the one the user named.
     """
-    p = Path(path)
-    data = p.with_suffix(".csv") if p.suffix == "" else p
+    data = table_export_path(path)
     return (data, data.with_suffix(".meta.json"))
 
 
@@ -587,6 +587,9 @@ def processed_trace_provenance(
 #: ``%.9g`` on a float32: 9 significant digits is more than the ~7 a float32 carries, so
 #: the CSV round-trips every sample exactly while staying half the width of ``repr``.
 _SAMPLE_FMT = "%.9g"
+#: The time column is a float64 and needs more digits than the samples: nine of them stop
+#: resolving neighbouring samples past 1000 s above 100 kHz, so stamps repeated.
+_TIME_FMT = "%.15g"
 
 
 def write_processed_trace(
@@ -636,13 +639,17 @@ def write_processed_trace(
     header = "time_s," + ("current_" + units.replace(" ", "_") if units else "current")
     with staged_path(data_path) as staged:
         np.savetxt(staged, np.column_stack([t, arr]), delimiter=",",
-                   header=header, comments="", fmt=_SAMPLE_FMT)
+                   header=header, comments="", fmt=(_TIME_FMT, _SAMPLE_FMT))
     prov = processed_trace_provenance(
         params=params or {}, fs=fs, n_samples=n, start_idx=start_idx, units=units,
         recording=recording, doc_key=doc_key, channel=channel,
         channel_index=channel_index, t0_s=t0_s, span=span,
         cal_gain=cal_gain, cal_offset=cal_offset)
     prov["data_file"] = data_path.name
+    # Strict JSON, as beside every other export: a non-finite number in the chain is written
+    # the way a project writes one, never as the bare word ``Infinity`` or ``NaN``.
+    from .scoring import _json_safe as sidecar_safe
+
     with staged_path(meta_path) as staged:
         # ``staged`` IS a Path (staged_path yields one), so it is written directly rather
         # than through ``Path(staged)``. That is not tidying: tests/core/test_persist_
@@ -650,8 +657,8 @@ def write_processed_trace(
         # SYNTACTIC guard — it accepts a write whose receiver is a name bound by the
         # ``with``, and ``Path(staged)`` is a Call, so the wrapper made a correctly staged
         # write read as an unstaged one and failed the build. Keep the receiver a bare name.
-        staged.write_text(json.dumps(prov, indent=2, sort_keys=False) + "\n",
-                          encoding="utf-8")
+        staged.write_text(json.dumps(sidecar_safe(prov), indent=2, sort_keys=False,
+                                     allow_nan=False) + "\n", encoding="utf-8")
     return {"data": data_path, "meta": meta_path}
 
 
@@ -666,8 +673,7 @@ def baseline_correction_export_paths(path: str | Path) -> tuple[Path, ...]:
     is a false scientific record, not a harmless partial export.  Callers therefore
     use this helper when asking which files may be overwritten.
     """
-    p = Path(path)
-    data = p.with_suffix(".csv") if p.suffix == "" else p
+    data = table_export_path(path)
     return (data, data.with_suffix(".meta.json"))
 
 
@@ -927,7 +933,7 @@ def _write_baseline_correction_csv(
                     handle,
                     np.column_stack((time_s, raw[lo:hi], baseline[lo:hi], corrected[lo:hi])),
                     delimiter=",",
-                    fmt=_SAMPLE_FMT,
+                    fmt=(_TIME_FMT, _SAMPLE_FMT, _SAMPLE_FMT, _SAMPLE_FMT),
                 )
 
 

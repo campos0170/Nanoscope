@@ -88,19 +88,22 @@ def test_trace_uses_calibration_after_the_chooser(launch, monkeypatch):
     calibration = [object()]
     original = calibration[0]
     axis = SimpleNamespace(is_time=True)
+    meta = object()
     launch.owner._session.calibrated = lambda *_: calibration[0]
     launch.owner._session.x_axis = lambda *_: axis
+    launch.owner._session.document = lambda _: SimpleNamespace(meta=meta)
     def choose(*args):
         calibration[0] = object()
         return "Trace preview", True
     monkeypatch.setattr(QtWidgets.QInputDialog, "getItem", choose)
     observed = []
-    def trace(channel, time_axis, *, events):
-        observed.append((channel, time_axis, events))
+    # S11-37: the recording's meta goes with the axis, or the figure cannot name its clock.
+    def trace(channel, time_axis, *, events, meta):
+        observed.append((channel, time_axis, events, meta))
         return launch.builder(events)
     monkeypatch.setattr(figures, "trace_preview", trace)
     assert MainWindow._edit_report_figure(launch.owner) == "editor"
-    assert observed == [(calibration[0], axis, launch.result.payload)]
+    assert observed == [(calibration[0], axis, launch.result.payload, meta)]
     assert observed[0][0] is not original
 
 

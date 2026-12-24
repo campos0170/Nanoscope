@@ -15,6 +15,7 @@ look the names up on ``main_window`` each time they are called, so a test's patc
 from __future__ import annotations
 
 # Imports copied from main_window.py; the unused ones are pruned.
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -435,6 +436,8 @@ class _SurfacesMixin:
         """Checkpoint one durable edit/result and advance the recovery revision."""
         if not self._checkpoint_workspace_surface(artifact_id, capture_frozen=True):
             return
+        if artifact_id == ANALYSIS_PANEL_ARTIFACT_ID:
+            self._events_discarded = False      # a setting changed after a discard is work
         self._mark_dirty()
 
     def _capture_analytical_workspace(self) -> AnalyticalWorkspace:
@@ -503,8 +506,18 @@ class _SurfacesMixin:
         if restored:
             self._workspace_pending.discard(artifact_id)
             self._workspace_frozen.add(artifact_id)
-        if report.warnings:
-            sentence = " ".join(str(value) for value in report.warnings)
+        warnings = [str(value) for value in report.warnings]
+        if warnings and self._restoring:
+            # A recording the restore did not load is named in the restore's own sentences
+            # (missing, unreadable, cancelled, segment not rebuilt); the surface's line that
+            # its source is not open is for a log, and led the banner (sweep 11, S11-75).
+            saved = self._workspace_artifact(artifact_id)
+            source = saved.payload.get("source") if saved is not None else None
+            if isinstance(source, Mapping):
+                unloaded = f"source {str(source.get('source_key') or '')!r} is not open"
+                warnings = [value for value in warnings if value != unloaded]
+        if warnings:
+            sentence = " ".join(warnings)
             if self._restoring:
                 self._restore_notes.append(sentence)
             else:
@@ -679,6 +692,8 @@ class _SurfacesMixin:
             "figure_library": self._open_figure_library,
             "report_figures": self._export_figures,
         }
+        if self._analysis_explorer is not None:
+            self._analysis_explorer.clear_refusal()     # it was about an earlier choice
         actions[route]()
 
     def _open_subpopulations_view(self) -> None:
@@ -698,7 +713,9 @@ class _SurfacesMixin:
                   "detection": Stage.DETECT, "essential": Stage.DETECT,
                   "advanced": Stage.DETECT, "event_inspector": Stage.CURATE}
         if route in stages:
-            status = compute_status(self._session, *self._workflow_target()).stage(stages[route])
+            status = compute_status(
+                self._session, *self._workflow_target(),
+                shown=self._workflow_shown()).stage(stages[route])
             return status.available, status.reason
         return self._analysis_home_availability(route)
 
@@ -1288,7 +1305,7 @@ class _SurfacesMixin:
             return
         owner.set_binding(key, {"follow": False, "source": _stable_source(self, doc_id, channel)})
         page.set_target(doc_id, channel, recompute=False)
-        self._update_figure(key, lambda: page.set_segment(start_s, end_s))
+        self._update_figure(key, lambda: page.set_segment(start_s, end_s, exact=True))
         self._show_analysis_page(
             PAGE_NOISE, self._psd_window,
             refresh=lambda: self._replace_workspace_surface(

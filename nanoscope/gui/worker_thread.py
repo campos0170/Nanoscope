@@ -299,6 +299,14 @@ _JOB_PROSE: dict[str, str] = {
     "baseline_remeasure": "A re-measure of the event depths",
     "baseline_compare": "An estimator comparison",
     "manual_rebuild": "A rebuild of the Manual table",
+    "open_pore_reference_preview": "A reference preview",
+    "baseline_correction_preview": "A baseline comparison",
+    "baseline_correction_export": "A baseline export",
+    "merge_all": "A merge of events",
+    "distribution_fits": "A distribution fit",
+    "fit.levels": "A sub-state level fit",
+    "subpopulations": "A subpopulation analysis",
+    "UMAP": "A UMAP embedding",
     "batch.detect": "A batch detection",
     "callable": "A background analysis",
     "load": "A file load",
@@ -320,9 +328,12 @@ def refusal_text(blocker: LiveJob, attempted: str) -> str:
     It names the job that is ALREADY running (the first real blocker, not a
     downstream symptom), states the process-wide admission policy, and gives the
     remedy in the window that actually owns the running job."""
+    wanted = describe_job(attempted)
+    # Only the article goes to lower case: "Manual", "CUSUM" and "UMAP" keep their capitals.
+    wanted = wanted[:1].lower() + wanted[1:]
     return (
         f"{describe_job(blocker.label)} is already running. This app runs one "
-        f"analysis job at a time, so the request for {describe_job(attempted).lower()} "
+        f"analysis job at a time, so the request for {wanted} "
         "was refused; nothing was started. Use Cancel in the window running that "
         "job, or wait for it to finish."
     )

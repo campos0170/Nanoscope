@@ -451,14 +451,17 @@ def _fit_axis_label(vb: pg.ViewBox, axis: pg.AxisItem, side: str, full: str,
 
 
 def _duration_text(seconds: float | None) -> str:
-    """A scientific duration in milliseconds (or unavailable)."""
+    """A scientific duration in milliseconds (or unavailable), in plain figures: three
+    significant digits below 1 s, never ``1e+03``."""
     if seconds is None or not np.isfinite(seconds):
         return "—"
-    return f"{seconds * 1000.:.3g} ms"
+    return f"{clock.ms_text(seconds * 1000., brief=True)} ms"
 
 
 def _seconds_text(seconds: float) -> str:
-    return f"{seconds * 1000.:.0f} ms" if seconds >= 10 else f"{seconds * 1000.:.2g} ms"
+    # Two significant digits only below 100 ms: from 99.5 ms up ``.2g`` writes ``1e+02``.
+    ms = seconds * 1000.
+    return f"{ms:.0f} ms" if ms >= 99.5 else f"{ms:.2g} ms"
 
 
 def _settles_text(title: str, seconds: float, pad_s: float) -> str:
@@ -2486,7 +2489,8 @@ class SignalConditioningWindow(QtWidgets.QWidget):
                            f"overshoot {100 * st.reference_overshoot:.1f} %."
                            if st.reference is not None else "") + " ")
             if st.truncated:
-                text += "The span is truncated at 10 s each side. "
+                # The cap is in samples, so the span it leaves depends on the sample rate.
+                text += f"The span is truncated at {_seconds_text(-float(st.t_s[0]))} each side. "
             widgets["note"].setText(text + omitted_lead + zero_phase)
 
     def _refresh_exact_button(self) -> None:

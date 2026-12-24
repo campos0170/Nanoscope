@@ -18,6 +18,7 @@ from ..core.calibration import (
     SIDECAR_WRITTEN,
     ChannelCalibration,
     sidecar_path,
+    sidecar_unreadable,
 )
 from ..core.document import TraceDocument
 from ..core.session import Session
@@ -493,14 +494,16 @@ class CalibrationPanel(QtWidgets.QWidget):
         doc = self._session.document(doc_id)
         if not isinstance(doc, TraceDocument):
             return
+        current = self._session.resolve_current_channel(doc_id, None)
         for info in doc.meta.channels:
             kind = self._session.effective_kind(doc_id, info.index)
             if kind is ChannelKind.VOLTAGE and self._volt_ch is None:
                 self._volt_ch = info.index
                 self._volt_median_raw = _median(self._sample(doc.raw(info.index)))
                 self._volt_units_raw = info.raw_units
-            # First LIVE current channel — the one whose gain sets the conductance.
-            if kind is ChannelKind.CURRENT and not info.is_dead and self._cur_ch is None:
+            # First LIVE current channel (a quiet one only if there is no other) — the one whose
+            # gain sets the conductance.
+            if info.index == current:
                 self._cur_ch = info.index
                 self._cur_sample = self._sample(doc.raw(info.index))
                 self._cur_units_raw = info.raw_units
@@ -741,6 +744,7 @@ class CalibrationPanel(QtWidgets.QWidget):
         # enabled over a refused value and silently do nothing; the refusal is in the
         # formula line, and a disabled button says the same thing without a click.
         self._btn_apply.setEnabled(pend is not None and self._raw_sample is not None)
+        self._refresh_apply_all()          # offered for the same values as Apply
         self._refresh_apply_mark()
         if pend is None or self._raw_sample is None:
             self._formula.setText(self._pending_problem())
@@ -967,7 +971,8 @@ class CalibrationPanel(QtWidgets.QWidget):
     # the typed values happen to be the defaults. Fixing only the button that made it obvious
     # would leave the identical silent deletion one keystroke away.
     def _commit(self, cal: ChannelCalibration, *, action: str = "Apply",
-                target: tuple[str, int] | None = None, quiet: bool = False) -> bool:
+                target: tuple[str, int] | None = None, quiet: bool = False,
+                outcomes: list[tuple[str, str, list[str]]] | None = None) -> bool:
         """Install ``cal`` on the selected channel. False == the user declined.
 
         ``target`` names a DIFFERENT (doc_id, channel) to commit to, for "Apply to all
@@ -975,11 +980,13 @@ class CalibrationPanel(QtWidgets.QWidget):
         commit path: every write that can delete a user's sidecar goes through this one
         function, and the AST guard in tests/gui/test_sidecar_safety.py enforces exactly
         that. ``quiet`` leaves the status line to the caller, so a batch of seven writes
-        reports once instead of overwriting itself seven times.
+        reports once instead of overwriting itself seven times; ``outcomes`` then collects
+        ``(doc_id, SIDECAR_*, reason)`` for each write, so that one report can name those
+        that reached no file.
 
         Asks BEFORE the write whenever it would destroy something the app cannot put back,
         and afterwards states what actually happened to the file, so a loss is never
-        something the user has to discover later on disk. There are TWO such things and the
+        something the user has to discover later on disk. There are THREE such things and the
         rule is asked about at the level the damage happens:
 
         * the sidecar FILE is deleted (every channel back at its default) — Edit ▸ Undo
@@ -990,6 +997,9 @@ class CalibrationPanel(QtWidgets.QWidget):
           still calibrated and the note was dropped from a file that stayed exactly where it
           was, under a status line reading "Applied · saved to …". The file is not the thing
           that cannot be recreated; the note is.
+        * the file cannot be read (a JSON slip from a hand edit, a later build's version), so
+          nothing of it was loaded and the write would replace it unseen, gain and note and
+          all, under the same "Applied · saved to …".
 
         One prompt per commit — a removal already says the note goes with it, so the second
         question is only asked when the first was not.
@@ -1007,7 +1017,8 @@ class CalibrationPanel(QtWidgets.QWidget):
         if not self._session.has_document(doc_id):
             return False
         effect = self._session.sidecar_effect_of(doc_id, ch, cal)
-        path = sidecar_path(self._session.document(doc_id).meta.path)
+        data_path = self._session.document(doc_id).meta.path
+        path = sidecar_path(data_path)
         if effect == SIDECAR_REMOVED:
             if not self._confirm_sidecar_removal(path, action=action):
                 self._set_status("Nothing changed.")
@@ -1017,9 +1028,18 @@ class CalibrationPanel(QtWidgets.QWidget):
             if lost and not self._confirm_note_loss(path, lost, action=action):
                 self._set_status("Nothing changed.")
                 return False
+            # The note question finds nothing in a file that does not read: asked about whole.
+            why = (sidecar_unreadable(data_path)
+                   if effect == SIDECAR_WRITTEN and not lost else None)
+            if why is not None and not self._confirm_unreadable_replace(path, why,
+                                                                        action=action):
+                self._set_status("Nothing changed.")
+                return False
         reason: list[str] = []
         self.commitStarting.emit(doc_id, ch, action)
         outcome = self._session.set_calibration(doc_id, ch, cal, reason=reason)
+        if outcomes is not None:
+            outcomes.append((doc_id, outcome, reason))
         if not quiet:
             self._set_status(self._outcome_text(outcome, doc_id, reason))
         return True
@@ -1082,6 +1102,31 @@ class CalibrationPanel(QtWidgets.QWidget):
             + "\n\n".join(f"channel {ch}: “{note}”" for ch, note in lost)
             + f"\n\nThe rest of {path.name} is left as it is.")
         go = box.addButton(f"{action} and erase the {what}",
+                           QtWidgets.QMessageBox.DestructiveRole)
+        keep = box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(keep)
+        box.exec()
+        return box.clickedButton() is go
+
+    def _confirm_unreadable_replace(self, path, why: str, *, action: str = "Apply") -> bool:
+        """Ask before a write replaces a sidecar that cannot be read. True to proceed.
+
+        Nothing of such a file reached the session, so it cannot be shown what it holds, only
+        that it is there and why it was not read. A separate method, for the same reason as
+        :meth:`_confirm_sidecar_removal`: a suite that cannot answer it cannot pin it.
+        """
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        # PLAIN TEXT: the file name, the full path and the parser's own words.
+        box.setTextFormat(QtCore.Qt.PlainText)
+        box.setWindowTitle(f"{action} calibration")
+        box.setText(f"{action} will replace {path.name}, which cannot be read.")
+        box.setInformativeText(
+            f"NanoScope cannot read this calibration file, so it cannot show what would be "
+            f"lost: a gain, an offset or a note written in it.\n\n{path}\n\n{why}\n\n"
+            f"Cancel leaves the file as it is. Once it can be read, close the recording and "
+            f"open it again to use it.")
+        go = box.addButton(f"{action} and replace the file",
                            QtWidgets.QMessageBox.DestructiveRole)
         keep = box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
         box.setDefaultButton(keep)
@@ -1167,7 +1212,9 @@ class CalibrationPanel(QtWidgets.QWidget):
         before it is pressed, not after.
         """
         targets = self._matching_targets()
-        self._btn_apply_all.setEnabled(bool(targets))
+        # And for the same values as Apply: with one the panel refuses there is nothing to
+        # send, and a press did nothing and said nothing.
+        self._btn_apply_all.setEnabled(bool(targets) and self._pending() is not None)
         self._btn_apply_all.setText(
             f"Apply to {len(targets)} matching…" if targets else "Apply to matching…")
         self._btn_apply_all.setToolTip(
@@ -1175,20 +1222,21 @@ class CalibrationPanel(QtWidgets.QWidget):
             "channel of every other open recording whose channels match this one's exactly "
             "(same order, names, declared units and kinds).\n\nA recording whose saved "
             "calibration file would be DELETED by it, or whose note would be dropped, is "
-            "skipped and named — do those one at a time.\n\nEach recording gets its own "
-            "undoable “Apply calibration” step."
+            "skipped and named, as is one whose calibration file cannot be read — do those "
+            "one at a time.\n\nEach recording gets its own undoable “Apply calibration” "
+            "step."
             if targets else
             "No other open recording has exactly these channels.")
 
     def _apply_to_matching(self) -> None:
         """Commit the boxes to the same channel of every matching open recording.
 
-        Destructive writes are SKIPPED, not asked about one modal at a time: the two things a
-        commit can destroy (the sidecar file, a note inside it) are explained by confirmations
-        written for one recording the user is looking at, and seven of those in a row is a
-        dialog storm answered by reflex — the exact failure the recovery-prompt habit already
-        taught this project to avoid. What is skipped is named, and doing it per recording,
-        with its confirmation, is still right there.
+        Destructive writes are SKIPPED, not asked about one modal at a time: what a commit
+        can destroy (the sidecar file, a note inside it, a file that cannot be read) is
+        explained by confirmations written for one recording the user is looking at, and seven
+        of those in a row is a dialog storm answered by reflex — the exact failure the
+        recovery-prompt habit already taught this project to avoid. What is skipped is named,
+        and doing it per recording, with its confirmation, is still right there.
         """
         base = self._pending_calibration()
         if base is None or self._sel is None:
@@ -1200,27 +1248,57 @@ class CalibrationPanel(QtWidgets.QWidget):
         safe: list[tuple[str, str]] = []
         skipped: list[str] = []
         for did, name in targets:
-            if self._session.sidecar_effect_of(did, ch, self._for_target(base, did, ch)) \
-                    == SIDECAR_REMOVED:
+            cal = self._for_target(base, did, ch)
+            effect = self._session.sidecar_effect_of(did, ch, cal)
+            if (effect == SIDECAR_REMOVED
+                    or self._session.sidecar_notes_lost_by(did, ch, cal)
+                    or (effect == SIDECAR_WRITTEN
+                        and sidecar_unreadable(self._session.document(did).meta.path)
+                        is not None)):
                 skipped.append(name)
             else:
                 safe.append((did, name))
         if not safe:
             self._set_status(
                 f"Nothing applied: all {len(skipped)} matching recording(s) would lose a saved "
-                f"calibration file or a note. Apply to them one at a time.")
+                f"calibration file or a note: {', '.join(skipped)}. Apply to them one at a time.")
             return
         if not self._confirm_apply_to_matching([n for _, n in safe], skipped, ch):
             self._set_status("Nothing changed.")
             return
+        outcomes: list[tuple[str, str, list[str]]] = []
         done = sum(1 for did, _ in safe
                    if self._commit(self._for_target(base, did, ch), action="Apply",
-                                   target=(did, ch), quiet=True))
-        text = f"Applied to {done} other recording(s)."
+                                   target=(did, ch), quiet=True, outcomes=outcomes))
+        text = f"Applied to {done} other recording(s)." + self._unsaved_sentences(
+            dict(safe), outcomes)
         if skipped:
-            text += (f" Skipped {len(skipped)} that would lose a saved calibration file: "
-                     f"{', '.join(skipped)}.")
+            text += (f" Skipped {len(skipped)} that would lose a saved calibration file or a "
+                     f"note: {', '.join(skipped)}.")
         self._set_status(text)
+
+    @staticmethod
+    def _unsaved_sentences(names: dict[str, str],
+                           outcomes: list[tuple[str, str, list[str]]]) -> str:
+        """The batch's account of the recordings whose calibration reached no file, each
+        named, with the OS's words for a refused write as a single Apply gives them; ""
+        when every file was written. ``names`` is doc_id -> display name."""
+        failed = [(did, why) for did, outcome, why in outcomes if outcome == SIDECAR_FAILED]
+        moved = [did for did, outcome, _ in outcomes if outcome == SIDECAR_RECORDING_MOVED]
+        text = ""
+        if failed:
+            why = next((r[0].rstrip(".") for _, r in failed if r), "")
+            text += (f" Calibration not saved next to the data for "
+                     f"{', '.join(names[d] for d, _ in failed)}: could NOT write the "
+                     f"calibration file{f' — {why}' if why else ''}. It is in this session "
+                     f"only and will be gone when you reopen.")
+        if moved:
+            where = "it was" if len(moved) == 1 else "each was"
+            text += (f" Calibration not saved for {', '.join(names[d] for d in moved)}: no "
+                     f"longer where {where} opened from. It is in this session only (and in "
+                     f"a saved project). Move the recording(s) back, or save a project, to "
+                     f"keep it.")
+        return text
 
     def _for_target(self, base: ChannelCalibration, doc_id: str, ch: int) -> ChannelCalibration:
         """``base`` as it must be written to ANOTHER recording's channel: the numbers, the
@@ -1256,8 +1334,9 @@ class CalibrationPanel(QtWidgets.QWidget):
         detail = ("A calibration file is written next to each one, and each gets its own "
                   "undoable “Apply calibration” step:\n\n" + "\n".join(f"  • {n}" for n in names))
         if skipped:
-            detail += ("\n\nSkipped, because the write would delete a saved calibration file "
-                       "or drop a note:\n\n" + "\n".join(f"  • {n}" for n in skipped))
+            detail += ("\n\nSkipped, because the write would delete a saved calibration file, "
+                       "drop a note or replace a file that cannot be read:\n\n"
+                       + "\n".join(f"  • {n}" for n in skipped))
         box.setInformativeText(detail)
         go = box.addButton(f"Apply to {len(names)}", QtWidgets.QMessageBox.AcceptRole)
         box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)

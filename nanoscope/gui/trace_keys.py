@@ -380,7 +380,8 @@ class TraceKeyController(QtCore.QObject):
             return
         if fit:
             fitted, why = self._panel().fit_span_edges(
-                target[0], target[1], lo_s, hi_s, px_samples=px, edges=(which,))
+                target[0], target[1], lo_s, hi_s, px_samples=px, edges=(which,),
+                provisional=provisional)
             if fitted is None:
                 self._say(why)
                 return
@@ -619,7 +620,7 @@ class TraceKeyController(QtCore.QObject):
         """The ``[g0, g1)`` gaps of :meth:`_holds_more_than_one_event`, in samples."""
         from ..analysis.edge_fit import _mask_runs
 
-        ctx = self._panel().fit_context(*target)
+        ctx = self._panel().fit_context(*target, marked=((start, end),))
         if isinstance(ctx, str) or ctx.baseline is None or end - start < 3:
             return []
         signal = np.asarray(ctx.signal[start:end], dtype=np.float64)

@@ -1122,8 +1122,9 @@ class EventHistory(QObject):
     def has_any(self) -> bool:
         return bool(self._undo or self._redo)
 
-    def siblings_with_history(self, key: EventKey | None) -> dict[str, int]:
-        """Other detectors on the SAME (doc, channel) that hold undoable steps.
+    def siblings_with_history(self, key: EventKey | None, *, redo: bool = False) -> dict[str, int]:
+        """Other detectors on the SAME (doc, channel) that hold undoable steps — redoable ones
+        with ``redo``.
 
         ``{module_id: n_steps}``, never including ``key`` itself.
 
@@ -1138,7 +1139,7 @@ class EventHistory(QObject):
             return {}
         doc_id, channel, module_id = key
         out: dict[str, int] = {}
-        for entry in self._undo:
+        for entry in (self._redo if redo else self._undo):
             e_doc, e_ch, e_mod = entry.key
             if e_doc == doc_id and e_ch == channel and e_mod != module_id:
                 out[e_mod] = out.get(e_mod, 0) + 1
@@ -1829,11 +1830,17 @@ class _SettingsStep:
     A state that is not a value all the way through — it carries, by reference, something its
     comparison leaves out — can ask to be read again as a press leaves it:
     :meth:`SettingsHistory._as_left`.
+
+    ``serial`` counts the steps as they are pushed, over the whole history, and a step built
+    again (:meth:`SettingsHistory.carry`, ``_as_left``) keeps its own. It names the step for a
+    caller that keeps note of which steps a scope held at some moment
+    (:meth:`SettingsHistory.undo_serials`), and it orders steps of two scopes that become one.
     """
 
     before: Any
     after: Any
     label: str
+    serial: int = 0
 
 
 class SettingsHistory(QObject):
@@ -1936,6 +1943,8 @@ class SettingsHistory(QObject):
         self._applying = False
         #: The scope of the last step PUSHED — :attr:`EventHistory.last_step_key`'s twin.
         self.last_step_scope: SettingsScope | None = None
+        #: The ``serial`` of the next step pushed (:class:`_SettingsStep`).
+        self._next_serial = 0
 
     # -- recording ------------------------------------------------------------------------------
     def set_suspended(self, on: bool) -> None:
@@ -1989,7 +1998,9 @@ class SettingsHistory(QObject):
             return False
         after = _detached(state)
         text = label or self._label(scope, prior, after)
-        self._undo.setdefault(scope, []).append(_SettingsStep(prior, after, text))
+        self._undo.setdefault(scope, []).append(
+            _SettingsStep(prior, after, text, self._next_serial))
+        self._next_serial += 1
         self._redo.pop(scope, None)
         self._pristine[scope] = after
         self._trim(scope)
@@ -2104,7 +2115,7 @@ class SettingsHistory(QObject):
                     label = step.label
                     if label == self._label(scope, step.before, step.after):
                         label = self._label(scope, before, after)
-                    kept.append(_SettingsStep(before, after, label))
+                    kept.append(_SettingsStep(before, after, label, step.serial))
             if kept:
                 steps[:] = kept
             elif steps:
@@ -2155,6 +2166,10 @@ class SettingsHistory(QObject):
         found = dict.fromkeys(s for s, steps in self._undo.items() if steps)
         found.update(dict.fromkeys(s for s, steps in self._redo.items() if steps))
         return tuple(found)
+
+    def undo_serials(self, scope: SettingsScope | None) -> tuple[int, ...]:
+        """The serials of ``scope``'s undo steps, oldest first."""
+        return tuple(step.serial for step in self._undo.get(scope) or ())
 
     def is_applying(self) -> bool:
         """True while :meth:`undo` or :meth:`redo` is writing, so MainWindow can keep an undo
@@ -2236,8 +2251,8 @@ class SettingsHistory(QObject):
         if now is None or not _settings_equal(left, now):
             return step
         now = _detached(now)
-        return (_SettingsStep(now, step.after, step.label) if forward
-                else _SettingsStep(step.before, now, step.label))
+        return (_SettingsStep(now, step.after, step.label, step.serial) if forward
+                else _SettingsStep(step.before, now, step.label, step.serial))
 
     # -- lifetime -------------------------------------------------------------------------------
     def move_scope(self, old: SettingsScope, new: SettingsScope) -> None:
@@ -2245,11 +2260,12 @@ class SettingsHistory(QObject):
 
         For the settings a recording's form gathers before its first event table (design
         §3.4): the form is keyed ``(..., None)`` until a detection exists, and those settings
-        produced that table, so they become its history. ``old``'s steps go BEFORE any
-        ``new`` already holds, being older. A redo branch is the future of the newest step,
-        so ``old``'s survives only into a scope with no steps of its own; where ``new`` has
-        any, ``old``'s branch is dropped, never spliced. A pristine copy ``new`` already
-        holds is kept, being the newer of the two.
+        produced that table, so they become its history. The steps of the two are put in the
+        order they were made: ``old``'s are usually the older ones, but where that table was
+        there before (discarded or undone since) ``new`` can hold steps older than them. A redo
+        branch is the future of the newest step, so ``old``'s survives only into a scope with no
+        steps of its own; where ``new`` has any, ``old``'s branch is dropped, never spliced. A
+        pristine copy ``new`` already holds is kept, being the newer of the two.
         """
         if old == new:
             return
@@ -2257,7 +2273,8 @@ class SettingsHistory(QObject):
         moved = False
         steps = self._undo.pop(old, None)
         if steps:
-            self._undo[new] = steps + self._undo.get(new, [])
+            self._undo[new] = sorted(steps + self._undo.get(new, []),
+                                     key=lambda step: step.serial)
             moved = True
         branch = self._redo.pop(old, None)
         if branch:

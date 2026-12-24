@@ -13,6 +13,9 @@ CACHE_BUDGET_MB: int = 1024
 LOAD_CHUNK_SAMPLES: int = 2_000_000     # readers load in chunks: progress granularity + cancel polling
 DEAD_PROBE_SAMPLES: int = 20_000
 DEAD_LSB_TOL: float = 8.0
+DEAD_HOP_SHARE: float = 0.1     # neighbours that change less often than this share of random order HOLD
+DEAD_HOP_BLOCK: int = 4_096     # length of each run of consecutive samples looked at for that
+DEAD_HOP_BLOCKS: int = 32       # how many such runs, spread over the channel
 
 
 class ChannelKind(Enum):
@@ -44,6 +47,15 @@ class ChannelInfo:
     dead_reason: str | None = None  # e.g. "no signal: max|x|=9.16e-04 <= 8x quantisation step 3.05e-04"
     acquisition_bandwidth: AcquisitionBandwidth = field(default_factory=AcquisitionBandwidth)
     # File declaration only. Session-owned user corrections never overwrite this header evidence.
+    is_quiet: bool = False          # beside is_dead, also a HINT set at load: live, but never more
+                                    # than a few digitiser steps from zero (detect_quiet()). The app
+                                    # picks another live current channel over it (quiet_last()).
+
+
+def quiet_last(channels) -> list[ChannelInfo]:
+    """``channels`` with the quiet ones moved behind the others, each group in its own order:
+    the order in which the app looks for a channel to pick for the user."""
+    return sorted(channels, key=lambda info: info.is_quiet)
 
 
 @dataclass(frozen=True)
@@ -293,11 +305,42 @@ def nonfinite_issue(channel_index: int, name: str, count: int, first: int, n: in
             f"bin.")
 
 
+def _hops_like_noise(x: np.ndarray, shares: np.ndarray) -> bool:
+    """True when consecutive samples of ``x`` change value about as often as noise would.
+
+    Quantisation noise hops between neighbouring codes from one sample to the next, so the gap
+    between two values is the ADC step.  A command-voltage staircase, a polarity flip or a
+    noise-free current HOLDS each of its few levels, and then that gap is the signal itself.
+    The yardstick is the share of neighbours that would differ if the same values, as often as
+    they occur (``shares``), came in random order.  Runs of consecutive samples are read, not
+    the strided probe: far apart, two samples of a repeating protocol look like noise.
+    """
+    expected = 1.0 - float(np.sum(shares * shares))
+    stride = max(DEAD_HOP_BLOCK, len(x) // DEAD_HOP_BLOCKS)
+    changed = pairs = 0
+    for start in range(0, len(x), stride):
+        block = np.asarray(x[start:start + DEAD_HOP_BLOCK])
+        changed += int(np.count_nonzero(block[1:] != block[:-1]))
+        pairs += block.size - 1
+    return changed >= DEAD_HOP_SHARE * expected * pairs
+
+
 def detect_dead(x: np.ndarray,
                 n_probe: int = DEAD_PROBE_SAMPLES,
-                lsb_tol: float = DEAD_LSB_TOL) -> tuple[bool, str | None]:
+                lsb_tol: float = DEAD_LSB_TOL,
+                *, known_step: float | None = None) -> tuple[bool, str | None]:
     """Return (is_dead, reason). A channel is dead if its entire excursion from zero lies within a
     few quantisation steps — i.e. it carries no signal, only ADC noise.
+
+    The step is judged from the values: it is the smallest gap between two of them, and that counts
+    as a quantisation step only where the samples hop on it as noise does. A channel that HOLDS a
+    few exact levels (an I-V staircase, an idealised trace) is a signal.
+
+    ``known_step`` is the size of one stored count in the channel's unit, where the reader knows
+    it. An excursion within the tolerance of it condemns the channel with nothing else asked of
+    the samples, however slowly the noise moves. It is a second reason to condemn and never takes
+    the place of the first: a converter's codes can lie several stored counts apart (left-justified
+    in a wider word), and then its step shows only in the values.
 
     *** READ THIS. THE BRIEF IS WRONG ON THIS POINT AND SO IS THE OBVIOUS IMPLEMENTATION. ***
     The brief states ABF IN13 is "ALL ZEROS". [VERIFIED] IT IS NOT. Over the whole -700 mV file,
@@ -318,7 +361,7 @@ def detect_dead(x: np.ndarray,
     """
     step = max(1, len(x) // n_probe)
     s = np.asarray(x[::step], dtype=np.float64)
-    u = np.unique(s)
+    u, counts = np.unique(s, return_counts=True)
     if u.size == 1:
         if float(u[0]) == 0.0:
             return True, f"constant 0.0 (sampled {s.size})"
@@ -329,7 +372,36 @@ def detect_dead(x: np.ndarray,
         return False, None
     lsb = float(d.min())
     mx = float(np.max(np.abs(s)))
-    if mx <= lsb_tol * lsb:
-        return True, (f"no signal: max|x|={mx:.3g} <= {lsb_tol:g}x quantisation step "
-                      f"{lsb:.3g} (sampled {s.size})")
-    return False, None
+    if known_step is not None and mx <= lsb_tol * known_step:
+        lsb = float(known_step)
+    elif not (mx <= lsb_tol * lsb and _hops_like_noise(x, counts / s.size)):
+        return False, None
+    return True, (f"no signal: max|x|={mx:.3g} <= {lsb_tol:g}x quantisation step "
+                  f"{lsb:.3g} (sampled {s.size})")
+
+
+def detect_quiet(x: np.ndarray,
+                 n_probe: int = DEAD_PROBE_SAMPLES,
+                 lsb_tol: float = DEAD_LSB_TOL,
+                 *, known_step: float | None = None) -> bool:
+    """True when ``x`` never goes more than ``lsb_tol`` digitiser steps from zero. The step is the
+    smallest gap between two values, or ``known_step`` (one stored count) where that is larger or
+    there is no gap to read.
+
+    Asked of a channel :func:`detect_dead` leaves live. That happens to samples that hold their
+    values: a few exact levels (an idealised trace), or the noise of an unused input behind a
+    low-pass, which stays on one value for many samples. Where no stored count is small enough to
+    condemn it, the two cannot be told apart, so neither is condemned; the app picks another live
+    channel over it (:func:`quiet_last`).
+    """
+    s = np.asarray(x[::max(1, len(x) // n_probe)], dtype=np.float64)
+    if s.size == 0:
+        return False
+    d = np.diff(np.unique(s))
+    d = d[d > 0]
+    steps = [float(d.min())] if d.size else []
+    if known_step is not None:
+        steps.append(float(known_step))
+    if not steps:
+        return False
+    return bool(np.max(np.abs(s)) <= lsb_tol * max(steps))

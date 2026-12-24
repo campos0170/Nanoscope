@@ -13,6 +13,7 @@ from __future__ import annotations
 # Imports copied from main_window.py; the unused ones are pruned.
 from collections.abc import Mapping
 from pathlib import Path
+import re
 
 from PySide6 import QtCore, QtWidgets
 
@@ -27,7 +28,7 @@ from ..core.analysis_workspace import (
     VOLTAGE_DEPENDENCE_ARTIFACT_ID,
     capture_analysis_workspace,
 )
-from ..core.types import ChannelKind
+from ..core.types import ChannelKind, quiet_last
 from .analysis_explorer import (
     AnalysisExplorer,
     PAGE_DISTRIBUTIONS,
@@ -202,6 +203,16 @@ class _FiguresMixin:
                 entry.page.release_processed_traces(doc_id)
                 entry.page.recording_closed(doc_id)
 
+    def _name_figure_units(self, doc_id: str, _channel: int) -> None:
+        """A unit set or corrected in Calibration names the rows an open Distributions figure
+        already holds, drawn again or not (:meth:`PlotsWindow.name_units_of`)."""
+        owner = self._figure_workspace
+        if owner is None:
+            return
+        for entry in tuple(owner._entries.values()):
+            if entry.record.spec.kind == PAGE_DISTRIBUTIONS and entry.page is not None:
+                entry.page.name_units_of(doc_id)
+
     def _offer_reopened_recording(self, doc_id: str) -> None:
         """A recording that opens is offered again by a Noise page whose Source box or
         comparison list named it as unavailable (it was closed, or the project was opened
@@ -325,7 +336,8 @@ class _FiguresMixin:
             doc_id, channel = self._current_selection
             if self._session.has_document(doc_id):
                 meta = self._session.document(doc_id).meta
-                channel = next((info.index for info in meta.channels if not info.is_dead and
+                channel = next((info.index for info in quiet_last(meta.channels)
+                                if not info.is_dead and
                                 effective_kind(self._session, doc_id, info.index) is ChannelKind.CURRENT), channel)
                 return {"follow": False, "source": _stable_source(self, doc_id, channel)}
         return {"follow": False, "source": None}
@@ -348,6 +360,7 @@ class _FiguresMixin:
         if kind == PAGE_DISTRIBUTIONS:
             page.set_active_detection(self.active_detection_key())
             page.set_data(self._plots_sources() if sources is None else sources, catalog_only=True)
+            page.prompt_for_waiting_sources()
         elif kind in (PAGE_DISTRIBUTION_SUMMARIES, PAGE_COMPARISON_FIGURES):
             page.set_sources(self._plots_sources(), analyze=False)
         elif kind in (PAGE_EVENT_WAVEFORMS, PAGE_NOISE) and compute:
@@ -516,6 +529,8 @@ class _FiguresMixin:
             return
         owner.mark_current(figure_id)
         owner.checkpoint(figure_id, changed=True)
+        if self._analysis_explorer is not None:
+            self._analysis_explorer.clear_figure_refusal(figure_id)
 
     def _refresh_figure(self, figure_id):
         owner = self._figure_workspace
@@ -766,6 +781,8 @@ class _FiguresMixin:
         page.set_report(report, subtitle=str(report.meta.get("recording") or "(unnamed)"))
         owner.mark_current(figure_id)
         owner.checkpoint(figure_id, changed=True)
+        if self._analysis_explorer is not None:
+            self._analysis_explorer.clear_figure_refusal(figure_id)
         self._sync_subpop_window()
 
     def _show_saved_figure(self, key):
@@ -1065,6 +1082,10 @@ class _FiguresMixin:
         if entries:
             current = self._figure_library.current_id() if self._figure_library is not None else None
             self._show_saved_figure(current if current in {e.artifact_id for e in entries} else entries[0].artifact_id)
+        else:
+            explorer.show_note("No figure is saved in this project yet. With a figure open, use "
+                               "Export ▾ ▸ Snapshot to Figures…; it is then listed under Snapshots "
+                               "in the Figures list.")
         explorer.show()
         explorer.raise_()
         explorer.activateWindow()
@@ -1296,6 +1317,7 @@ class _FiguresMixin:
                                 include_residual: bool = False):
         from .export_paths import ask_export_path
         from .figure_bundle import write_figure_bundle
+        from .plot_export import _format_path
         from ..core.atomic_write import take_identity_notes
         parent = self._analysis_explorer or self
         try:
@@ -1305,12 +1327,19 @@ class _FiguresMixin:
                 if selected is None:
                     return None
                 _name, include_residual = selected
+                record = self._figure_workspace.get(page_id) if self._figure_workspace is not None else None
+                stem = page_id
+                if record is not None:
+                    # A name's " · " and " / " read as " - " in a file name, not " _ ".
+                    name = re.sub(r"\s*[·/]\s*", " - ", record.spec.name)
+                    stem = re.sub(r"[^\w .-]", "_", name)[:100].strip(" .") or page_id
                 path = ask_export_path(
-                    parent, title="Save figure bundle", suggestion=f"{page_id}_figure.zip",
+                    parent, title="Save figure bundle", suggestion=f"{stem}_figure.zip",
                     filters="Figure bundle (*.zip)",
-                    outputs=lambda chosen: [chosen if chosen.suffix else chosen.with_suffix(".zip")])
+                    outputs=lambda chosen: [_format_path(chosen, ".zip")])
                 if path is None:
                     return None
+                path = _format_path(path, ".zip")
             self._check_figure_capture_identity(page_id, identity)
             out = Path(path)
             if not out.suffix:

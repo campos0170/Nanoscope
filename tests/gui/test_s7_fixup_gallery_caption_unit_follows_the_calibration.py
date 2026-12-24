@@ -107,21 +107,24 @@ def test_the_depth_caption_and_the_inspector_readout_agree_on_the_unit_after_a_g
     w._session.set_calibration(doc_id, 0, ChannelCalibration(gain=0.001, target_units="nA"),
                                write_sidecar=False)
     qtbot.wait(150)
-    assert gal._resolve_units() == "nA"
+    # The stored depths were measured in pA and a gain edit changes none of them.
+    assert gal._resolve_units() == "pA"
     cap, unit_cap, unit_insp = _units_of(gal, insp, df, row)
-    assert unit_insp == "nA", "the inspector re-resolves on its re-feed"
+    assert unit_insp == "pA"
     assert unit_cap == unit_insp, (
         f"two windows, two units for event {eid}: tile {cap!r}, inspector {unit_insp}")
     assert gal.stale_columns(), "a gain edit badges the depth on both windows (S7-POP1)"
-    assert cap.endswith("nA") and "⚠" not in cap, cap
+    assert cap.endswith("pA") and "⚠" not in cap, cap
     assert "stale" in gal.status.text(), gal.status.text()
 
-    # ...and back: the caption follows the channel, not the first unit it was fed.
-    w._session.set_calibration(doc_id, 0, ChannelCalibration(gain=1.0, target_units="pA"),
-                               write_sidecar=False)
-    qtbot.wait(150)
-    cap, unit_cap, unit_insp = _units_of(gal, insp, df, row)
-    assert unit_cap == unit_insp == "pA", (cap, unit_insp)
+    # ...and back, then a label alone, which leaves the numbers and renames them: the caption
+    # follows the channel on the gallery's refresh, not the first unit it was fed.
+    for label in ("pA", "nA"):
+        w._session.set_calibration(doc_id, 0, ChannelCalibration(gain=1.0, target_units=label),
+                                   write_sidecar=False)
+        qtbot.wait(150)
+        cap, unit_cap, unit_insp = _units_of(gal, insp, df, row)
+        assert unit_cap == unit_insp == label, (cap, unit_insp)
 
 
 def test_a_synthetic_recording_gets_no_sidecar_from_this_suite(wired, tmp_path):

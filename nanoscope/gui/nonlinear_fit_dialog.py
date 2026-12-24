@@ -12,7 +12,7 @@ import html
 import io
 import json
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -22,6 +22,34 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.atomic_write import staged_write
 from .export_paths import ask_export_path
+
+#: Screen names of the Voltage dependence page's quantities that the column catalog does not hold.
+_PAGE_NAMES = {'voltage_V': 'Applied voltage', 'absolute_voltage_V': 'Applied |voltage|',
+               'median_depth': 'Median depth', 'median_frac_depth': 'Median dI/I₀'}
+
+
+def _shown_name(key):
+    """What the app calls a plotted quantity on screen, without its unit.
+
+    The fit record keeps the column key. A column the app does not know (one of the user's own)
+    is shown as it is written.
+    """
+    from ..core.quantity_display import quantity_for
+    if key in _PAGE_NAMES:
+        return _PAGE_NAMES[key]
+    quantity = quantity_for(key) if key else None
+    return quantity.label if quantity is not None and quantity.source == 'catalog' else str(key)
+
+
+def unit_words(key, unit):
+    """``unit`` in words. A current or charge has a unit also where its recording declares none;
+    a column the catalog does not hold (one of a study's) says so in its name, as in the pickers."""
+    from ..core.quantity_display import quantity_for
+    if unit:
+        return unit
+    unknown = key == 'median_depth' or bool(key) and (
+        quantity_for(key).quantity in ('current', 'charge') or str(key).endswith(('_pA', '_pA_s')))
+    return 'units unknown' if unknown else 'unitless'
 
 
 @dataclass
@@ -46,9 +74,13 @@ class CurveDataset:
                                   self.x_unit, self.y_unit], ensure_ascii=False).encode())
         provenance = json.loads(json.dumps(self.provenance, sort_keys=True, default=lambda v: v.tolist() if hasattr(v,'tolist') else str(v)))
         digest.update(json.dumps(provenance, sort_keys=True, ensure_ascii=False).encode())
+        # The fit record is applied, saved, restored and exported as strict JSON, which has no
+        # infinity (a detection with no upward events has an infinite polarity ratio). Such a
+        # number is written the way a project writes one; the digest above reads the source as is.
+        from ..analysis.scoring import _json_safe
         return dict(key=self.key, label=self.label, x_name=self.x_name, y_name=self.y_name,
                     x_unit=self.x_unit, y_unit=self.y_unit, input_digest=digest.hexdigest(),
-                    provenance=provenance, n_input=len(self.x))
+                    provenance=_json_safe(provenance), n_input=len(self.x))
 
 
 class _FitWorker(QtCore.QObject):
@@ -94,8 +126,14 @@ def parameter_units(model, names, x_unit, y_unit):
         elif name=='slope':unit=f'{y}/{x}' if model=='linear' else x
         else:unit='unitless'
         if model=='power_law' and name=='amplitude':unit=f'{y}/({x}^exponent)'
-        units[name]=unit
+        units[name]='units unknown' if 'units unknown' in unit else unit
     return units
+
+
+def _source_parameter_units(result, source):
+    """:func:`parameter_units` of a fitted ``result`` for the data its ``source`` record names."""
+    x,y=(unit_words(source.get(f'{axis}_name'),source.get(f'{axis}_unit')) for axis in 'xy')
+    return parameter_units(result.get('config',{}).get('model'),result.get('parameters',{}),x,y)
 
 
 def result_summary(state):
@@ -106,8 +144,8 @@ def result_summary(state):
     params = ', '.join(f'{k}={float(v):.5g} {state.get("parameter_units",{}).get(k,"")}'.rstrip() for k, v in result.get('parameters', {}).items())
     ci = result.get('parameter_ci', {})
     lines = [f"Nonlinear fit: {config.get('model', 'model')} / {source.get('label', '')}",
-             f"{source.get('y_name','y')} [{source.get('y_unit') or 'unitless'}] vs "
-             f"{source.get('x_name','x')} [{source.get('x_unit') or 'unitless'}] — storage units",
+             f"{_shown_name(source.get('y_name','y'))} [{unit_words(source.get('y_name'),source.get('y_unit'))}] vs "
+             f"{_shown_name(source.get('x_name','x'))} [{unit_words(source.get('x_name'),source.get('x_unit'))}] — storage units",
              params, f"Raw-response residuals; weighting={config.get('weighting','uniform')}; "
              f"loss={config.get('loss','linear')}",
              'Metrics: ' + ', '.join(f'{k}={v:.5g}' if isinstance(v, (float,int)) else f'{k}={v}'
@@ -118,6 +156,27 @@ def result_summary(state):
     if result.get('message'):lines.append('Solver: '+str(result['message']))
     lines.extend(str(w) for w in result.get('warnings', ()))
     return '\n'.join(lines)
+
+
+def with_result_summary(details, state):
+    """``details`` stating the applied fit once, in the words used now.
+
+    A saved page brings its fit's summary with it, worded by whichever build saved it, so the
+    block is found by its first line and rewritten where it stands (notes added under it stay).
+    A page without one gets it at the end.
+    """
+    summary = result_summary(state)
+    lines = details.split('\n')
+    start = next((i for i, line in enumerate(lines) if line.startswith('Nonlinear fit:')), None)
+    if start is None:
+        return details + '\n\n' + summary
+    stop = start
+    for line in summary.split('\n'):
+        # A blank line the summary does not have belongs to what follows the block.
+        if stop >= len(lines) or (line and not lines[stop]):
+            break
+        stop += 1
+    return '\n'.join([*lines[:start], summary, *lines[stop:]])
 
 
 def result_rows(state):
@@ -358,15 +417,15 @@ class NonlinearFitDialog(QtWidgets.QDialog):
         self.draft_preview.plot(x[included],y[included],pen=None,symbol='o',symbolSize=6,symbolBrush='#0072b2')
         if excluded.any():
             self.draft_preview.plot(x[excluded],y[excluded],pen=None,symbol='o',symbolSize=5,symbolBrush='#999999',symbolPen=None)
-        self.draft_preview.setLabel('bottom',data.x_name,units=data.x_unit or None)
-        self.draft_preview.setLabel('left',data.y_name,units=data.y_unit or None)
+        self.draft_preview.setLabel('bottom',_shown_name(data.x_name),units=data.x_unit or None)
+        self.draft_preview.setLabel('left',_shown_name(data.y_name),units=data.y_unit or None)
         self.draft_preview.setTitle(data.label)
         self.draft_summary.setText(problem+f'Blue: {included.sum()} observations in range. Gray: {excluded.sum()} outside range. '
                                    f'{(~finite).sum()} non-finite observations omitted. Model and uncertainty-column validity are checked when you Fit.')
     def _source_changed(self,*_):
         d=self.dataset();self.weighting.clear();self.weighting.addItem('Uniform',None)
-        for name in d.sigma_columns:self.weighting.addItem(f'σ from {name}',name)
-        self.units.setText(f'X: {d.x_name} [{d.x_unit or "unitless"}]; Y: {d.y_name} [{d.y_unit or "unitless"}]. Values and parameter units follow these storage units.')
+        for name in d.sigma_columns:self.weighting.addItem(f'σ from {_shown_name(name)}',name)
+        self.units.setText(f'X: {_shown_name(d.x_name)} [{unit_words(d.x_name,d.x_unit)}]; Y: {_shown_name(d.y_name)} [{unit_words(d.y_name,d.y_unit)}]. Values and parameter units follow these storage units.')
         self.reset_parameters()
         self._draw_draft_observations()
     def reset_parameters(self,config=None):
@@ -384,7 +443,7 @@ class NonlinearFitDialog(QtWidgets.QDialog):
                 lo,hi=config.get('bounds',{}).get(name,bounds.get(name,(-np.inf,np.inf)))
                 lo = -np.inf if lo is None else lo
                 hi = np.inf if hi is None else hi
-                units=parameter_units(model.id,names,d.x_unit,d.y_unit)
+                units=parameter_units(model.id,names,unit_words(d.x_name,d.x_unit),unit_words(d.y_name,d.y_unit))
                 values=[name,config.get('fixed',{}).get(name,config.get('initial',{}).get(name,guess.get(name,1.))),lo,hi]
                 for col,value in enumerate(values):
                     item=QtWidgets.QTableWidgetItem(repr(float(value)) if isinstance(value,(float,np.floating)) else str(value));self.parameters.setItem(row,col,item)
@@ -482,8 +541,7 @@ class NonlinearFitDialog(QtWidgets.QDialog):
         if self._worker:self._worker._cancel_event.set();self.status.setText('Cancelling…')
     def _computed(self,result):
         self._result=dict(schema_version=1,source=self._fitting_source,result=result,
-            parameter_units=parameter_units(result['config']['model'],result['parameters'],
-                                             self._fitting_source['x_unit'],self._fitting_source['y_unit']))
+            parameter_units=_source_parameter_units(result,self._fitting_source))
         self._draft_dirty=False
         self._show_result();self.apply_button.setEnabled(bool(result.get('success',True)));self.export_button.setEnabled(True)
         self.status.setText('Fit completed. Review residuals and warnings, then Apply to figure.' if result.get('success') else 'Fit did not converge. Review the reported warnings and revise the model or starting values.')
@@ -501,10 +559,11 @@ class NonlinearFitDialog(QtWidgets.QDialog):
             if r.get(lo) and r.get(hi):
                 a=self.preview.plot(r['x_curve'],r[lo],pen=None);b=self.preview.plot(r['x_curve'],r[hi],pen=None)
                 self.preview.addItem(pg.FillBetweenItem(a,b,brush=pg.mkBrush(color)))
-        self.preview.setLabel('bottom',src['x_name'],units=src.get('x_unit') or None);self.preview.setLabel('left',src['y_name'],units=src.get('y_unit') or None)
-        self.residual.setLabel('bottom',src['x_name'],units=src.get('x_unit') or None)
+        x_title,y_title=_shown_name(src['x_name']),_shown_name(src['y_name'])
+        self.preview.setLabel('bottom',x_title,units=src.get('x_unit') or None);self.preview.setLabel('left',y_title,units=src.get('y_unit') or None)
+        self.residual.setLabel('bottom',x_title,units=src.get('x_unit') or None)
         self.residual.setLabel('left','Residual',units=src.get('y_unit') or None)
-        self.residual.getAxis('left').setToolTip(f'{src["y_name"]}: observed minus fitted response, in {src.get("y_unit") or "unitless"} storage units.')
+        self.residual.getAxis('left').setToolTip(f'{y_title}: observed minus fitted response, in {unit_words(src["y_name"],src.get("y_unit"))} storage units.')
         self.residual.plot(r.get('x',[]),r.get('residuals',[]),pen=None,symbol='o',symbolSize=5,symbolBrush='#0072b2')
         self.residual.addItem(pg.InfiniteLine(pos=0,angle=0,pen=pg.mkPen('#888888')))
         self.results.setPlainText(result_summary(state))
@@ -513,7 +572,7 @@ class NonlinearFitDialog(QtWidgets.QDialog):
         self._sync_result_identity()
     def _show_estimates(self):
         state=self._result;result=state['result'];config=result.get('config',{});params=result.get('parameters',{})
-        units=parameter_units(config['model'],params,state['source'].get('x_unit',''),state['source'].get('y_unit',''))
+        units=_source_parameter_units(result,state['source'])
         units.update(state.get('parameter_units',{}));intervals=result.get('parameter_ci',{})
         confidence=100*float(config.get('confidence',.95))
         self.estimates.setHorizontalHeaderLabels(['Parameter','Estimate','Unit',f'{confidence:g}% interval','Status'])
@@ -642,20 +701,37 @@ class NonlinearFitController(QtCore.QObject):
     def _dialog_finished(self,*_):
         dialog=self.dialog;self.dialog=None
         if dialog:dialog.deleteLater()
-    def _matches(self,state):
+    def _current(self,state):
+        """``state`` as it reads over the data plotted now, or None when those are other data.
+
+        A column's unit follows its recording, so it can be set or corrected after the fit
+        while every fitted number stays. A record that differs from the plotted data in its
+        units only is the same fit: it takes the units the data now have."""
         source=state.get('source',{})
         for data in self.provider():
-            if data.source()['input_digest']!=source.get('input_digest'):continue
+            now=data.source()
+            if now['input_digest']!=source.get('input_digest'):
+                then=replace(data,x_unit=source.get('x_unit',''),y_unit=source.get('y_unit',''))
+                if then.source()['input_digest']!=source.get('input_digest'):continue
             sigma=source.get('sigma_column')
             if sigma:
-                if sigma not in data.sigma_columns:return False
+                if sigma not in data.sigma_columns:return None
                 digest=hashlib.sha256(np.asarray(data.sigma_columns[sigma],dtype=float).tobytes()).hexdigest()
-                if digest!=source.get('sigma_digest'):return False
-            return True
-        return False
+                if digest!=source.get('sigma_digest'):return None
+            if (source.get('x_unit'),source.get('y_unit'))==(now['x_unit'],now['y_unit']):
+                return state
+            named=copy.deepcopy(state)
+            named['source'].update(x_unit=now['x_unit'],y_unit=now['y_unit'],
+                                   input_digest=now['input_digest'])
+            if named.get('parameter_units'):
+                named['parameter_units']=_source_parameter_units(named['result'],named['source'])
+            return named
+        return None
+    def _matches(self,state):
+        return self._current(state) is not None
     def install(self,state):
-        candidate=validate_fit_state(state)
-        if not self._matches(candidate):
+        candidate=self._current(validate_fit_state(state))
+        if candidate is None:
             if self.dialog:self.dialog.status.setText('Source or plotted coordinates changed. Close this dialog and fit the current figure.');self.dialog.apply_button.setEnabled(False)
             return False
         candidate['surface']=self.surface
@@ -669,6 +745,10 @@ class NonlinearFitController(QtCore.QObject):
     def snapshot(self):return copy.deepcopy(self.state)
     def restore(self,state):
         self._replace_state(validate_fit_state(state) if state is not None else None)
+    def name_units_now(self):
+        """Give a restored fit the units its data have now, and return the record."""
+        if self.state:self.state=self._current(self.state) or self.state
+        return self.snapshot()
     def clear_graphics(self):
         for item in self.items:
             try:self.plot.removeItem(item)
@@ -680,9 +760,10 @@ class NonlinearFitController(QtCore.QObject):
             self.label=None
     def redraw(self,validate=True):
         state=self.state
-        if state and validate and not self._matches(state):
-            state=None
-            self.page.statusBar().showMessage('Nonlinear fit cleared because the plotted source or coordinates changed.',10000)
+        if state and validate:
+            state=self._current(state)
+            if state is None:
+                self.page.statusBar().showMessage('Nonlinear fit cleared because the plotted source or coordinates changed.',10000)
         self._replace_state(state)
     def _replace_state(self,state):
         """Stage graphics before replacing the last valid record and its overlay.

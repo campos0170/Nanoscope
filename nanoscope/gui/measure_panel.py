@@ -254,7 +254,7 @@ from ..core.document import Document
 from ..core.segment import persistent_key
 from ..core.session import Session
 from ..core.sources import DETECTION_MODULE_IDS
-from ..core.types import ChannelKind
+from ..core.types import ChannelKind, quiet_last
 from .busy_cursor import begin_wait_cursor, end_wait_cursor
 from .export_paths import ask_export_path
 from .hand_row_preview import HandRowPreview
@@ -3008,7 +3008,8 @@ class MeasurePanel(QtWidgets.QWidget):
 
     def _channel_for_row(self, doc: Document, row: dict[str, Any]) -> int:
         """The channel a row was measured on: its recorded INDEX when usable, else the
-        channel of that name, else the document's first live current channel."""
+        channel of that name, else the document's first live current channel (a quiet one
+        only if there is no other)."""
         raw = row.get("channel_index")
         idx = UNKNOWN_CHANNEL_INDEX if raw is None or pd.isna(raw) else int(raw)
         if 0 <= idx < len(doc.meta.channels):
@@ -3017,7 +3018,7 @@ class MeasurePanel(QtWidgets.QWidget):
         for info in doc.meta.channels:
             if info.name == name:
                 return info.index
-        for info in doc.meta.channels:
+        for info in quiet_last(doc.meta.channels):
             if info.kind is ChannelKind.CURRENT and not info.is_dead:
                 return info.index
         return 0

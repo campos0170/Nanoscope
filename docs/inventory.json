@@ -13,7 +13,7 @@
       "A segment is not a file. It lives only in this session, so closing it (or its parent) without saving a project destroys it and everything detected on it — there is nothing on disk to reopen.",
       "File > Create segment from selection…, View > Centre selection in view and the merge-in-selection command all need the Measure region: turn on Analysis > Measure event (Ctrl+M's companion) and DRAG a region on the trace, or they stay greyed.",
       "Ctrl+M (Add measurement to list) stays enabled even with no region drawn — press it and the status bar names what is actually missing rather than leaving you with a dead key.",
-      "Analysis > Batch detect with \"Re-run all\" wipes existing curation on every recording it re-detects. \"Only missing\" (the default) is the safe answer. The batch runs the detector selected in the Detection panel (Schmitt or CUSUM) and re-detects only that detector's tables; the other detector's tables and curation are left alone. Edit ▸ Undo on each recording (\"Undo Re-run detection\") brings back the table a re-run replaced, with its curation.",
+      "Analysis > Batch detect with \"Re-run all\" wipes existing curation on every recording it re-detects. \"Only missing\" (the default) is the safe answer. The batch runs the detector selected on the Detect tab (Schmitt or CUSUM) and re-detects only that detector's tables; the other detector's tables and curation are left alone. Edit ▸ Undo on each recording (\"Undo Re-run detection\") brings back the table a re-run replaced, with its curation.",
       "Substate fitting runs in the background from frozen inputs. Selecting another source does not erase a completed per-source fit; fits are saved in projects. A completed background result is discarded if its source, calibration, event frame or recorded analysis context changed. Cancel preserves the previous valid fit.",
       "Generate Report figures… creates the standard report set from the selected detection, not the styled Explorer canvas. Export current figure exports that canvas; Save figure bundle preserves the image with plotted data, configuration and provenance. Read export success/failure messages before relying on a same-named file.",
       "Calibration warnings must be reviewed, but gain=1 alone does not establish physical validity. Check source units, acquisition gain, offset and reference provenance. Fractional ΔI/I₀ is not a universal workaround: offsets, ambiguous open-pore levels and incompatible references can invalidate its interpretation too.",
@@ -263,7 +263,7 @@
         "kind": "menu-action",
         "group": "Analysis > Detect",
         "what_it_does": "Run the selected detector (Schmitt or CUSUM) with its current parameters on every open recording that has a current channel and a known sample rate, in the background. Detect the whole -1000..-200 mV series in one pass, then plot the voltage dependence. (ML detection is not offered here — it is too slow to batch over many full recordings.) (Verbatim tooltip.)",
-        "notes": "DISABLED until at least one open recording has both a current channel and a known sample rate; re-checked every time you open the Analysis menu. Runs the detector selected in the Detection panel, Schmitt or CUSUM, whatever table is on screen; ML is not offered. REFUSED in the status bar, before any question is asked, in three cases: under an open-pore reference you supplied (\"Batch detect refused: this open-pore reference belongs to the selected recording and channel. Run Detect there, or explicitly choose Automatic reference.\"); while any analysis is running, another batch included (during a batch: \"A batch detection is already running. This app runs one analysis job at a time, so the request for a batch detection was refused; nothing was started. Use Cancel in the window running that job, or wait for it to finish.\"); and when the maximum dwell is on and does not exceed the minimum dwell (\"Batch detect refused — maximum dwell (0.5 ms) must exceed minimum dwell (1 ms). Increase the maximum or set it to 0 (off).\"). If some recordings already have a detection of that detector it says \"N of M recording(s) already have a Schmitt detection.\" (or \"… a CUSUM detection.\") and asks \"Re-run all of them, or only the ones that are missing one?\" with \"Only missing\" (default), \"Re-run all\" and \"Cancel\" — \"Re-run all\" discards existing curation on those recordings; Edit ▸ Undo on each recording (\"Undo Re-run detection\") brings the replaced table back with its curation, hand rejections made just before the batch included. A recording that has only the other detector's table counts as missing, and that table and its curation are left alone. After the batch each recording it detected shows the table the batch made, with the detector box on that detector, as after a single Detect there (on the recording on screen a Manual table you chose, or a Reconciled table built from that detector's table, stays). Progress and Cancel appear in the status bar; when it finishes the status bar reports how many recordings and events were installed, how many were dropped because their recording was closed mid-run, how many were skipped for lack of a current channel/rate, and any failures. With CUSUM the texts name it: \"Batch detecting N recording(s) with CUSUM…\", \"Batch detect (CUSUM): N recording(s), E event(s).\" and \"Batch detect (CUSUM): nothing to do — every recording already has a CUSUM detection.\"; the Schmitt texts do not name the detector (\"Batch detect: N recording(s), E event(s).\"). After a CUSUM batch the summary also says how many recordings raised the opposite-direction advisory, when any did: \"K recording(s) raised the opposite-direction advisory.\""
+        "notes": "DISABLED until at least one open recording has both a current channel and a known sample rate; re-checked every time you open the Analysis menu. Runs the detector selected on the Detect tab, Schmitt or CUSUM, whatever table is on screen; ML is not offered. REFUSED in the status bar, before any question is asked, in three cases: under an open-pore reference you supplied (\"Batch detect refused: this open-pore reference belongs to the selected recording and channel. Run Detect there, or explicitly choose Automatic reference.\"); while any analysis is running, another batch included (during a batch: \"A batch detection is already running. This app runs one analysis job at a time, so the request for a batch detection was refused; nothing was started. Use Cancel in the window running that job, or wait for it to finish.\"); and when the maximum dwell is on and does not exceed the minimum dwell (\"Batch detect refused — maximum dwell (0.5 ms) must exceed minimum dwell (1 ms). Increase the maximum or set it to 0 (off).\"). If some recordings already have a detection of that detector it says \"N of M recording(s) already have a Schmitt detection.\" (or \"… a CUSUM detection.\") and asks \"Re-run all of them, or only the ones that are missing one?\" with \"Only missing\" (default), \"Re-run all\" and \"Cancel\" — \"Re-run all\" discards existing curation on those recordings; Edit ▸ Undo on each recording (\"Undo Re-run detection\") brings the replaced table back with its curation, hand rejections made just before the batch included. A recording that has only the other detector's table counts as missing, and that table and its curation are left alone. After the batch each recording it detected shows the table the batch made, with the detector box on that detector, as after a single Detect there (on the recording on screen a Manual table you chose, or a Reconciled table built from that detector's table, stays). Progress and Cancel appear in the status bar; when it finishes the status bar reports how many recordings and events were installed, how many were dropped because their recording was closed mid-run, how many were skipped for lack of a current channel/rate, and any failures. With CUSUM the texts name it: \"Batch detecting N recording(s) with CUSUM…\", \"Batch detect (CUSUM): N recording(s), E event(s).\" and \"Batch detect (CUSUM): nothing to do — every recording already has a CUSUM detection.\"; the Schmitt texts do not name the detector (\"Batch detect: N recording(s), E event(s).\"). After a CUSUM batch the summary also says how many recordings raised the opposite-direction advisory, when any did: \"K recording(s) raised the opposite-direction advisory.\""
       },
       {
         "label": "Load ML model…",
@@ -313,7 +313,7 @@
         "label": "Compare baseline estimators…",
         "kind": "menu-action",
         "group": "Analysis > Curate",
-        "what_it_does": "Show what re-measuring this detection against the configured open-pore estimator would change: old vs new depth per event, the ratio distribution, and how many events have a stamped baseline that moves more than 10 pA. Nothing is re-measured until you say so. (Verbatim tooltip.)",
+        "what_it_does": "Show what re-measuring this detection against the configured open-pore estimator would change: old vs new depth per event, the ratio distribution, and how many events have a stamped baseline that moves more than 10 in the channel's own unit (10 pA on a recording in pA). Nothing is re-measured until you say so. (Verbatim tooltip.)",
         "notes": "DISABLED until the selected recording has a detection. Purely a report — opening it changes nothing. The outcome (or the reason it refused) is posted to the status bar by the Analysis panel; the same command is behind the stale-baseline banner's own button."
       },
       {
@@ -405,8 +405,8 @@
         "label": "Export sub-state levels…",
         "kind": "menu-action",
         "group": "Analysis > Export",
-        "what_it_does": "Export the fitted sub-state levels (one row per event level, plus a provenance sidecar naming the CUSUM parameters). Enabled once a level fit has been run. (Verbatim tooltip.)",
-        "notes": "Enabled when the selected source has a valid stored substate fit, including a fit restored from a project. Switching sources selects that source’s fit; it does not erase the previous source’s stored fit. Export includes the per-level numerical table and CUSUM provenance."
+        "what_it_does": "Export the levels found by Analysis ▸ Fit sub-state levels: one row per level of each accepted event, plus a provenance sidecar naming the CUSUM parameters. When the selected current channel has a detection, it writes that channel's levels and is greyed until they have been fitted. Selecting a current channel that has no detection leaves the command as it was, so it can still write another channel's levels. (Verbatim tooltip.)",
+        "notes": "Enabled when the selected source has a valid stored substate fit, including a fit restored from a project. Switching to a source with a detection selects that source’s fit; it does not erase the previous source’s stored fit. Selecting a source with no detection leaves the command as it was. Export includes the per-level numerical table and CUSUM provenance."
       },
       {
         "label": "Export density figure…",
@@ -449,7 +449,7 @@
         "label": "progress bar",
         "kind": "list",
         "group": "Status bar (right, permanent)",
-        "what_it_does": "Shows how far a background job has got, with a label saying what it is: \"Opening <file>…\", \"Analysing (<module>)…\" or \"Batch detecting N recording(s)…\" (\"Batch detecting N recording(s) with CUSUM…\" when the batch runs CUSUM).",
+        "what_it_does": "Shows how far a background job has got, with a label saying what it is: \"Opening <file>…\", \"Analysing (Schmitt)…\", \"Suggesting settings…\" and the like, or \"Batch detecting N recording(s)…\" (\"Batch detecting N recording(s) with CUSUM…\" when the batch runs CUSUM).",
         "notes": "Hidden whenever no job is running. Max width 240 px."
       },
       {
@@ -575,7 +575,7 @@
         "label": "Only missing",
         "kind": "button",
         "group": "\"Batch detect\" conflict dialog (raised by Analysis ▸ Batch detect (all open recordings)…)",
-        "what_it_does": "When some open recordings already have a detection of the detector selected in the Detection panel (Schmitt or CUSUM), this runs detection only on the ones that do not, leaving existing tables (and their curation) untouched. A recording that has only the other detector's table counts as missing; that table is left alone too. This is the pre-selected default button.",
+        "what_it_does": "When some open recordings already have a detection of the detector selected on the Detect tab (Schmitt or CUSUM), this runs detection only on the ones that do not, leaving existing tables (and their curation) untouched. A recording that has only the other detector's table counts as missing; that table is left alone too. This is the pre-selected default button.",
         "from_crosscheck": true
       },
       {
@@ -1508,7 +1508,7 @@
         "kind": "button",
         "group": "Preprocess workspace ▸ status row",
         "what_it_does": "Analysis ▸ Run detection with the form's chain (asks first when the table on screen carries hand curation). Enabled exactly when that action is.",
-        "notes": "objectName signalConditioningRun. Reads \"Run detection… ●\" (tooltip starting \"The form differs from the table on screen; Run detection runs it.\") while the form differs from the run of the Schmitt or CUSUM table on screen, the same verdict as Detect ●. Ctrl/⌘+Return or Ctrl/⌘+keypad Enter anywhere in this window presses the Detection panel's Detect, except in the list of spectral lines, which keeps its own keys."
+        "notes": "objectName signalConditioningRun. Reads \"Run detection… ●\" (tooltip starting \"The form differs from the table on screen; Run detection runs it.\") while the form differs from the run of the Schmitt or CUSUM table on screen, the same verdict as Detect ●. Ctrl/⌘+Return or Ctrl/⌘+keypad Enter anywhere in this window presses the Detect tab's Detect, except in the list of spectral lines, which keeps its own keys."
       },
       {
         "label": "Active execution order: raw calibrated signal (no stages enabled)",
@@ -1800,7 +1800,7 @@
         "kind": "checkbox",
         "group": "Preprocess ▸ Signal chain",
         "what_it_does": "Overlays the candidate-localization signal — every enabled stage, then low-pass — on the main trace. With high-pass on, classical detector event-table amplitudes use a companion branch with high-pass omitted.",
-        "notes": "Manual measurement of Processed signal follows this orange trace, including high-pass. The toggle is disabled until at least one stage is enabled and clears when every stage is off or the selected recording/channel changes."
+        "notes": "The toggle is disabled until at least one stage is enabled and clears when every stage is off or the selected recording/channel changes."
       },
       {
         "label": "processed-trace preview unavailable: …",
@@ -1838,7 +1838,7 @@
         "notes": "objectName chainProtocolNote. The protocol combo itself is in the Preprocess workspace."
       },
       {
-        "label": "Used by Schmitt/CUSUM detection, Measure ‘Processed signal’, Export processed trace and the Noise page's Processed signal — not by the ML detector (ML tab ▸ Model preprocessing).",
+        "label": "Used by Schmitt/CUSUM detection, Export processed trace and the Noise page's Processed signal — not by the ML detector (ML tab ▸ Model preprocessing).",
         "kind": "label",
         "group": "Preprocess ▸ Signal chain",
         "what_it_does": "Grey scope line: which analyses read this chain. The same sentence heads the Preprocess workspace and the stage list's tooltip.",
@@ -1967,7 +1967,7 @@
         "label": "Out of date — measure again.",
         "kind": "label",
         "group": "Suggest settings dialog (opened by Suggest settings…)",
-        "what_it_does": "The boxed sentence above the result. When the form, the Preprocess chain, the baseline settings, the recording or its calibration change while a result is on screen, the result is dimmed and this reads \"Out of date — measure again. The form, the Preprocess chain or the recording changed after this was measured.\" and Use these values is greyed out. After Use these values it reads \"These values are in the form now. Nothing was detected: press Detect to run them.\" The same box carries a refusal or a stop sentence when one is said.",
+        "what_it_does": "The boxed sentence above the result. When the form, the Preprocess chain, the baseline settings, the recording or its calibration change while a result is on screen, the result is dimmed and this reads \"Out of date — measure again. The form, the Preprocess chain or the recording changed after this was measured.\" and Use these values is greyed out. After Use these values it reads \"These values are in the form now. Nothing was detected: press Detect to run them.\" Once Detect has run them and the table on screen matches the form it reads \"These values are in the form and the table on screen was detected with them.\" The same box carries a refusal or a stop sentence when one is said.",
         "notes": "A change that leaves every measured input as it was (a box set to the value it already holds) does not make a result out of date, and neither does writing the suggestion itself; changing the form again afterwards does. A result that lands after the form moved is out of date on arrival. If the form comes back to what the result was measured for (Edit ▸ Undo of Use these values, or an edit put back), the result is current again. Copy summary still works on an out-of-date result and puts \"Out of date — measure again.\" over the summary."
       },
       {
@@ -2564,56 +2564,56 @@
       {
         "label": "Controls",
         "kind": "control",
-        "group": "Detection panel",
+        "group": "Detect tab",
         "what_it_does": "Choose Essential or Advanced visibility.",
         "notes": "Visibility only; hidden controls keep their values. The first time NanoScope runs, with no saved preferences, it starts in Essential and stays there until a view is chosen; an installation used before this version with no saved choice starts in Advanced. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Event reference…",
         "kind": "control",
-        "group": "Detection panel",
+        "group": "Detect tab",
         "what_it_does": "Open the recording-specific reference controls.",
         "notes": "Does not apply a reference or rerun detection. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Detector",
         "kind": "control",
-        "group": "Detection panel",
+        "group": "Detect tab",
         "what_it_does": "Choose Schmitt trigger (hysteresis) or Sequential CUSUM.",
         "notes": "Each detector has separate stored results/settings. Selecting an existing result does not itself run detection. With Sequential CUSUM selected the Sweep threshold… and Recovery map… buttons are disabled. At the Advanced control level, where the three study buttons are visible, the grey note under the box then adds \"Sweep threshold and Recovery map work with Schmitt only. Null control runs CUSUM.\" At Essential the buttons are hidden and that line is left out. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Schmitt trigger (hysteresis)",
         "kind": "control",
-        "group": "Detection panel",
+        "group": "Detect tab",
         "what_it_does": "Locate excursions with separate enter/exit thresholds.",
         "notes": "Defaults: k_in=5, k_out=2; exit is lower than entry. Tune against noise, event duration and reference evidence. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Sequential CUSUM",
         "kind": "control",
-        "group": "Detection panel",
+        "group": "Detect tab",
         "what_it_does": "Locate excursions using a sequential cumulative-sum change detector.",
         "notes": "Defaults k=0.750 σ and h=28.00 σ·samples; not the same operation as fitting substates inside detected events. h assumes independent samples, so a low-pass filter or 1/f noise raises the noise firings. Every run records its opposite-direction count (n_opposite_events, n_opposite_isolated) beside what it found in the event direction (n_opposite_reference), and the Summary shows an advisory when the count away from detected events is at least 5 and at least 10% of that: \"N opposite-direction detection(s) against M in the event direction. CUSUM fires that often where no events are expected, so unless events really run both ways many of the shallow rows here may be noise. Raise h or k and re-run.\" When the count is at least three times M the sentence is instead \"N opposite-direction detection(s) against M in the event direction: check the polarity setting. If it is right, noise alone is firing CUSUM at these settings.\" When that rule is not met, the advisory is still raised if the count before the 2 ms rule (n_opposite_events) is at least 5 and at least half of M, which covers a very low h where the rows are too dense for anything to be away from one; the number shown is then that count. With High-pass on the far edge of each event also fires in the opposite direction, so the count is not a noise estimate; such a run gets none of those sentences and, when the count is large enough, this one: \"N opposite-direction detection(s) with High-pass on. The far edge of each event also fires in the opposite direction there, so this count is not a noise estimate; turn High-pass off to check for noise firings.\" The numbers are fixed at detection time, so later merges or hand edits do not change the sentence. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Drift (k)",
         "kind": "control",
-        "group": "Detection panel",
+        "group": "Detect tab",
         "what_it_does": "Set the CUSUM allowance in noise-sigma units.",
         "notes": "Default 0.750 σ. Changes detection when explicitly run. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Threshold (h)",
         "kind": "control",
-        "group": "Detection panel",
+        "group": "Detect tab",
         "what_it_does": "Set the CUSUM cumulative decision threshold.",
         "notes": "Default 28.00 σ·samples. Depends on sample rate and the recording, not a universal amplitude cutoff. Assumes independent samples: raise it (or k) when the run's opposite-direction advisory appears. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Advanced detection settings",
         "kind": "control",
-        "group": "Detection panel",
+        "group": "Detect tab",
         "what_it_does": "Reveal maximum dwell and detector merge gap.",
         "notes": "May require this disclosure even when Controls is Advanced. Maximum dwell is seconds; merge gap is milliseconds. Source: nanoscope/gui/panels.py."
       },
@@ -4132,8 +4132,8 @@
         "label": "◀",
         "kind": "button",
         "group": "Pager (under the grid)",
-        "what_it_does": "\"Previous page (PgUp, or ←)\" — steps back one screenful of tiles.",
-        "notes": "Greyed out on page 1. The tooltip mentions ←, but only PgUp is actually bound; the arrow keys move the tile cursor inside the page."
+        "what_it_does": "\"Previous page (PgUp)\" — steps back one screenful of tiles.",
+        "notes": "Greyed out on page 1. The arrow keys move the tile cursor inside the page; they do not turn it."
       },
       {
         "label": "(page number)",
@@ -4154,8 +4154,8 @@
         "label": "▶",
         "kind": "button",
         "group": "Pager (under the grid)",
-        "what_it_does": "\"Next page (PgDn, or →)\" — advances one screenful of tiles.",
-        "notes": "Greyed out on the last page. As with ◀, the → in the tooltip is not actually bound."
+        "what_it_does": "\"Next page (PgDn)\" — advances one screenful of tiles.",
+        "notes": "Greyed out on the last page. The arrow keys do not turn the page."
       },
       {
         "label": "▶|",
@@ -4254,7 +4254,7 @@
         "label": "← / →",
         "kind": "shortcut",
         "group": "Pager",
-        "what_it_does": "Advertised but NOT bound — a manual must not promise these. The Previous/Next page tooltips read \"Previous page (PgUp, or ←)\" and \"Next page (PgDn, or →)\", but the shortcut table in _build_ui only registers A, R, Space, PageDown, PageUp, Home and End; there is no Key_Left/Key_Right action and no keyPressEvent override. In the tile grid the arrow keys do QListView's own thing — move the focused tile within the current page (which fires eventSelected) — they do not turn the page.",
+        "what_it_does": "Not pager keys — a manual must not promise that they turn the page; the Previous/Next page tooltips name only PgUp and PgDn. In the tile grid the arrow keys do QListView's own thing — move the focused tile within the current page (which fires eventSelected) — they do not turn the page.",
         "from_crosscheck": true
       },
       {
@@ -6000,10 +6000,10 @@
   {
     "key": "noise-iv-vdep-eventplots",
     "area": "Noise spectrum, I-V, voltage dependence, event waveforms and Subpopulations",
-    "summary": "Analysis Explorer recording-level pages include Noise spectrum (Welch PSD, FFT, spectrogram and all-points histogram), I-V / conductance, Voltage dependence and Event waveforms (event-count heatmap and aligned ensemble). Noise uses a selected raw calibrated recording span by default, not the detector filter chain; its Signal choice can analyse the trace after the Detection panel's Preprocess chain instead. I-V estimates conductance from current/voltage observations; voltage dependence summarizes stored event metrics. Subpopulations is an explicit exploratory waveform-feature/clustering/mixture report, not molecular identification. Open-pore reference controls live in Preprocess and are documented here together with their detailed automatic-estimator probe controls. In the Explorer these pages use the common toolbar and right inspector: I-V has Estimator; Voltage dependence Sources/Plot/Fit; Events Sources plus the visible Plot group; Noise Sources/View/Estimator; Subpopulations Sources/View/Report.",
+    "summary": "Analysis Explorer recording-level pages include Noise spectrum (Welch PSD, FFT, spectrogram and all-points histogram), I-V / conductance, Voltage dependence and Event waveforms (event-count heatmap and aligned ensemble). Noise uses a selected raw calibrated recording span by default, not the detector filter chain; its Signal choice can analyse the trace after the Detect tab's Preprocess chain instead. I-V estimates conductance from current/voltage observations; voltage dependence summarizes stored event metrics. Subpopulations is an explicit exploratory waveform-feature/clustering/mixture report, not molecular identification. Open-pore reference controls live in Preprocess and are documented here together with their detailed automatic-estimator probe controls. In the Explorer these pages use the common toolbar and right inspector: I-V has Estimator; Voltage dependence Sources/Plot/Fit; Events Sources plus the visible Plot group; Noise Sources/View/Estimator; Subpopulations Sources/View/Report.",
     "opened_by": "Analysis → Noise spectrum… / I-V / conductance… / Voltage dependence… / Event waveforms… opens the corresponding Explorer page. Noise spectrum of the measured region transfers the trace selection by sample index. Generate Subpopulations… computes a report; Open saved Subpopulations… reopens it without analysis. Reference controls: Inspector → Analysis → Preprocess → Open-pore baseline. Sources: nanoscope/gui/psd_panel.py, iv_panel.py, voltage_dep_panel.py, event_plot_panel.py, subpop_window.py, baseline_panel.py and main_window.py.",
     "gotchas": [
-      "By default the Noise spectrum page ignores your filter chain and your detection — Signal: Raw (calibrated) transforms the RAW calibrated trace, so a spectrum will not match a filtered view of the same recording. Signal: Processed (Preprocess chain) analyses the trace after the Detection panel's Preprocess chain as it is set now (the one detection, Measure and Export processed trace use, with Normalize left out), and the result says so in its title, details and CSV.",
+      "By default the Noise spectrum page ignores your filter chain and your detection — Signal: Raw (calibrated) transforms the RAW calibrated trace, so a spectrum will not match a filtered view of the same recording. Signal: Processed (Preprocess chain) analyses the trace after the Detect tab's Preprocess chain as it is set now (the one detection and Export processed trace use, with Normalize left out), and the result says so in its title, details and CSV.",
       "A Preprocess chain edited after a Processed noise result marks the figure Stale and adds 'Preprocess chain changed' to the Update plot tooltip; nothing recomputes until Update plot. Selecting another event table can do it too, because each table has its own form. Editing the Normalize settings marks nothing, and the mark itself is not an unsaved change to the project. A Raw result is never affected.",
       "Normalize is left out of the Noise page's Processed signal, not refused: with Normalize on in the form the chain runs without that stage, the spectrum stays in the channel's units, the chain text ends ' · Normalize left out' and the details note 'Normalize is left out here, so the spectrum stays in pA.' Every shipped protocol turns Normalize on, so this is the usual case.",
       "Signal: Processed is refused for a recording over 30 million samples (the whole recording, not the Start/End window) while any stage is enabled: '<label>: Processed needs the Preprocess chain run over the whole recording, and this one is too long for the Noise page (45 M samples; the limit is 30 M). Use the Preprocess workspace's Spectrum preview on a window instead.' A chain that cannot be built is a sentence too, and the page never falls back to the raw trace silently. When the figure already shows a result, a refused Update plot leaves the picture, details, title and pending choices in place and puts the sentence on the page's status line. With no stage enabled Processed equals Raw and the details say 'No Preprocess stage is enabled, so Processed is the same as Raw. Measure and Export may still use the stored detection's chain.'",
@@ -6075,7 +6075,7 @@
         "label": "Compare baseline estimators…",
         "kind": "menu-action",
         "group": "Analysis menu (above 'Explore this recording')",
-        "what_it_does": "Shows what re-measuring this detection against the configured open-pore estimator would change: old vs new depth per event, the ratio distribution, and how many events have a stamped baseline that moves more than 10 pA. Nothing is re-measured until you say so.",
+        "what_it_does": "Shows what re-measuring this detection against the configured open-pore estimator would change: old vs new depth per event, the ratio distribution, and how many events have a stamped baseline that moves more than 10 in the channel's own unit (10 pA on a recording in pA). Nothing is re-measured until you say so.",
         "notes": "Disabled until there is a stored detection. Refuses with a plain sentence if another analysis is running, if there is no detection, if the recording has no sample rate, or if the open-pore baseline controls are not set ('open the Preprocess tab and choose (or probe for) a window'). Opening the report installs nothing."
       },
       {
@@ -6131,8 +6131,8 @@
         "label": "Signal",
         "kind": "combo",
         "group": "Noise spectrum ▸ Recording",
-        "what_it_does": "Which trace the page analyses. Tooltip: \"Raw: the calibrated trace.\\nProcessed: the trace after the Detection panel's Preprocess chain as it is set now, applied to every compared recording. Normalize is left out.\"",
-        "notes": "Choices: Raw (calibrated) (the default; curves, numbers, exports and saved project content unchanged) and Processed (Preprocess chain). On its own row, under its label, below Compare with. A compute setting: changing it adds 'signal basis' to the Update plot tooltip and takes effect on Update plot for all four views (PSD/ASD, FFT magnitude, spectrogram, all-points histogram). Processed runs the chain, low-pass included and Normalize left out, over the whole recording and then cuts the Start/End window, so the window holds no filter start-up; one chain, the Detection form as it stands at Update, serves the primary and every compared recording. It runs at Update plot, once per recording, and each recording's processed trace is kept with the result: an Update that changes only the view, the display, the time span or the Welch settings runs the chain zero times. From 2,000,000 samples the status line reads 'Applying the Preprocess chain to <label>…' while it runs (plus a wait cursor on Windows and Linux; none on macOS); the page does not respond until it finishes and there is no cancel. Size limit: a recording over 30,000,000 samples is refused before the chain is tried, while any stage is enabled: '<label>: Processed needs the Preprocess chain run over the whole recording, and this one is too long for the Noise page (<n> M samples; the limit is 30 M). Use the Preprocess workspace's Spectrum preview on a window instead.' Normalize: with Normalize on in the form the stage is left out, the chain text ends ' · Normalize left out' (e.g. 'Low-pass Bessel 8 · 2 kHz · Normalize left out', or 'no stage enabled · Normalize left out') and the details add the note 'Normalize is left out here, so the spectrum stays in <units>.', where <units> is the unit every curve declares (e.g. pA), 'the channel's units' for one curve with undeclared units, or 'each channel's own units' for several curves that do not share one declared unit; editing the Normalize settings marks nothing stale and re-runs nothing. A processed result names its basis: every title ends ' (processed: <chain>)', e.g. 'PSD — A.dat (processed: Low-pass Bessel 8 · 2 kHz)', or the counted form ' (processed: 3 stages)' / ' (processed: 3 stages · Normalize left out)' when the chain is longer than 48 characters; the ending is kept behind a typed title on all four views and in exported figures ('<typed title> (processed: <chain>)'), and is not added twice to a title that already ends with it; a hidden title stays hidden, so the PSD view's picture then carries no marker. Noise details opens with 'Signal: processed — <chain>' and 'The Detection panel's Preprocess chain, applied to every curve.'; the FFT, spectrogram and histogram captions carry 'Signal: processed — <chain>.'; Export data (CSV)… adds the columns signal_basis, signal_chain and signal_chain_params (directly after signal_chain: the conditioning parameters the result used, Normalize excluded, as compact JSON), on processed results only. A chain edited afterwards marks the figure Stale ('Preprocess chain changed') and recomputes nothing; that mark is not an unsaved change. Failures, each naming the recording: the size sentence above; '<label>: this recording is too short for the Preprocess chain's filters.'; '<label>: not enough memory to run the Preprocess chain over this recording.'; '<label>: the Preprocess chain could not be applied: <kernel message>'; '<label>: the Preprocess chain is not available, so the processed signal cannot be built.' Where a failure shows: on a figure that already shows a result, a refused primary leaves Update plot with nothing changed (curves, details, title, pending choices) and the sentence on the page's status line; with nothing drawn, or in a standalone legacy Noise window, it is the page's message; a refused compared recording is left out with the sentence as a NOTE. Baseline advisories raised while the chain runs are added to that recording's NOTE and to the FFT, spectrogram and histogram captions, each cut to its first sentence. With no stage enabled the title ends ' (processed: no stage enabled)' and the details note 'No Preprocess stage is enabled, so Processed is the same as Raw. Measure and Export may still use the stored detection's chain.' (this page reads only the form). Saved with the figure (project, Duplicate, Snapshot) and, when it is Processed, in templates and recipes; figure Undo/Redo steps the look and leaves it. Project format unchanged (v13); a figure saved without the field is Raw, and a template or recipe without it leaves the page's choice as it is. After a reopen, Duplicate or reload of an unloaded figure, only the view that was on screen at save is taken from the file; the other views are computed again by the next Update plot that shows them. The ML detector's preprocessing is separate and is not offered. Source: nanoscope/gui/psd_panel.py."
+        "what_it_does": "Which trace the page analyses. Tooltip: \"Raw: the calibrated trace.\\nProcessed: the trace after the Detect tab's Preprocess chain as it is set now, applied to every compared recording. Normalize is left out.\"",
+        "notes": "Choices: Raw (calibrated) (the default; curves, numbers, exports and saved project content unchanged) and Processed (Preprocess chain). On its own row, under its label, below Compare with. A compute setting: changing it adds 'signal basis' to the Update plot tooltip and takes effect on Update plot for all four views (PSD/ASD, FFT magnitude, spectrogram, all-points histogram). Processed runs the chain, low-pass included and Normalize left out, over the whole recording and then cuts the Start/End window, so the window holds no filter start-up; one chain, the Detection form as it stands at Update, serves the primary and every compared recording. It runs at Update plot, once per recording, and each recording's processed trace is kept with the result: an Update that changes only the view, the display, the time span or the Welch settings runs the chain zero times. From 2,000,000 samples the status line reads 'Applying the Preprocess chain to <label>…' while it runs (plus a wait cursor on Windows and Linux; none on macOS); the page does not respond until it finishes and there is no cancel. Size limit: a recording over 30,000,000 samples is refused before the chain is tried, while any stage is enabled: '<label>: Processed needs the Preprocess chain run over the whole recording, and this one is too long for the Noise page (<n> M samples; the limit is 30 M). Use the Preprocess workspace's Spectrum preview on a window instead.' Normalize: with Normalize on in the form the stage is left out, the chain text ends ' · Normalize left out' (e.g. 'Low-pass Bessel 8 · 2 kHz · Normalize left out', or 'no stage enabled · Normalize left out') and the details add the note 'Normalize is left out here, so the spectrum stays in <units>.', where <units> is the unit every curve declares (e.g. pA), 'the channel's units' for one curve with undeclared units, or 'each channel's own units' for several curves that do not share one declared unit; editing the Normalize settings marks nothing stale and re-runs nothing. A processed result names its basis: every title ends ' (processed: <chain>)', e.g. 'PSD — A.dat (processed: Low-pass Bessel 8 · 2 kHz)', or the counted form ' (processed: 3 stages)' / ' (processed: 3 stages · Normalize left out)' when the chain is longer than 48 characters; the ending is kept behind a typed title on all four views and in exported figures ('<typed title> (processed: <chain>)'), and is not added twice to a title that already ends with it; a hidden title stays hidden, so the PSD view's picture then carries no marker. Noise details opens with 'Signal: processed — <chain>' and 'The Detect tab's Preprocess chain, applied to every curve.'; the FFT, spectrogram and histogram captions carry 'Signal: processed — <chain>.'; Export data (CSV)… adds the columns signal_basis, signal_chain and signal_chain_params (directly after signal_chain: the conditioning parameters the result used, Normalize excluded, as compact JSON), on processed results only. A chain edited afterwards marks the figure Stale ('Preprocess chain changed') and recomputes nothing; that mark is not an unsaved change. Failures, each naming the recording: the size sentence above; '<label>: this recording is too short for the Preprocess chain's filters.'; '<label>: not enough memory to run the Preprocess chain over this recording.'; '<label>: the Preprocess chain could not be applied: <kernel message>'; '<label>: the Preprocess chain is not available, so the processed signal cannot be built.' Where a failure shows: on a figure that already shows a result, a refused primary leaves Update plot with nothing changed (curves, details, title, pending choices) and the sentence on the page's status line; with nothing drawn, or in a standalone legacy Noise window, it is the page's message; a refused compared recording is left out with the sentence as a NOTE. Baseline advisories raised while the chain runs are added to that recording's NOTE and to the FFT, spectrogram and histogram captions, each cut to its first sentence. With no stage enabled the title ends ' (processed: no stage enabled)' and the details note 'No Preprocess stage is enabled, so Processed is the same as Raw. Measure and Export may still use the stored detection's chain.' (this page reads only the form). Saved with the figure (project, Duplicate, Snapshot) and, when it is Processed, in templates and recipes; figure Undo/Redo steps the look and leaves it. Project format unchanged (v13); a figure saved without the field is Raw, and a template or recipe without it leaves the page's choice as it is. After a reopen, Duplicate or reload of an unloaded figure, only the view that was on screen at save is taken from the file; the other views are computed again by the next Update plot that shows them. The ML detector's preprocessing is separate and is not offered. Source: nanoscope/gui/psd_panel.py."
       },
       {
         "label": "Refresh",
@@ -6279,7 +6279,7 @@
         "kind": "readout",
         "group": "Noise spectrum",
         "what_it_does": "The full noise report for the spectrum on screen: Total RMS noise; a Band RMS breakdown over <1 kHz, 1-10 kHz and 10 kHz-Nyquist; the White floor (median PSD over the mid decade, in units²/Hz, with the decade stated); the 1/f exponent α with its 1 Hz magnitude, R² and the fit band; and the acquisition line fs / Nyquist / Δf plus the Welch settings actually used (nperseg, noverlap, segments, window).",
-        "notes": "One block per curve, headed by the recording name, never merged. For a Processed result (Signal) the report opens with 'Signal: processed — <chain>' and 'The Detection panel's Preprocess chain, applied to every curve.'; a Raw result adds neither line. A Processed result's NOTE lines also carry the baseline advisories the chain raised for a recording (each cut to its first sentence), 'Normalize is left out here, so the spectrum stays in <units>.' when Normalize is on in the form, 'No Preprocess stage is enabled, so Processed is the same as Raw. Measure and Export may still use the stored detection's chain.' when no stage is on, and the reason a compared recording was left out. It prints 'unavailable' rather than a number when a quantity cannot be measured, and appends NOTE lines: a clipped time window, a curve that could not be computed, a recording that declares no units for its current channel (every magnitude in the block then reads '(units unknown)' and the NOTE says to set the units in Calibration), curves in DIFFERENT units (their heights are not comparable as drawn), and a CAUTION when the recordings' gains are not comparable — spectrum SHAPE is still comparable, absolute magnitude is not. If the whole spectrum is non-finite it explains that one NaN sample poisons every Welch bin, and names the channel's own calibration issues."
+        "notes": "One block per curve, headed by the recording name, never merged. For a Processed result (Signal) the report opens with 'Signal: processed — <chain>' and 'The Detect tab's Preprocess chain, applied to every curve.'; a Raw result adds neither line. A Processed result's NOTE lines also carry the baseline advisories the chain raised for a recording (each cut to its first sentence), 'Normalize is left out here, so the spectrum stays in <units>.' when Normalize is on in the form, 'No Preprocess stage is enabled, so Processed is the same as Raw. Measure and Export may still use the stored detection's chain.' when no stage is on, and the reason a compared recording was left out. It prints 'unavailable' rather than a number when a quantity cannot be measured, and appends NOTE lines: a clipped time window, a curve that could not be computed, a recording that declares no units for its current channel (every magnitude in the block then reads '(units unknown)' and the NOTE says to set the units in Calibration), curves in DIFFERENT units (their heights are not comparable as drawn), and a CAUTION when the recordings' gains are not comparable — spectrum SHAPE is still comparable, absolute magnitude is not. If the whole spectrum is non-finite it explains that one NaN sample poisons every Welch bin, and names the channel's own calibration issues."
       },
       {
         "label": "Refresh",

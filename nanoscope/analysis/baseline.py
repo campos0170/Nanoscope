@@ -1647,8 +1647,8 @@ UNPROBED_DEFAULT_WARNING = (
     "recording, not of the app -- on the owner's own four files it ranges from "
     "0.03 s (a gating pore) to 2.0 s (a 521 ms partial clog), and on the gating "
     "pore the default is 3.3x worse than the estimator it replaced with every "
-    "health check reading ok. Open the Preprocess tab and press \u201cEstimate window "
-    "settings\u201d before trusting a depth from this table."
+    "health check reading ok. Open the Preprocess tab, press \u201cEvent reference\u2026\u201d, "
+    "then press \u201cEstimate window settings\u201d before trusting a depth from this table."
 )
 
 #: NOT a default: the study review export's baseline, a constant median of the prepared
@@ -4252,6 +4252,14 @@ class BaselineResult:
     reference_details: dict[str, Any] | None = None
 
     @property
+    def takes_a_side(self) -> bool:
+        """Did `polarity` shape this baseline? Only an estimator that masks the events, or that
+        weighs the two sides differently, uses it; a user's reference, a block median and a
+        Savitzky-Golay curve only carry it."""
+        return (self.config.open_pore_reference is None
+                and self.config.method in (*MASKED_METHODS, "percentile", "asls"))
+
+    @property
     def fingerprint(self) -> str:
         return self.config.fingerprint(self.fs)
 
@@ -4648,8 +4656,9 @@ def batch_copied_warning(config: "BaselineConfig") -> str:
         f"({config.rough_s:g} s / {config.base_s:g} s): {BATCH_PROVENANCE_CLAUSE}. "
         "The correct window is a property of the recording, not of the run -- on the "
         "owner's own four files it ranges from 0.03 s (a gating pore) to 2.0 s (a "
-        "521 ms partial clog). Select this recording, open the Preprocess tab and "
-        "press “Estimate window settings” before trusting a depth from this table."
+        "521 ms partial clog). Select this recording, open the Preprocess tab, press "
+        "“Event reference…”, then press “Estimate window settings” before trusting a depth "
+        "from this table."
     )
 
 #: Fewest samples the clamped two-pass estimator will run on: below this even the

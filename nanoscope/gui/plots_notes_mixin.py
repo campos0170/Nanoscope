@@ -41,7 +41,6 @@ from .plots_constants import (
     _plot_density_quantity,
     _KS_REJECTED_TAG,
     _cluster_color,
-    _column_quantity,
 )
 
 
@@ -149,7 +148,13 @@ class _PlotsNotesMixin:
                 declared_unit="-", quantity="count" if self._norm_combo.currentText() == _NORM_COUNT else "dimensionless")
         configure_quantity_axis(self._plot.getAxis("left"),
                                 AxisDisplayBasis(quantity, "log10" if log_y else "linear"))
-        parts = [quantity.display_unit] if self._norm_combo.currentText() == _NORM_DENSITY and quantity.display_unit not in ("", "-") else []
+        parts = []
+        if self._norm_combo.currentText() == _NORM_DENSITY:
+            # The basis above keeps the column's own spelling, which saved axis pins are read
+            # against; the words say the recording's unit.
+            said = _plot_density_quantity(col, self._time_unit.currentText(),
+                                          self._recording_units()).display_unit
+            parts = [said] if said not in ("", "-") else []
         if log_y:
             parts.append("log")
         return self._y_label() + (f" ({', '.join(parts)})" if parts else "")
@@ -296,7 +301,7 @@ class _PlotsNotesMixin:
         """
         if self._norm_combo.currentText() != _NORM_DENSITY:
             return []
-        unit = _column_quantity(col)[1]
+        unit = self._column_quantity_for(col)[1]
         per = ((f"1/({unit})" if any(c in unit for c in "·*/ ") else f"1/{unit}")
                if unit else "")
         # The schema's own "-" (translated to "" by `_SCHEMA_UNITS`), and the one column
@@ -467,7 +472,7 @@ class _PlotsNotesMixin:
             elif col in _TIME_COLUMNS:
                 bw = f"{curve.bandwidth * factor:.4g} {unit_name}"
             else:
-                quantity_unit = _column_quantity(col)[1]
+                quantity_unit = self._column_quantity_for(col, src)[1]
                 bw = f"{curve.bandwidth:.4g}" + (f" {quantity_unit}" if quantity_unit else "")
             lines.append(f"  {who}: n = {curve.n}, bandwidth h = {bw} "
                          f"(Scott factor {curve.scott_factor:.3f})")
@@ -562,8 +567,11 @@ class _PlotsNotesMixin:
         # itself — no early return here, so there is one code path and one verdict.
         # (A source's OWN detection warnings show regardless: _detection_notes.)
         drawn = self._drawn_frames()
-        return source_comparability([src for src, _df in drawn], columns,
-                                    frames=[df for _src, df in drawn])
+        return source_comparability(
+            [src for src, _df in drawn], columns, frames=[df for _src, df in drawn],
+            # Each source carries the gain its table was measured under, which after a gain
+            # edit is not the recording's gain: the caution has to say which it means.
+            gain_measured_earlier=any(self._measured_earlier(src) for src, _df in drawn))
 
     def _detection_notes(self, sources=None) -> list[str]:
         """Every DRAWN detection's own caveats — ``AnalysisResult.warnings``, whole.

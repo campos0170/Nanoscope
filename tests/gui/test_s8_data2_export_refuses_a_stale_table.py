@@ -394,7 +394,9 @@ def test_a_table_that_is_not_stale_is_written_exactly_as_the_writer_writes_it(
         accepted, tmp_path / "direct.csv",
         provenance=window._export_provenance(res.payload.provenance, accepted),
         source_file=source_file, detector=res.module_id, meta=doc_meta,
-        n_total=len(res.payload.df))
+        n_total=len(res.payload.df),
+        # S11-35: the sidecar records the calibration the table was measured under.
+        calibration=res.calibration_fingerprint)
 
     _fire(window, "events", rig, tmp_path / "door.csv")
 

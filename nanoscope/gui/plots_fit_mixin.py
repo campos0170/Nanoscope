@@ -45,16 +45,39 @@ from .plots_constants import (
     _SCATTER_FIT_PARAMS,
     _SFIT_NONE,
     _SFIT_POWER,
+    _column_quantity,
     _display_factor,
     _param_symbol,
     _KS_REJECTED_TAG,
     _FitSummary,
-    _column_quantity,
 )
+
+
+def _equation_units(x_unit: str, y_unit: str) -> str:
+    """The bracket behind a scatter equation that names the units of its x and y ("" for none)."""
+    units = ", ".join(p for p in (f"x in {x_unit}" if x_unit else "",
+                                  f"y in {y_unit}" if y_unit else "") if p)
+    return f"   ({units})" if units else ""
 
 
 class _PlotsFitMixin:
     """Methods of the main class that live in this file. No ``__init__``, no state of its own."""
+
+    def _fit_as_named_now(self, fit, col: str, src: PlotSource | None):
+        """A saved histogram fit with its current named in the unit the recording has now, as
+        the axis beside it is. The numbers stay as they were fitted."""
+        if (src is None or _column_quantity(col)[1] not in ("pA", "pA·s")
+                or not isinstance(fit, stats.FitResult)):
+            return fit
+        return fit.named_in(self._column_quantity_for(col, src)[1])
+
+    def _equation_as_named_now(self, equation: str, xcol: str, ycol: str,
+                               src: PlotSource | None) -> str:
+        """:meth:`_fit_as_named_now` for the equation of a saved scatter fit."""
+        if src is None or not any(_column_quantity(c)[1] in ("pA", "pA·s") for c in (xcol, ycol)):
+            return equation
+        return equation.partition("   (")[0] + _equation_units(*(
+            self._display_unit(c, self._column_quantity_for(c, src)[1])[1] for c in (xcol, ycol)))
 
     @staticmethod
     def _warn_headline(*parts: str) -> str | None:
@@ -348,7 +371,7 @@ class _PlotsFitMixin:
         # provenance describes -- :data:`_DWELL_COLUMNS`, the same list `_dwell_inputs`
         # refuses on -- so the two cannot drift apart. Only those keep the historical
         # dwell labels, bit-for-bit; every other column is fitted under its own name.
-        _q, _u = _column_quantity(col)
+        _q, _u = self._column_quantity_for(col, src)
         dwell_kw = ({} if (_u == "s" and col in _DWELL_COLUMNS)
                     else {"quantity": _q, "unit": _u})
         if kind == _FIT_EXP_GAMMA:
@@ -399,9 +422,10 @@ class _PlotsFitMixin:
                        None if lo is None else float(lo),
                        None if hi is None else float(hi),
                        # The labels are part of what was computed: the same bytes
-                       # fitted as a different column must not replay a cached fit
-                       # wearing the other column's units.
-                       dwell_kw.get("quantity"))
+                       # fitted as a different column, or after the recording's unit
+                       # was corrected, must not replay a cached fit wearing the
+                       # other labels.
+                       dwell_kw.get("quantity"), dwell_kw.get("unit"))
             ready, payload = self._deferred_note(
                 fit_key, self._exp_gamma_job(sample, lo, hi, **dwell_kw))
             if not ready:
@@ -493,11 +517,13 @@ class _PlotsFitMixin:
                                                 **_kw))
                 # The 1000-replicate bootstrap is not on the click path. See
                 # `_point_fit_now`.
+                # The unit and the display pair are written into the fit's labels and
+                # sentences, so they are part of the key, as for the Gaussian mixture.
                 fit_key_of = lambda kk, _d=self._sample_digest(_sample), _a=_lo, \
                         _b=_hi, _kw=_exp_kw: (
                     ("fullfit", _FIT_EXP, _d, None if _a is None else float(_a),
-                     None if _b is None else float(_b), int(kk),
-                     _kw.get("quantity"), _kw.get("t_max_source")))
+                     None if _b is None else float(_b), int(kk), _kw.get("quantity"),
+                     _kw.get("unit"), _kw.get("display"), _kw.get("t_max_source")))
                 fit = _point_fit_now(lambda _kk=k: _refit(_kk), fit_key_of(k))
                 sample_for_gof, lo_for_gof, hi_for_gof = _sample, _lo, _hi
             else:
@@ -557,8 +583,8 @@ class _PlotsFitMixin:
                 fit_key_of = lambda kk, _d=self._sample_digest(data), _a=_lo2, \
                         _b=_hi2, _kw=_exp_kw: (
                     ("fullfit", _FIT_EXP, _d, None if _a is None else float(_a),
-                     None if _b is None else float(_b), int(kk),
-                     _kw.get("quantity"), _kw.get("t_max_source")))
+                     None if _b is None else float(_b), int(kk), _kw.get("quantity"),
+                     _kw.get("unit"), _kw.get("display"), _kw.get("t_max_source")))
                 fit = _point_fit_now(lambda _kk=k: _refit(_kk), fit_key_of(k),
                                      quiet=True)
                 if dwell_kw:
@@ -635,7 +661,7 @@ class _PlotsFitMixin:
             # fitting depth_pA printed picoamp means under a dimensionless caption
             # (report High-4) -- on the one dataset where dI/I0 > 1 is the fact that
             # must not be confused with anything else.
-            _quantity, _unit = _column_quantity(col)
+            _quantity, _unit = self._column_quantity_for(col, src)
             # ...INCLUDING IN THE FITTER'S OWN SENTENCES. `quantity` is what
             # `fit_depth_gaussians` names the model after ("Gaussian mixture on dI/I0")
             # and what its identifiability notes quote; handing it the magnitude bars
@@ -950,7 +976,7 @@ class _PlotsFitMixin:
             # otherwise. The old special case answered "" for every non-time column,
             # which left a picoamp window printing bare numbers on the one pane whose
             # job is to say what its numbers are in.
-            f, unit = self._display_unit(col, _column_quantity(col)[1])
+            f, unit = self._display_unit(col, self._column_quantity_for(col, src)[1])
             # THE WINDOW THE LIKELIHOOD ACTUALLY GOT, NOT THE ONE THAT WAS TYPED.
             # `_restrict` intersects the typed pair with what the detector could report
             # ("the truncation is the INTERSECTION", its own docstring), and the
@@ -1584,7 +1610,7 @@ class _PlotsFitMixin:
             keep &= x >= lo
         if hi is not None:
             keep &= x <= hi
-        f, unit = self._display_unit(col, _column_quantity(col)[1])
+        f, unit = self._display_unit(col, self._column_quantity_for(col)[1])
         shown_lo = "-inf" if lo is None else f"{lo * f:.12g}"
         shown_hi = "+inf" if hi is None else f"{hi * f:.12g}"
         unit_txt = f" {unit}" if unit else ""
@@ -1795,12 +1821,14 @@ class _PlotsFitMixin:
                 self._presentation_residual_note = ""
                 self._presentation_residual_ready = False
             return
+        from .nonlinear_fit_dialog import unit_words
         source, result = state["source"], state["result"]
         factor, unit = self._display_unit(source["y_name"], source.get("y_unit", ""))
+        unit = unit_words(source["y_name"], unit)
         residual = {"centers": list(result["x"]),
                     "residual": (np.asarray(result["residuals"]) * factor).tolist(),
                     "mode": "raw", "unit": unit,
-                    "note": f"Raw response residuals for {source['label']} ({unit or 'unitless'}); residual = observed minus fitted response.",
+                    "note": f"Raw response residuals for {source['label']} ({unit}); residual = observed minus fitted response.",
                     "reduced_chi2": None}
         self._clear_residual_strip()
         self._presentation_residual = (residual, self._scatter_logx.isChecked())
@@ -1815,14 +1843,26 @@ class _PlotsFitMixin:
     def nonlinear_fit_state(self):
         return self._nonlinear_fitter.snapshot() if hasattr(self, "_nonlinear_fitter") else None
 
+    def details_with_curve_fit(self, details: str) -> str:
+        """``details`` with the applied curve fit described as it is now; unchanged without one."""
+        state = self.nonlinear_fit_state()
+        if not state:
+            return details
+        from .nonlinear_fit_dialog import with_result_summary
+        return with_result_summary(details, state)
+
     def restore_nonlinear_fit_state(self, state):
-        self._nonlinear_controller().restore(state)
-        self._nonlinear_controller().sync_controls()
+        controller = self._nonlinear_controller()
+        controller.restore(state)
         if state:
-            from .nonlinear_fit_dialog import result_summary
-            summary = result_summary(state)
-            if summary not in self.details_text():
-                self._set_details(self.details_text() + "\n\n" + summary)
+            # Its units may have been named since it was saved; the rows of another figure or a
+            # changed table leave the record as it is, for the redraw to judge.
+            state = controller.name_units_now()
+        controller.sync_controls()
+        if state:
+            details = self.details_with_curve_fit(self.details_text())
+            if details != self.details_text():
+                self._set_details(details)
             self._install_nonlinear_diagnostics()
             self._apply_series_styles()
 
@@ -1913,11 +1953,9 @@ class _PlotsFitMixin:
         # dimensionless and untouched. The units are also SAID, because an equation
         # that is only silently consistent with its axes is one axis-relabel away
         # from being wrong again.
-        fx, x_unit = self._display_unit(xcol, _column_quantity(xcol)[1])
-        fy, y_unit = self._display_unit(ycol, _column_quantity(ycol)[1])
-        units = ", ".join(p for p in (f"x in {x_unit}" if x_unit else "",
-                                      f"y in {y_unit}" if y_unit else "") if p)
-        unit_txt = f"   ({units})" if units else ""
+        fx, x_unit = self._display_unit(xcol, self._column_quantity_for(xcol, src)[1])
+        fy, y_unit = self._display_unit(ycol, self._column_quantity_for(ycol, src)[1])
+        unit_txt = _equation_units(x_unit, y_unit)
         # NEVER let a non-finite R² reach a bare format spec (the PSD panel's _fmt_q
         # rule). `linear_fit` documents r2 = nan for exactly one cause -- the response
         # has no variance (SStot == 0) -- and "R² = nan" in a title reads as a

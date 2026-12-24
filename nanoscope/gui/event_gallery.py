@@ -75,7 +75,7 @@ from ..analysis.curation_view import (
     FILTER_ACCEPTED, FILTER_ALL, FILTER_REJECTED, FILTER_UNLABELLED, FILTER_UNREVIEWED,
     LABEL_FILTER_PREFIX, curation_progress, describe_progress, end_of_filter_note, filter_depends_on_labels_or_review,
     filter_display_candidates, filter_mask, filter_options, format_progress, is_filter,
-    label_rows, no_unreviewed_note, row_unchanged, same_events, unlabel_rows,
+    label_rows, no_unreviewed_note, row_unchanged, same_events_after_edit, unlabel_rows,
     can_keep_place, landing_after_add, landing_after_refill, landing_after_removal,
 )
 from ..analysis.events import (
@@ -84,6 +84,7 @@ from ..analysis.events import (
 )
 from ..analysis.labels import LabelVocabulary, label_column
 from ..analysis.reconcile import clear_curation_conflicts
+from ..core.quantity_display import result_units
 from ..core.session import Session
 from ..plot.style import LEVEL_INK
 from .categorical import NOISE_HEX, category_colour
@@ -1823,7 +1824,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         self.label_box.setMinimumWidth(150)
         self.label_box.setToolTip(
             "The label the number keys and \"Apply\" write onto the selected tiles. "
-            "Edit the list with \"Labels…\".")
+            "Edit the list under Events ▸ Event labels….")
         sel_bar.addWidget(self.label_box)
         self.apply_label_btn = QtWidgets.QPushButton("Apply")
         self.apply_label_btn.setToolTip(
@@ -1954,7 +1955,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         pager.addWidget(self.first_btn)
         self.prev_btn = QtWidgets.QToolButton()
         self.prev_btn.setText("◀")
-        self.prev_btn.setToolTip("Previous page (PgUp, or ←)")
+        self.prev_btn.setToolTip("Previous page (PgUp)")
         self.prev_btn.clicked.connect(lambda: self.set_page(self._model.page() - 1))
         pager.addWidget(self.prev_btn)
 
@@ -1970,7 +1971,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
 
         self.next_btn = QtWidgets.QToolButton()
         self.next_btn.setText("▶")
-        self.next_btn.setToolTip("Next page (PgDn, or →)")
+        self.next_btn.setToolTip("Next page (PgDn)")
         self.next_btn.clicked.connect(lambda: self.set_page(self._model.page() + 1))
         pager.addWidget(self.next_btn)
         self.last_btn = QtWidgets.QToolButton()
@@ -2260,7 +2261,8 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         ``keep_place`` is MainWindow saying this re-feed edits the table on screen (an undo or
         redo, a hand-made add, a Delete). When the new frame holds the very same events, or
         those and more, or those less some (``can_keep_place``: each kept ``event_id`` at its
-        ``start_idx``), the selection and the cursor are put back -- quietly, emitting nothing
+        ``start_idx``, save the one a mask edit moved), the selection and the cursor are put back
+        -- quietly, emitting nothing
         -- instead of the cursor landing on tile 0, which announced a selection and moved the
         trace, the table and the inspector with it. When the cursor's tile is one of those
         gone, the tile that took its place is selected, else the one before it. When the grid
@@ -2678,6 +2680,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
             self.view.select_only(idx)
         finally:
             self._updating = False
+        self._parked = None      # quiet, so _on_current_changed did not clear it: a chosen tile
         return True
 
     def _index_on_its_page(self, event_id: int) -> QtCore.QModelIndex:
@@ -2696,9 +2699,14 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         return self._model.index_for_df_row(row)
 
     def _resolve_units(self) -> str:
+        """The unit the shown table's stored currents are in (``result_units``), which the
+        depth captions state; the channel's own for a frame the session does not store."""
         if self._doc_id is None or self._channel is None:
             return ""
         try:
+            res = self._session.results.get(self._doc_id, self._channel, self._module_id)
+            if res is not None and getattr(res.payload, "df", None) is self._df:
+                return result_units(self._session, res)
             return self._session.calibrated(self._doc_id, self._channel).units or ""
         except Exception:  # noqa: BLE001 -- units are cosmetic; never break the gallery
             return ""
@@ -3110,9 +3118,10 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         THE DEPTH CARRIES ITS UNIT, like the dwell beside it ("33.88ms") -- it was the one
         caption of the three without one ("86 · 139" under a sort by depth), on a window
         that had already resolved the channel's units (:meth:`_resolve_units`), and on a
-        channel calibrated to nA a bare number is read as pA. The unit is the resolved one
-        and never the schema column's suffix: ``depth_pA`` is the frozen column NAME, and
-        the events-table header prints it over nA values too.
+        channel calibrated to nA a bare number is read as pA. The unit is the one the
+        table's numbers were measured in (:meth:`_resolve_units`) and never the schema
+        column's suffix: ``depth_pA`` is the frozen column NAME, and the events-table header
+        prints it over nA values too.
 
         Captions are numerical artwork. Staleness and above-one fractional-depth
         warnings remain in the footer, outside the waveform tiles.
@@ -3151,7 +3160,9 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         """
         if self._row_for_id(event_id) is None:
             return
-        if self._current_event_id() == int(event_id):
+        # A cursor PARKED on the tile is not "there": it holds the cursor, nothing selected
+        # (see _park_cursor), and A / R / Space would act on nothing. The mirror selects it.
+        if self._current_event_id() == int(event_id) and self._parked is None:
             # ALREADY THERE: A MIRROR THAT MOVES NOTHING MUST TOUCH NOTHING. This is the
             # echo of this window's OWN ``eventSelected`` -- MainWindow relays it to
             # AnalysisPanel.select_event, whose table selection comes straight back here --
@@ -4125,7 +4136,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         self._advanced_from = None
         self.undoRequested.emit()
         after = self._df
-        if back is None or after is before or not same_events(before, after):
+        if back is None or after is before or not same_events_after_edit(before, after):
             return
         row = self._row_for_id(back)
         if (row is None or back == self.current_event_id()

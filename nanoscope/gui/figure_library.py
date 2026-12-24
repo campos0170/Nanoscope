@@ -494,6 +494,7 @@ class FigureLibrary(QtWidgets.QMainWindow):
     def export_current(self, path: str | Path | None = None, *, bundle=False,
                        options=None) -> Path | None:
         from .figure_bundle import FigureSnapshot, write_figure_bundle, write_frozen_figure_image
+        from .plot_export import _format_path
         from .plot_export_options import choose_export_options, resolve_export_options
         from ..core.atomic_write import staged_write, take_identity_notes
 
@@ -523,10 +524,10 @@ class FigureLibrary(QtWidgets.QMainWindow):
                 self, title="Save figure bundle" if bundle else "Export saved figure",
                 suggestion=stem + suffix,
                 filters=("Figure bundle (*.zip)" if bundle else f"Figure (*{suffix})"),
-                outputs=lambda chosen: [chosen.with_suffix(suffix)])
+                outputs=lambda chosen: [_format_path(chosen, suffix)])
             if target is None:
                 return None
-            path = target.with_suffix(suffix)
+            path = _format_path(target, suffix)
         out = Path(path)
         if not out.suffix:
             out = out.with_suffix(suffix)

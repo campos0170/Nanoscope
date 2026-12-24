@@ -68,6 +68,7 @@ __all__ = [
     "label_rows",
     "unlabel_rows",
     "same_events",
+    "same_events_after_edit",
     "row_unchanged",
     "filter_display_candidates",
     "label_display_candidates",
@@ -273,6 +274,29 @@ def same_events(a: pd.DataFrame | None, b: pd.DataFrame | None) -> bool:
     return "event_id" in a.columns
 
 
+def same_events_after_edit(a: pd.DataFrame | None, b: pd.DataFrame | None) -> bool:
+    """:func:`same_events`, or the same ids in the same rows with ONE event's bounds moved.
+
+    A mask drag and Revert move one row's ``start_idx`` / ``end_idx`` and renumber nothing, so a
+    kept id still names the same event, and so does the undo or redo of one. A moved start alone
+    read as another detection: that undo put the inspector back on the first event in All, the
+    gallery on its first tile and the table on no row. The one row may move anywhere between its
+    neighbours, off its old span too (a drag of the mask's body). A table with two or more rows
+    moved, or another row count, is another table."""
+    if same_events(a, b):
+        return True
+    if a is None or b is None or len(a) != len(b):
+        return False
+    if any(col not in frame.columns
+           for frame in (a, b) for col in ("event_id", "start_idx", "end_idx")):
+        return False
+    if not np.array_equal(a["event_id"].to_numpy(), b["event_id"].to_numpy()):
+        return False
+    moved = ((a["start_idx"].to_numpy() != b["start_idx"].to_numpy())
+             | (a["end_idx"].to_numpy() != b["end_idx"].to_numpy()))
+    return int(np.count_nonzero(moved)) <= 1
+
+
 def superset_by_id(old: pd.DataFrame | None, new: pd.DataFrame | None) -> bool:
     """Does ``new`` hold every event ``old`` held, each still at its ``start_idx``?
 
@@ -298,16 +322,17 @@ def superset_by_id(old: pd.DataFrame | None, new: pd.DataFrame | None) -> bool:
 def can_keep_place(old: pd.DataFrame | None, new: pd.DataFrame | None) -> bool:
     """May a window that was showing ``old`` keep its place when ``new`` arrives?
 
-    Yes for the very same events (an edit), for ``new`` holding all of ``old`` (a hand-made
-    event joined), and for ``new`` being ``old`` less some events (a Delete, the undo of an
-    add): the same table less some rows, not a new detection. The window keeps its filter;
+    Yes for the very same events (an edit, a mask edit too), for ``new`` holding all of ``old``
+    (a hand-made event joined), and for ``new`` being ``old`` less some events (a Delete, the
+    undo of an add): the same table less some rows, not a new detection. The window keeps its filter;
     when the event it stood on is one of those gone, it lands beside it
     (:func:`landing_after_removal`), and when it stood on none because its filter was empty,
     it shows the filter's first event (:func:`landing_after_refill`). This used to also ask
     that the event on screen survived,
     which the inspector's own Delete never satisfies -- the event on screen is the one
     deleted -- so a curator in Hand-made only was put back in All, on a detected event."""
-    return same_events(old, new) or superset_by_id(old, new) or superset_by_id(new, old)
+    return (same_events_after_edit(old, new) or superset_by_id(old, new)
+            or superset_by_id(new, old))
 
 
 def landing_after_removal(order: Any, gone_id: int, members: Any) -> int | None:

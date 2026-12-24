@@ -36,7 +36,7 @@ def test_conditioning_duration_and_response_helpers_leave_the_result_untouched()
         assert not np.shares_memory(shown, values)
     np.testing.assert_array_equal(values, expected)
     assert _duration_text(.000025) == '0.025 ms'
-    assert _duration_text(1.) == '1e+03 ms'
+    assert _duration_text(1.) == '1000 ms'
     assert _duration_text(None) == '—'
     assert _seconds_text(40.) == '40000 ms'
 

@@ -101,6 +101,7 @@ import pandas as pd
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.sources import detector_name
 from ..plot.style import PALETTE
 from .analysis_catalog import ANALYSIS_LABELS
 from .figure_text import SHARED_LABELS_REASON, appearance_text_host, figure_text_for, _alive
@@ -1432,9 +1433,7 @@ class SubpopReportWindow(QtWidgets.QWidget):
         source = str(recipe.get("source_key") or "")
         if source:
             channel = recipe.get("channel_name") or f"channel {recipe.get('channel', '?')}"
-            module = str(recipe.get("module_id") or "stored detection")
-            detector = {"detect.schmitt": "Schmitt", "detect.cusum": "CUSUM",
-                        "detect.keras": "ML", "detect.study": "Study candidates"}.get(module, module)
+            detector = detector_name(recipe.get("module_id")) or "stored detection"
             name = source.rsplit("/", 1)[-1]
             text = (f"Source: {name} · Channel: {channel} · Detector: {detector}\n"
                     "Pinned to this detection. Update plot recomputes from its current accepted "

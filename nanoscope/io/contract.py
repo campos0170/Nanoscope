@@ -249,37 +249,53 @@ def short_window_issue(name: str, *, start: int, asked: int, got: int) -> str:
 # =================================================================================================
 
 def rate_disagrees_issue(*, hz: float, measured_over: int, source: str,
-                         implied_s: float, actual_s: float) -> str:
+                         implied_s: float, actual_s: float, declared: bool = False) -> str:
     """The one sentence for "the rate was measured from a window and the rest disagrees".
 
     The rate is deliberately NOT silently corrected. It is measured the same way it always
     was — changing that would move every dwell time on every well-formed file — and this
     sentence states the size of the error instead, in the unit the user cares about (the
     recording's duration) and as the factor every derived number is wrong by.
+
+    ``declared`` is a rate the file's header states, which was not measured from anything;
+    ``implied_s`` is then what the first rows' own interval implies.
     """
     factor = (actual_s / implied_s) if implied_s else float("inf")
-    return (f"the sample rate {hz:,.6g} Hz was measured from the first {measured_over:,} "
-            f"{source}, and the rest of the file disagrees: the time base spans "
-            f"{actual_s:,.6g} s where that rate implies {implied_s:,.6g} s ({factor:,.4g}x). "
-            f"The interval is not constant through this file, so every dwell time, event rate "
-            f"and duration derived from that rate is wrong by about that factor.")
+    if declared:
+        lead = (f"the sample rate {hz:,.6g} Hz is the one the file header declares, and the "
+                f"time column does not keep one interval: it spans {actual_s:,.6g} s where the "
+                f"step of its first {measured_over:,} {source} implies {implied_s:,.6g} s "
+                f"({factor:,.4g}x). ")
+    else:
+        lead = (f"the sample rate {hz:,.6g} Hz was measured from the first {measured_over:,} "
+                f"{source}, and the rest of the file disagrees: the time base spans "
+                f"{actual_s:,.6g} s where that rate implies {implied_s:,.6g} s ({factor:,.4g}x). ")
+    return (lead + "The interval is not constant through this file, so every dwell time, event "
+            "rate and duration derived from that rate is wrong by about that factor.")
 
 
 def rate_interval_changes_issue(*, hz: float, measured_over: int, source: str,
-                                dt_head: float, dt_tail: float) -> str:
+                                dt_head: float, dt_tail: float, declared: bool = False) -> str:
     """The one sentence for "the interval near the end of the file is not the one at the start".
 
     The estimate-free half of question 2, and the only half a cheap probe can answer: comparing
     two directly measured intervals needs no sample count, so it is true before anything has
     been loaded. The exact size of the error comes later, from
     :func:`rate_disagrees_issue`, once the real sample count exists.
+
+    ``declared`` is a rate the file's header states, which was not measured from anything.
     """
     factor = (dt_tail / dt_head) if dt_head else float("inf")
-    return (f"the sample rate {hz:,.6g} Hz was measured from the first {measured_over:,} "
-            f"{source}, and the interval near the END of this file is different: "
-            f"{dt_tail:,.6g} s against {dt_head:,.6g} s ({factor:,.4g}x). The interval is not "
-            f"constant through this file, so every dwell time, event rate and duration derived "
-            f"from that one rate is wrong for part of it.")
+    if declared:
+        lead = (f"the sample rate {hz:,.6g} Hz is the one the file header declares, and the "
+                f"interval near the END of the time column differs from the one over its first "
+                f"{measured_over:,} {source}: ")
+    else:
+        lead = (f"the sample rate {hz:,.6g} Hz was measured from the first {measured_over:,} "
+                f"{source}, and the interval near the END of this file is different: ")
+    return (lead + f"{dt_tail:,.6g} s against {dt_head:,.6g} s ({factor:,.4g}x). The interval "
+            "is not constant through this file, so every dwell time, event rate and duration "
+            "derived from that one rate is wrong for part of it.")
 
 
 def partial_timebase_issue(*, n_time: int, n_signal: int) -> str:

@@ -330,6 +330,7 @@ from .plots_constants import (  # noqa: F401  (moved verbatim; still importable 
     _CONTROLS_SLACK_PX,
     _COMBO_CHARS,
     _PLOT_PROMPT,
+    _NO_DATA_NOTE,
     _SCATTER_FIT_PARAMS,
     _SFIT_NONE,
     _SFIT_LINEAR,
@@ -397,6 +398,7 @@ from .plots_constants import (  # noqa: F401  (moved verbatim; still importable 
     _normalize_sources,
     _prefer,
     _column_quantity,
+    _in_recording_unit,
     _choose_combo_item,
 )
 from .plots_fit_mixin import _PlotsFitMixin
@@ -2791,6 +2793,10 @@ class PlotsWindow(
         self.resize(1120, 720)
 
         self._sources: dict[str, PlotSource] = {}    # key -> source, in offer order
+        self._offered_gains: dict[str, tuple | None] = {}  # key -> see :meth:`sources`
+        #: key -> (source, the unit its rows were last named with): see :meth:`_units_of_source`.
+        self._named_units: dict[str, tuple] = {}
+        self._picker_units: str | None = None        # the unit the column pickers name
         #: ``(doc_id, channel, module_id)`` of the detection the Analysis panel is
         #: SHOWING, set by :meth:`set_active_detection`. See :meth:`_active_source_key`.
         self._active_detection: tuple | None = None
@@ -4156,10 +4162,11 @@ class PlotsWindow(
         self._fit_combo.setToolTip(
             "exponential: the classic escape model — monotonic, cannot peak.\n"
             "gamma / inverse-gaussian: densities WITH a mode, for a dwell histogram\n"
-            "that peaks away from zero. Dwell models condition on the detector's\n"
-            "min_dwell_s and explicit fit range. Gaussian mixtures condition on an\n"
-            "explicit fit range; an inferred detector depth floor is warned about\n"
-            "but is not silently treated as a hard truncation.")
+            "that peaks away from zero. Dwell models are cut half a sample below the\n"
+            "shortest dwell the detector keeps (with Max dwell on, also half a sample\n"
+            "above the longest), and at an explicit fit range. Gaussian mixtures\n"
+            "condition on an explicit fit range; an inferred detector depth floor is\n"
+            "warned about but is not silently treated as a hard truncation.")
         self._fit_combo.currentTextChanged.connect(self._on_fit_changed)
         # THE CONFIRMATION STEP (owner note #12). Choosing a model from the dropdown
         # used to fit it, draw it and start its advisory batch on the spot -- so
@@ -5172,7 +5179,9 @@ class PlotsWindow(
         if importing and origin is not None:
             self._config_losses.take(self._incoming_config_file, self.config(), origin)
 
-        self._sync_range_unit_labels()
+        # The ticks written above refill no picker and can name a recording in another
+        # unit (a reopened project, an undo). The range boxes are relabelled with them.
+        self._sync_unit_names()
         # The writer moved the four range boxes AND possibly the log toggles, so the
         # amber line under them is re-derived here rather than only on an Apply click:
         # an undo that restores a reversed pair must restore its explanation with it.
@@ -5378,12 +5387,17 @@ class PlotsWindow(
         and nothing was typed, the sentence an earlier change left on the bar goes instead."""
         said = ""
         if cleared:
-            shows = _SHOWS_PLOT[ident.plot_type].format(x=ident.x_column, y=ident.y_column)
+            template = _SHOWS_PLOT[ident.plot_type]
+            shows = template.format(x=ident.x_column, y=ident.y_column)
             if norm:
                 shows += f" as {_NORM_PHRASE.get(norm, norm)}"
             if ident.fit_model:
                 shows += f", fitted with {ident.fit_model.partition(':')[0]}"
             said = reset_sentence(cleared, shows, lead="the plot is now set to show")
+            if (("{x}" in template and not ident.x_column)
+                    or ("{y}" in template and not ident.y_column)):
+                # The table is gone, so there is no quantity to name.
+                said = reset_sentence(cleared, "no data", lead="the figure has")
         if acted:
             self._reset_said = announce(self.statusBar(), said, self._reset_said)
             self._reset_took = tuple(cleared) if said else ()
@@ -7187,7 +7201,14 @@ class PlotsWindow(
         return [s.label for s in self._sources.values()]
 
     def sources(self) -> list[PlotSource]:
-        return list(self._sources.values())
+        """Every source on offer, each with the gain stamp a push of it carried when it was
+        installed (the window's own carry the gain their numbers were measured under)."""
+        out = []
+        for key, src in self._sources.items():
+            gain = self._offered_gains.get(key, src.calibration_fingerprint)
+            out.append(src if gain == src.calibration_fingerprint
+                       else _dc_replace(src, calibration_fingerprint=gain))
+        return out
 
     def _resolve_key(self, name: str) -> str | None:
         """A source key from either a key or a display label (the friendly form)."""
@@ -7575,9 +7596,13 @@ class PlotsWindow(
         :meth:`_armed_redraw`: opening a project is reconstruction, not a Run gesture,
         undo entry, or dirty notification.
         """
-        saved_fits = dict(self._fits)
+        # Drawn, exported and saved again in the unit the axes name, not the one saved.
         saved_columns = dict(self._fit_columns)
-        saved_last = self._last_fit
+        saved_fits = {key: self._fit_as_named_now(fit, saved_columns.get(key, ""),
+                                                  self._sources.get(key))
+                      for key, fit in self._fits.items()}
+        saved_last = next((saved_fits[key] for key, fit in self._fits.items()
+                           if fit is self._last_fit), self._last_fit)
         was_updating = self._updating
         self._workspace_snapshot_fits = (saved_fits, saved_columns)
         self._workspace_snapshot_rendering = True
@@ -7886,6 +7911,7 @@ class PlotsWindow(
             # Before the checklist is rebuilt, so the list shows the pruned truth.
             self._prune_legend_memory()
             self._sync_legend_entry_list()
+            self._sync_unit_names()
 
     def _redraw_current(self) -> None:
         # ``_pending_notes`` MEANS "THE CURRENT DRAW WANTS THIS", so the current draw
@@ -7906,7 +7932,7 @@ class PlotsWindow(
         # for keys the user has drawn away from, which is the point.
         self._pending_notes = {}
         if not self._sources:
-            self._message("No data yet — run detection or add measurements, then Refresh.")
+            self._message(_NO_DATA_NOTE)
             return
         drawn = self._drawn_frames()
         if not drawn:
@@ -7954,6 +7980,22 @@ class PlotsWindow(
             # so it was built without its numbers; rebuild the rows now that they exist.
             self._restyle_committed_legend()
         self._draw_provenance_caption()
+
+    def _shown_limits(self, col: str, src: PlotSource):
+        """The dwell limits the histogram marks and Details names for ``src``, or None.
+
+        The ones its table gives (:meth:`_dwell_inputs`). While a saved fit is shown without
+        being fitted again they are the ones that fit was made with.
+        """
+        inp = self._dwell_inputs(col, src)
+        snapshot = self._workspace_snapshot_fits
+        if inp is None or snapshot is None or self._applied_fit == _FIT_NONE:
+            return inp
+        fits, columns = snapshot
+        fit = fits.get(src.key)
+        if fit is None or str(columns.get(src.key, "")) not in ("", col):
+            return inp
+        return modules.inputs_of_saved_fit(inp, fit.meta, src.provenance.get("fs"))
 
     def _draw_histogram(self, drawn: list[tuple[PlotSource, pd.DataFrame]]) -> None:
         col = self._hist_col.currentText()
@@ -8008,6 +8050,7 @@ class PlotsWindow(
             # room to say so. It says nothing at all when there is nothing to say (Time
             # unit = s, linear x), because a pane that cries wolf is not read.
             *self._density_unit_notes(col, log_x, [df for _s, df in drawn]),
+            *self._unit_unknown_note(col),
         ]
         if multi:
             details.append(
@@ -8067,7 +8110,7 @@ class PlotsWindow(
         # region no source could report) and every one of them is named in Details.
         floors = []
         for src in (dict.fromkeys(g[3] for g in groups)):
-            inp = self._dwell_inputs(col, src)
+            inp = self._shown_limits(col, src)
             if inp is not None:
                 floors.append((src.label, inp))
         if floors:
@@ -8075,8 +8118,14 @@ class PlotsWindow(
             self._shade_below_limit(t_min, min(float(g[2].min()) for g in groups), log_x)
             for label, inp in floors:
                 who = f"{label}: " if len(floors) > 1 else ""
+                half = ("" if inp.gate_s is None else
+                        f", half a sample below the shortest dwell kept ({inp.gate_s:g} s)")
                 details.append(f"{who}detection limit t_min = {inp.t_min:g} s "
-                               f"(from {inp.t_min_source})")
+                               f"(from {inp.t_min_source}){half}")
+                if inp.ceiling_s is not None:
+                    details.append(
+                        f"{who}upper limit t_max = {inp.t_max:g} s (from max_dwell_s), half a "
+                        f"sample above the longest dwell kept ({inp.ceiling_s:g} s)")
             if len({round(f[1].t_min, 15) for f in floors}) > 1:
                 details.append(
                     "NOTE: these sources were detected at DIFFERENT resolutions, so their "
@@ -8643,6 +8692,8 @@ class PlotsWindow(
         try:
             self._figure_pending_sources = None
             self._sources = {}
+            self._offered_gains = {}
+            self._named_units = {}
             self._fits = {}
             self._fit_columns = {}
             self._last_fit = None
@@ -8749,7 +8800,8 @@ class PlotsWindow(
                              if name not in (xcol, ycol)}
             nonlinear_datasets.append(CurveDataset(
                 src.key, src.label, x[mask].copy(), y[mask].copy(), xcol, ycol,
-                _column_quantity(xcol)[1], _column_quantity(ycol)[1], sigma_columns,
+                self._column_quantity_for(xcol, src)[1], self._column_quantity_for(ycol, src)[1],
+                sigma_columns,
                 dict(src.provenance)))
         if not series:
             self._message("No points to plot for this pair (check the log-axis toggles).")

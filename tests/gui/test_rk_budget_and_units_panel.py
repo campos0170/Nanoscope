@@ -351,19 +351,20 @@ def test_the_pane_says_the_fit_is_coming_and_then_shows_it(plots, qtbot):
     these events", which is the opposite of the truth. Both states, out of the real
     Details pane, with the loop drained between.
 
-    THE QUOTED SENTENCE MOVED (2026-12-18). ``8661d35`` gave ``fit_dwell_exp_gamma`` an
-    optional bootstrap, so the fitter no longer says the family HAS no interval -- it
-    says none was REQUESTED, and names the way to ask for one:
+    THE QUOTED SENTENCE MOVED (2026-12-18, and again in sweep 11). ``8661d35`` gave
+    ``fit_dwell_exp_gamma`` an optional bootstrap, so the fitter no longer says the family HAS
+    no interval -- it says none was REQUESTED. No control in the app can request one, so it
+    no longer tells the user to:
 
         old  "no bootstrap CIs for this family: each replicate is a 12-start
               optimisation. The point estimates stand on the likelihood; compare
               families by BIC."
-        new  "no bootstrap CIs requested for this costly family; request a background
-              bootstrap to estimate uncertainty."
+        new  "no bootstrap CIs requested for this costly family, so no uncertainty
+              interval is computed for it."
 
-    That is a better sentence and it is kept. What this test asserts is unchanged in
-    substance: the deferred maximisation must arrive with the family's own explanation
-    of why no interval came with it, rather than arriving mute."""
+    What this test asserts is unchanged in substance: the deferred maximisation must arrive
+    with the family's own explanation of why no interval came with it, rather than arriving
+    mute."""
     pp = plots
     frame = _apo600_frame()
     pp.set_data({"apo": frame})

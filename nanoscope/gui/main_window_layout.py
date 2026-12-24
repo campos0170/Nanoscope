@@ -361,7 +361,7 @@ class _LayoutMixin:
         box.setWindowTitle("Reset window layout")
         box.setText("Put every panel and window back where it starts?")
         box.setInformativeText(
-            "The File manager, Inspector and Results panels return to their opening places "
+            "The Recordings, Inspector and Results panels return to their opening places "
             "and sizes, the Event inspector to its own window, and every remembered window "
             "size and place is forgotten. Your analysis is not changed.")
         reset = box.addButton("Reset", QtWidgets.QMessageBox.AcceptRole)

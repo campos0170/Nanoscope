@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 
-from ..analysis.reconcile import CONSENSUS_CURATION_CONFLICT_COL
+from ..analysis.reconcile import CONSENSUS_CURATION_CONFLICT_COL, CONSENSUS_MODULE_ID
 from ..core.identity import source_of
 from .main_window_seams import ask_export_path
 
@@ -74,6 +74,8 @@ class _ExportsMixin:
         # user selected another recording for a moment.
         if events is None or det.doc_id != fit.doc_id or int(det.channel) != int(fit.channel):
             return
+        if self._level_fit_is_parked_beside_another_table(det):
+            return      # another detector's table is on screen: these levels do not describe it
         kept, dropped = reconcile_levels(fit.payload, events)
         if kept is fit.payload:
             # IDENTITY, not `not dropped`: on the inputs reconcile_levels refuses to
@@ -91,14 +93,17 @@ class _ExportsMixin:
             # Straight into the store, not through add_result: this is a correction to a
             # table already there, and resultsChanged would re-enter this method.
             self._session.results.put(self._level_fit)
+            self._park_level_fit()
             self._push_level_fit(kept)
             self._act_export_levels.setEnabled(True)
+        first = self._analysis_panel.level_fit_first_step(det)
         self.statusBar().showMessage(
             (f"Sub-state levels dropped for {len(dropped)} event(s) whose span changed — "
              if dropped else
              "Sub-state levels dropped: the table no longer states which spans it "
              "describes — ")
-            + "re-run Analysis ▸ Fit sub-state levels (CUSUM)… to measure the new spans.",
+            + (f"{first}, then fit the levels." if first else
+               "re-run Analysis ▸ Fit sub-state levels (CUSUM)… to measure the new spans."),
             8000)
 
     def _refit_levels_for_event(self, event_id: int) -> None:
@@ -183,6 +188,9 @@ class _ExportsMixin:
             return
         if det.doc_id != fit.doc_id or int(det.channel) != int(fit.channel):
             return
+        if self._level_fit_is_parked_beside_another_table(det):
+            return      # the edited table is not the one these levels were fitted on
+        first = self._analysis_panel.level_fit_first_step(det)     # "" on a current table
         events = det.payload.df
         rows = events[events["event_id"].astype("int64") == int(event_id)]
         if rows.empty:
@@ -202,9 +210,14 @@ class _ExportsMixin:
         # case) this method returns at its `fit is None` guard and a mask edit does nothing
         # at all -- measured, twice, on the five-event fixture with the other four rejected.
         standing = getattr(self, "_level_fit", None) is not None
+        if tuple(fit.calibration_fingerprint) != tuple(
+                self._session.calibration(fit.doc_id, int(fit.channel)).fingerprint()):
+            return      # no splicing levels on the new gain into a fit on the old one
 
         if cold:
-            self._report_level_gap(event_id, level_gap_cold(int(event_id)))
+            self._report_level_gap(
+                event_id, level_gap_cold(int(event_id), reopened=cache is None,
+                                         first_step=first))
             return
 
         row = rows.iloc[0]
@@ -216,7 +229,8 @@ class _ExportsMixin:
             # the fit runs `accepted_only=True` and always will. The gesture that does work
             # is the accept, so that is what the sentence names now.
             self._report_level_gap(
-                event_id, level_gap_rejected(int(event_id), standing_fit=standing))
+                event_id, level_gap_rejected(int(event_id), standing_fit=standing,
+                                             first_step=first))
             return
         start, end = int(row["start_idx"]), int(row["end_idx"])
         if end - start < MIN_SAMPLES_FOR_LEVELS:
@@ -224,7 +238,7 @@ class _ExportsMixin:
                 event_id,
                 level_gap_too_short(int(event_id), n_samples=end - start,
                                     min_samples=MIN_SAMPLES_FOR_LEVELS,
-                                    standing_fit=standing),
+                                    standing_fit=standing, first_step=first),
                 msecs=8000)
             return
 
@@ -249,7 +263,7 @@ class _ExportsMixin:
             )
         except Exception as exc:  # noqa: BLE001 — a failed re-fit degrades to the drop
             self._report_level_gap(
-                event_id, level_gap_failed(int(event_id), detail=str(exc)))
+                event_id, level_gap_failed(int(event_id), detail=str(exc), first_step=first))
             return
         if fresh.empty:
             # The literal "a re-fit that yields zero levels" case, and it used to return in
@@ -258,7 +272,8 @@ class _ExportsMixin:
             # the same cached baseline with the same sigma and tau, so it resolves the same
             # nothing. The span is the only input a second attempt sees differently.
             self._report_level_gap(
-                event_id, level_gap_empty(int(event_id), standing_fit=standing))
+                event_id, level_gap_empty(int(event_id), standing_fit=standing,
+                                          first_step=first))
             return
 
         # SPLICE. `self._level_fit` may have been cleared entirely by the reconcile above (the
@@ -283,6 +298,7 @@ class _ExportsMixin:
         # is a correction to a table already there, and `add_result` would re-enter the
         # surface refresh that just called this.
         self._session.results.put(result)
+        self._park_level_fit()
         self._push_level_fit(merged)
         self._act_export_levels.setEnabled(True)
         self._analysis_panel.redraw_overlays()
@@ -367,6 +383,17 @@ class _ExportsMixin:
             f"{live:,.6g} Hz, so its times are on a clock the trace no longer has.", 12000)
         return True
 
+    def _stale_table_note(self, res) -> str:
+        """The amber line's sentence about ``res``, a table an export is writing, or ``""``.
+
+        A table stale on its calibration or its estimator is still exported -- only the sample
+        rate is refused (:meth:`_refuse_stale_export`) -- but never in silence: the status line
+        says so and the sidecar records it.
+        """
+        columns, stale = self._analysis_panel.table_staleness(
+            res.doc_id, res.channel, res.module_id)
+        return stale if columns else ""
+
     def _export_source(self, doc_id: str) -> "tuple[str, object | None]":
         """``(the FILE these rows came from, that document's meta)`` for an export.
 
@@ -434,12 +461,14 @@ class _ExportsMixin:
             total = int((~hand_made_mask(events.df)).sum())
             accepted = accepted[~hand_made_mask(accepted)]
         source_file, doc_meta = self._export_source(res.doc_id)
+        stale = self._stale_table_note(res)
         try:
             out = write_events_export(
                 accepted, str(path),
                 provenance=self._export_provenance(events.provenance, accepted),
                 source_file=source_file, detector=res.module_id, meta=doc_meta,
                 include_added=include, n_added_excluded=n_excluded,
+                calibration=res.calibration_fingerprint, stale=stale,
                 # How many rows the table this export came FROM had, so the sidecar's
                 # `curation.n_withheld` is the exact count rather than the one inferred
                 # from `provenance['n_events']` (which a merge or a hand-add can leave
@@ -451,9 +480,11 @@ class _ExportsMixin:
                 self, "Export events", f"Could not write the export:\n{exc}")
             return
         left_out = (f" {n_excluded} hand-made event(s) left out." if n_excluded else "")
+        warning = f" ⚠ This table is stale: {stale}" if stale else ""
         self.statusBar().showMessage(
             f"Wrote {len(accepted)} accepted event(s) of {total} to "
-            f"{out['data'].name} (+ provenance {out['meta'].name}).{left_out}", 8000)
+            f"{out['data'].name} (+ provenance {out['meta'].name}).{left_out}{warning}",
+            12000 if stale else 8000)
         # The recovery copy must never be older than a CSV that just left the app (s4).
         self._flush_recovery_now()
         self._disclose_identity_notes("Export events", list(out.values()))
@@ -530,10 +561,256 @@ class _ExportsMixin:
         # against whatever detection came back, its event_ids naming different events. A
         # fit this method has just declared invalid must not survive anywhere.
         if stale is not None:
+            self._level_fit_records.pop((stale.doc_id, int(stale.channel)), None)
             self._session.results.drop(stale.doc_id, stale.channel, stale.module_id)
             # The store drop emits nothing, so tell the panel to take the STEP overlay
             # off the trace now — not on whatever curation edit happens to come next.
             self._analysis_panel.redraw_overlays()
+
+    # -- the sub-state level fits, one per recording and channel -------------------------------
+    def _sync_level_fit(self, det) -> None:
+        """Retire the level fits whose tables are gone, and take the selection's into hand.
+
+        A fit belongs to the exact event table it was fitted on: its anchor, the frame. The store
+        holds one per recording and channel and the window one "in hand"; each is judged by the
+        same test, so re-detecting a recording retires its fit whichever one is in hand.
+
+        Selecting somewhere else is not a statement about the levels: a recording with no
+        detection leaves the fit in hand where it is, and any other recording or channel swaps in
+        its own (or none) without touching the one put down.
+        """
+        from ..analysis.cusum import reconcile_levels
+        from ..analysis.events import EventSet
+
+        self._park_level_fit()
+        held = self._level_fit
+        if held is not None and not self._level_anchor_holds(
+                held.doc_id, held.channel, self._level_fit_frame):
+            if not self._reanchor_level_fit((held.doc_id, int(held.channel))):
+                self._invalidate_level_fit()
+        for key, record in list(self._level_fit_records.items()):
+            if self._session.results.get(*key, "fit.levels") is not record[0]:
+                del self._level_fit_records[key]        # replaced, or gone with its recording
+            elif (not self._level_anchor_holds(*key, record[1])
+                    and not self._reanchor_level_fit(key)):
+                del self._level_fit_records[key]
+                self._session.results.drop(*key, "fit.levels")
+                self._analysis_panel.redraw_overlays()
+
+        # FIRST SIGHT: a stored fit this window never anchored is one reopened from a project.
+        for fit in self._session.results.for_module("fit.levels"):
+            key = (fit.doc_id, int(fit.channel))
+            record = self._level_fit_records.get(key)
+            if (record is not None and record[0] is fit) or getattr(fit.payload, "empty", True):
+                continue
+            live = tuple(self._session.calibration(*key).fingerprint())
+            shown = self._analysis_panel.stored_to_show(*key)    # the tie-break
+            best, best_score = None, None
+            for table in self._session.results.for_doc(fit.doc_id):
+                if (int(table.channel) != key[1] or not isinstance(table.payload, EventSet)
+                        or table.module_id == CONSENSUS_MODULE_ID):
+                    continue
+                # An older build could save a fit beside a table re-detected at another gain: one
+                # measured under neither that table's calibration nor the live one is not adopted.
+                if tuple(fit.calibration_fingerprint) not in (
+                        live, tuple(table.calibration_fingerprint)):
+                    continue
+                kept, _dropped = reconcile_levels(fit.payload, table.payload.df)
+                score = (0 if kept is None else kept["event_id"].nunique(), table is shown)
+                if best_score is None or score > best_score:
+                    best, best_score = table, score
+            if best is not None:
+                # At the old end of the order: a reopened fit has no inputs to hold on to.
+                self._level_fit_records.pop(key, None)
+                self._level_fit_records = {
+                    key: (fit, best.payload.df, None,
+                          self._level_fit_run(*key, best.payload.df)),
+                    **self._level_fit_records}
+
+        if det is None:
+            return
+        key = (det.doc_id, int(det.channel))
+        held = self._level_fit
+        if held is not None and (held.doc_id, int(held.channel)) == key:
+            return
+        record = self._level_fit_records.get(key)
+        if record is None and held is None:
+            return
+        self._level_fit, self._level_fit_frame, self._level_fit_inputs = (
+            record[:3] if record is not None else (None, None, None))
+        payload = self._levels_for_detection(det)
+        for win in (self._event_inspector, self._event_gallery):
+            if win is not None:
+                # Only onto the table they are fitted on: these windows are re-fed after this.
+                win.set_levels(payload if win.frame() is det.payload.df else None)
+
+    def _park_level_fit(self) -> None:
+        """Keep the record of the fit in hand in step with the window's own copy of it."""
+        fit = self._level_fit
+        if fit is None:
+            return
+        key = (fit.doc_id, int(fit.channel))
+        if self._session.results.get(*key, "fit.levels") is not fit:
+            return
+        record = self._level_fit_records.get(key)
+        if record is not None and record[0] is fit and record[1] is self._level_fit_frame:
+            run = record[3]
+        else:
+            run = self._level_fit_run(*key, self._level_fit_frame)
+        records = self._level_fit_records
+        records.pop(key, None)      # the dict is in the order the fits were last held
+        records[key] = (fit, self._level_fit_frame, self._level_fit_inputs, run)
+        # The re-fit inputs hold a baseline track as long as the recording, so only two fits hold
+        # theirs: the two last held among those that have any. A record without them takes
+        # neither place: ``{}`` is let go this session, ``None`` never held (reopened).
+        for old in [k for k in records if records[k][2]][:-2]:
+            records[old] = (records[old][0], records[old][1], {}, records[old][3])
+
+    def _level_fit_run(self, doc_id: str, channel: int, frame) -> "tuple | None":
+        """What tells one detection run from another: stamps a curation edit and its Undo carry
+        over and a re-run does not. ``None`` when ``frame`` is not a stored event table."""
+        from ..analysis.events import EventSet
+        from ..analysis.modules import detection_signal_key
+
+        for table in self._session.results.for_doc(doc_id):
+            if (int(table.channel) == int(channel) and isinstance(table.payload, EventSet)
+                    and table.payload.df is frame):
+                prov = table.payload.provenance or {}
+                try:
+                    signal = detection_signal_key(prov)
+                except Exception:  # noqa: BLE001 — a policy this build will not re-measure under
+                    signal = None
+                return (table.module_id, tuple(table.calibration_fingerprint),
+                        table.baseline_fingerprint, prov.get("detected_at"), signal)
+        return None
+
+    def _level_anchor_holds(self, doc_id: str, channel: int, frame) -> bool:
+        """Is the table a level fit was measured on still stored for its recording and channel?"""
+        return self._session.has_document(doc_id) and any(
+            getattr(getattr(table, "payload", None), "df", None) is frame
+            for table in self._session.results.for_doc(doc_id)
+            if int(getattr(table, "channel", -1)) == int(channel))
+
+    @staticmethod
+    def _levels_on_another_state(levels, events) -> tuple:
+        """``(kept, changed, gone)`` for a level table put beside another state of its run's table.
+
+        A level group goes with the event that has the very span it tiles, and takes that event's
+        ``event_id``: the Undo or Redo of a merge numbers the events anew. A group whose span no
+        event has is left out, and is counted in ``changed`` when its event is still in the table
+        with another span (an event no group took carries its id, or overlaps it), else in
+        ``gone``. ``kept`` is ``levels`` itself when nothing differs, ``None`` when none is left.
+        """
+        from bisect import bisect_left
+        from itertools import accumulate
+
+        from ..analysis.cusum import reconcile_levels
+
+        kept, dropped = reconcile_levels(levels, events)       # by event_id
+        if kept is levels or (kept is None and not dropped):
+            return kept, 0, 0       # every group where it was, or a table that cannot be checked
+        ids = levels["event_id"].astype("int64")
+        groups = levels.groupby(ids).agg(start=("start_idx", "min"), end=("end_idx", "max"))
+        rows = [(int(i), int(a), int(b)) for i, a, b in
+                zip(events["event_id"], events["start_idx"], events["end_idx"])]
+        at_span: dict = {}
+        for eid, start, end in rows:
+            at_span.setdefault((start, end), []).append(eid)
+        new_ids = {}
+        for eid, start, end in groups.itertuples():
+            found = at_span.get((start, end))
+            if found:
+                new_ids[eid] = eid if eid in found else found[0]
+                found.remove(new_ids[eid])
+        taken = set(new_ids.values())
+        free = sorted((start, end, eid) for eid, start, end in rows if eid not in taken)
+        free_ids = {eid for _start, _end, eid in free}
+        starts = [start for start, _end, _eid in free]
+        reach = list(accumulate((end for _start, end, _eid in free), max))
+        lost = [group for group in groups.itertuples() if group.Index not in new_ids]
+        changed = 0
+        for group in lost:
+            before = bisect_left(starts, group.end)     # the free events that start before it ends
+            changed += group.Index in free_ids or (before > 0 and reach[before - 1] > group.start)
+        if not lost and all(old == new for old, new in new_ids.items()):
+            return levels, 0, 0
+        keep = ids.isin(list(new_ids))
+        if not keep.any():
+            return None, changed, len(lost) - changed
+        kept = levels[keep].assign(event_id=ids[keep].map(new_ids).astype(levels["event_id"].dtype))
+        return (kept.sort_values(["event_id", "level_idx"], kind="stable").reset_index(drop=True),
+                changed, len(lost) - changed)
+
+    def _reanchor_level_fit(self, key: tuple) -> bool:
+        """An Undo or Redo put back another state of the very run a fit was measured on: move the
+        fit's anchor to it, keep the levels of every event whose span is still there under the id
+        it has now (:meth:`_levels_on_another_state`), and drop the rest. ``False`` when no
+        levels are left, or when that is not what replaced the table (a re-run, a merge, a
+        discard), and the whole fit is retired."""
+        from dataclasses import replace
+
+        from ..analysis.cusum import levels_summary
+
+        record = self._level_fit_records.get(key)
+        announced = self._session.announcing
+        if record is None or announced is None or not self._history.is_applying():
+            return False
+        fit, _frame, inputs, run = record
+        doc_id, channel, module_id = announced
+        if run is None or (doc_id, channel) != key or module_id != run[0]:
+            return False
+        table = self._session.results.get(doc_id, channel, module_id)
+        if table is None or self._level_fit_run(doc_id, channel, table.payload.df) != run:
+            return False
+        kept, changed, gone = self._levels_on_another_state(fit.payload, table.payload.df)
+        self._levels_dropped_by_step += changed
+        self._levels_gone_by_step += gone
+        if kept is None:
+            return False
+        held = fit is self._level_fit
+        moved = kept is not fit.payload
+        if moved:
+            fit = replace(fit, payload=kept, scalars=levels_summary(kept))
+            self._session.results.put(fit)      # put, not add_result, which would re-enter this
+        self._level_fit_records[key] = (fit, table.payload.df, inputs, run)
+        if held:
+            self._level_fit, self._level_fit_frame = fit, table.payload.df
+        if moved:
+            # The panel drew the step overlay as the table landed, from the levels as they were.
+            self._analysis_panel.redraw_overlays()
+        return True
+
+    def _set_aside_level_fit(self, key: tuple) -> None:
+        """The table at ``key`` has just been taken away: if the channel's level fit was measured
+        on it, keep the fit's record for the Undo or Redo that brings the table back
+        (:meth:`_put_back_level_fit`). Called before the sync that retires the fit."""
+        doc_id, channel = key[0], int(key[1])
+        self._park_level_fit()
+        record = self._level_fit_records.get((doc_id, channel))
+        if record is None or self._level_anchor_holds(doc_id, channel, record[1]):
+            return      # no fit, or one measured on another table that is still here
+        aside = self._level_fits_set_aside
+        aside.pop(id(record[1]), None)
+        aside[id(record[1])] = record       # the record holds the frame, so its id stays its own
+        # The same bound as the parked fits, counted among the fits set aside that still have
+        # their re-fit inputs: the two of those set aside last keep them.
+        for old in [k for k in aside if aside[k][2]][:-2]:
+            aside[old] = (aside[old][0], aside[old][1], {}, aside[old][3])
+
+    def _put_back_level_fit(self, table) -> None:
+        """``table``, which was taken away, is about to be installed again: put back the level fit
+        set aside with it. A fit made on the channel since stands: the store holds only one."""
+        frame = getattr(table.payload, "df", None)
+        record = self._level_fits_set_aside.get(id(frame))
+        if record is None or record[1] is not frame:
+            return
+        fit = record[0]
+        key = (fit.doc_id, int(fit.channel))
+        if self._session.results.get(*key, "fit.levels") is not None:
+            return
+        del self._level_fits_set_aside[id(frame)]
+        self._session.results.put(fit)      # the table's own install announces both
+        self._level_fit_records[key] = record
 
     def _export_levels(self) -> None:
         """File ▸ Export ▸ Export sub-state levels… — the fitted level table plus its sidecar.
@@ -542,7 +819,11 @@ class _ExportsMixin:
         for the same reason the events sidecar carries the baseline estimator: those
         numbers decide how many levels an event HAS, and a table that cannot name them
         cannot be compared with one exported next month.
+
+        It writes the SELECTION's fit, described by the table that fit was measured on, and
+        leaves out the rows of events rejected since (they stay in the fit, for an accept).
         """
+        from ..analysis.events import MANUAL_MODULE_ID
         from ..analysis.scoring import levels_export_paths, write_levels_export
 
         # PASS THROUGH THE RECONCILER, do not read around it. Every path that moves a
@@ -552,6 +833,7 @@ class _ExportsMixin:
         # have" then rests on the refresher having fired, not on the export. It is
         # idempotent and a no-op when nothing moved (identity return), so this costs
         # nothing and makes the export a passer-through instead of a second reader.
+        self._sync_export_action()
         self._reconcile_level_fit()
 
         result = getattr(self, "_level_fit", None)
@@ -561,9 +843,10 @@ class _ExportsMixin:
                 "Run Analysis ▸ Fit sub-state levels (CUSUM)… first — there are no "
                 "fitted levels to export.")
             return
-        # The sidecar's ``fs`` is the detection on screen's, its origin the recording's.
-        shown = self._analysis_panel.current_detection()
-        if shown is not None and self._refuse_stale_export(shown):
+        # The sidecar's ``fs`` is the fitted table's, its origin that table's recording's.
+        table = next((t for t in self._session.results.for_doc(result.doc_id)
+                      if getattr(t.payload, "df", None) is self._level_fit_frame), None)
+        if table is not None and self._refuse_stale_export(table):
             return
 
         path = ask_export_path(
@@ -573,24 +856,68 @@ class _ExportsMixin:
         if path is None:
             return
         source_file, doc_meta = self._export_source(result.doc_id)
-        det = self._analysis_panel.current_detection()
         prov = {}
-        if det is not None and getattr(det.payload, "provenance", None):
-            prov = dict(det.payload.provenance)
+        if table is not None and getattr(table.payload, "provenance", None):
+            prov = dict(table.payload.provenance)
+        rows, left_out = result.payload, 0
+        if table is not None and result.params.get("accepted_only", True):
+            events = table.payload.df
+            accepted = events.loc[events["accepted"].astype(bool), "event_id"].astype("int64")
+            mine = rows["event_id"].astype("int64").isin(set(accepted.tolist()))
+            left_out = int(rows.loc[~mine, "event_id"].nunique())
+            rows = rows[mine]
+        # The stale mark is about the numbers written, which are the FIT's, and the table's own
+        # sentence is not the whole of it. A fit run under a gain since taken back is stale on
+        # a current table. A fit run since a gain change is stale too: it reads the live trace
+        # but takes its noise, direction and open-pore settings from the table.
+        note = self._stale_table_note(table) if table is not None else ""
+        live = tuple(self._session.calibration(result.doc_id, int(result.channel)).fingerprint())
+        fit_moved = tuple(result.calibration_fingerprint) != live
+        table_moved = table is not None and tuple(table.calibration_fingerprint) != live
+        stale = note
+        if fit_moved and not table_moved:
+            stale = ("Calibration changed since these sub-state levels were fitted, so their "
+                     "depths are on another gain/offset. Re-run Analysis ▸ Fit sub-state levels "
+                     "(CUSUM)… to measure them on this one.")
+            if note:        # about the estimator or the reference, and still true
+                stale += " " + note
+        elif table_moved and not fit_moved:
+            built, source, repair = (
+                ("built", "Manual table", "Rebuild the Manual table")
+                if table.module_id == MANUAL_MODULE_ID else
+                ("detected", "detection", "Re-run detection"))
+            # A current the user typed is not converted with the gain: the repair would reuse it.
+            reference = (table.payload.provenance or {}).get("baseline_open_pore_reference")
+            typed = ("The known open-pore current is used as typed, so check it against this "
+                     "gain/offset first. "
+                     if isinstance(reference, dict) and reference.get("mode") == "constant"
+                     else "")
+            stale = (f"The events these levels were fitted on were {built} under another "
+                     "gain/offset, and the fit takes its noise level, event direction and "
+                     f"open-pore settings from that {source}. {typed}{repair} and then "
+                     "Analysis ▸ Fit sub-state levels (CUSUM)… to measure them on this one.")
+            # The table's sentence names its calibration and stops there.
+            estimator = self._analysis_panel.estimator_staleness(table)
+            if estimator:
+                stale += " " + estimator
         try:
             out = write_levels_export(
-                result.payload, str(path), provenance=prov,
+                rows, str(path), provenance=prov,
                 cusum_params=dict(result.params),
                 source_file=source_file,
-                detector=det.module_id if det is not None else "",
-                meta=doc_meta)
+                detector=table.module_id if table is not None else "",
+                meta=doc_meta, calibration=result.calibration_fingerprint, stale=stale)
         except Exception as exc:  # noqa: BLE001 — an export failure is reported, never crashes
             QtWidgets.QMessageBox.warning(
                 self, "Export sub-state levels", f"Could not write the export:\n{exc}")
             return
+        omitted = (f" The levels of {left_out} rejected event(s) were left out."
+                   if left_out else "")
+        warning = f" ⚠ This table is stale: {stale}" if stale else ""
         self.statusBar().showMessage(
-            f"Wrote {len(result.payload)} level row(s) to {out['data'].name} "
-            f"(+ provenance {out['meta'].name}).", 8000)
+            f"Wrote {len(rows)} level row(s) of "
+            f"{self._session.document(result.doc_id).display_name} to {out['data'].name} "
+            f"(+ provenance {out['meta'].name}).{omitted}{warning}", 12000 if stale else 8000)
 
     def _density_results(self):
         """Exact shown detection owners eligible for the multi-recording density."""
@@ -628,11 +955,33 @@ class _ExportsMixin:
                     n -= 1
             return n
 
+        def _distinct(names: list[str], folders: list[str]) -> list[str]:
+            """Legend labels cut to 32 characters, never two alike.
+
+            The groups are a dict keyed by label, so a repeated label replaced the earlier
+            recording and the figure and its source data left it out. A clash takes the whole
+            name, then the folder (one file name in two folders), then a number.
+            """
+            short = [name[:32] for name in names]
+            labels = [name if short.count(cut) > 1 else cut for name, cut in zip(names, short)]
+            labels = [f"{lab} ({folder})" if folder and labels.count(lab) > 1 else lab
+                      for lab, folder in zip(labels, folders)]
+            taken: set[str] = set()
+            for i, lab in enumerate(labels):
+                number = 2
+                while labels[i] in taken:
+                    labels[i] = f"{lab} ({number})"
+                    number += 1
+                taken.add(labels[i])
+            return labels
+
         out = []
         for res in self._density_results():
             acc = res.payload.accepted
             stem = (Path(self._session.document(res.doc_id).meta.path).stem
                     if self._session.has_document(res.doc_id) else source_of(res.doc_id))
+            folder = (Path(self._session.document(res.doc_id).meta.path).parent.name
+                      if self._session.has_document(res.doc_id) else "")
             # The SHARED resolver, not a local copy. This block used to look only for a
             # VOLTAGE channel, so a current-only recording — every CSV export the owner has —
             # never got a voltage label and fell through to the filename stub, printing
@@ -646,7 +995,7 @@ class _ExportsMixin:
                     volts = None if got is None else float(got[0])
                 except Exception:      # noqa: BLE001 - a label must never break the figure
                     volts = None
-            out.append((len(acc.df), stem, volts, acc))
+            out.append((len(acc.df), stem, volts, acc, folder))
         out.sort(key=lambda t: -t[0])
 
         # LABEL BY WHAT DISTINGUISHES THEM. A legend is the whole point of this figure and
@@ -655,17 +1004,18 @@ class _ExportsMixin:
         # reports a DIFFERENT applied voltage, that is the axis of the comparison and the
         # label writes itself; otherwise fall back to the filename with the common prefix
         # and suffix stripped, which leaves exactly the part that differs.
-        vs = [v for _n, _s, v, _e in out]
+        vs = [v for _n, _s, v, _e, _f in out]
         if len(out) > 1 and all(v is not None for v in vs) and len({round(v) for v in vs}) == len(vs):
-            return {f"{v:.0f} mV": ev for _n, _s, v, ev in out}
-        stems = [s_ for _n, s_, _v, _e in out]
+            return {f"{v:.0f} mV": ev for _n, _s, v, ev, _f in out}
+        stems = [s_ for _n, s_, _v, _e, _f in out]
         head = _common(stems) if len(stems) > 1 else 0
         tail = _common([s_[::-1] for s_ in stems]) if len(stems) > 1 else 0
-        labels = []
+        cores = []
         for s_ in stems:
             core = s_[head: len(s_) - tail] if (head or tail) else s_
-            labels.append((core or s_)[:32])
-        return {lab: ev for lab, (_n, _s, _v, ev) in zip(labels, out)}
+            cores.append(core or s_)
+        labels = _distinct(cores, [f for _n, _s, _v, _e, f in out])
+        return {lab: ev for lab, (_n, _s, _v, ev, _f) in zip(labels, out)}
 
     #: Amplitude measures the density figure can use, as (column, axis label).
     #:
@@ -927,6 +1277,7 @@ class _ExportsMixin:
             TRAINING_SELECTION_ALL,
             TRAINING_SELECTION_REVIEWED,
             build_training_frame,
+            hand_made_mask,
             training_export_paths,
             write_training_export,
         )
@@ -941,6 +1292,11 @@ class _ExportsMixin:
             return
 
         df = res.payload.df
+        include = self._include_hand_made() or res.module_id == "detect.manual"
+        if not include:
+            # Everything asked, counted and warned about below is over the rows the switch
+            # keeps, which are the rows the file can hold.
+            df = df[~hand_made_mask(df)]
         n_reviewed = len(build_training_frame(
             df, selection=TRAINING_SELECTION_REVIEWED))
         n_accepted = len(build_training_frame(
@@ -983,8 +1339,11 @@ class _ExportsMixin:
                 (f"{n_unresolved_curation:,} reviewed decision(s) remain contradictory; "
                  "explicitly Accept or Reject them before using Reviewed export."
                  if n_unresolved_curation else
-                 "No event in this table records a human review yet. Review both accepted "
-                 "and rejected examples before exporting supervised-learning truth.")
+                 ("No event in this table records a human review yet. " if include else
+                  "Apart from any hand-made events, which are switched off, no event in this "
+                  "table records a human review yet. ")
+                 + "Review both accepted and rejected examples before exporting "
+                 "supervised-learning truth.")
             )
             # With no reviewed truth, Return must not quietly downgrade the export to
             # unreviewed accepted candidates. That remains available as an explicit click.
@@ -1098,27 +1457,32 @@ class _ExportsMixin:
         # Supply a copy only at this GUI export seam so the sidecar explains each dynamic
         # label column without mutating the stored detector provenance.
         export_provenance["label_vocabulary"] = self._label_vocab.to_json()
-        include = self._include_hand_made() or res.module_id == "detect.manual"
+        stale = self._stale_table_note(res)
         try:
             out = write_training_export(
                 res.payload.df, path, provenance=export_provenance,
                 source_file=source_file, detector=res.module_id,
-                selection=selection, meta=doc_meta, include_added=include)
+                selection=selection, meta=doc_meta, include_added=include,
+                calibration=res.calibration_fingerprint, stale=stale)
         except Exception as exc:  # noqa: BLE001 — an export failure is reported, never crashes
             QtWidgets.QMessageBox.warning(
                 self, "Export events for training",
                 f"Could not write the training export:\n{exc}")
             return
-        n_sel = len(build_training_frame(df, selection=selection, include_added=include))
+        n_sel = len(build_training_frame(df, selection=selection))
+        n_excluded = len(build_training_frame(res.payload.df, selection=selection)) - n_sel
         selection_label = {
             TRAINING_SELECTION_REVIEWED: "reviewed decision",
             TRAINING_SELECTION_ACCEPTED: "accepted candidate",
             TRAINING_SELECTION_ALL: "raw candidate",
         }[selection]
+        left_out = (f" {n_excluded} hand-made event(s) left out." if n_excluded else "")
+        warning = f" ⚠ This table is stale: {stale}" if stale else ""
         self.statusBar().showMessage(
             f"Wrote {n_sel} {selection_label}{'' if n_sel == 1 else 's'} to "
             f"{out['data'].name} "
-            f"(+ provenance {out['meta'].name}).", 8000)
+            f"(+ provenance {out['meta'].name}).{left_out}{warning}",
+            12000 if stale else 8000)
 
     def _edit_report_figure(self, *, kind=None):
         """Build one chosen report once, then transfer its retained artists to an editor."""
@@ -1193,7 +1557,10 @@ class _ExportsMixin:
                 axis = self._session.x_axis(result.doc_id)
                 if not axis.is_time:
                     raise ValueError("The recording no longer has a time axis.")
-                figure, _ = figures.trace_preview(channel, axis, events=events)
+                # The recording's meta names the clock on the time axis (and t0_s in the CSV).
+                figure, _ = figures.trace_preview(
+                    channel, axis, events=events,
+                    meta=self._session.document(result.doc_id).meta)
             if not source_is_current():
                 raise ValueError("The source changed while generating the figure. Choose it again.")
             data = getattr(figure, "_nanoscope_source_data", None)
@@ -1269,8 +1636,10 @@ class _ExportsMixin:
             ch = self._session.calibrated(res.doc_id, res.channel)
             xax = self._session.x_axis(res.doc_id)
             if xax.is_time:
+                rec_meta = self._session.document(res.doc_id).meta
                 builders.append(
-                    ("trace", lambda: figures.trace_preview(ch, xax, events=events)))
+                    ("trace", lambda: figures.trace_preview(
+                        ch, xax, events=events, meta=rec_meta)))
         except Exception:
             pass
 
@@ -1320,7 +1689,7 @@ class _ExportsMixin:
                 "Nothing was written. Press Generate standard report figures… again to export the detection "
                 "that is current now.")
             return
-        stem = base.with_suffix("")
+        stem = figures.figure_stem(base)
 
         # ONE staged set across the WHOLE export, not one per figure. The user consented to
         # a list of twelve files; three of them landing beside nine survivors of a previous
@@ -1522,7 +1891,7 @@ class _ExportsMixin:
         """
         from ..plot import figures
 
-        stem = Path(base).with_suffix("")
+        stem = figures.figure_stem(base)
         return [p for name in names
                 for p in figures.figure_output_paths(f"{stem}_{name}.pdf")]
 

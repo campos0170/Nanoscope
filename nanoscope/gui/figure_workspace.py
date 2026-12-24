@@ -528,6 +528,19 @@ class FigureWorkspace(QtCore.QObject):
             self._changed(figure_id)
         return True
 
+    def commit_pages(self):
+        """Commit the field being typed in and checkpoint every page, as a capture does.
+
+        A checkpoint that finds its page changed marks the session changed, so a save calls
+        this before it reads the revision it is writing (sweep 11, S11-73). A page that
+        cannot be checkpointed is reported by :meth:`capture_workspace`.
+        """
+        if self._read_only:
+            return
+        self._commit_focus()
+        for key in tuple(self._entries):
+            self.checkpoint(key)
+
     def _watch(self, key, entry):
         epoch, identity = self._epoch, entry.identity
         def valid():

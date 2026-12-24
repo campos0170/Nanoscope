@@ -104,6 +104,7 @@ __all__ = [
     "to_recording_s",
     "to_instrument_s",
     "format_t0",
+    "ms_text",
     "axis_label",
     "field_note",
     "both_clocks",
@@ -362,6 +363,21 @@ def _display_factor(unit: str) -> float:
     if unit not in ("s", "ms"):
         raise ValueError("Clock presentation must use seconds or milliseconds")
     return 1000. if unit == "ms" else 1.
+
+
+def ms_text(ms: float, *, brief: bool = False) -> str:
+    """A time in milliseconds in plain figures, never ``1.2e+04``.
+
+    Four significant digits below 10 s, then thousands separated (``12,000``), as the Noise
+    page writes Start and End. *brief* writes three significant digits below 1 s instead, as
+    the Preprocess workspace and the filter notes do.
+    """
+    if brief and abs(ms) < 999.5:       # where ``.3g`` turns to exponent form
+        return f"{ms:.3g}"
+    if abs(ms) < 9999.5:                # where ``.4g`` turns to exponent form
+        return f"{ms:.4g}"
+    text = f"{ms:,.1f}"
+    return text[:-2] if text.endswith(".0") else text
 
 
 def format_t0(offset_s: float | None, *, display_unit: str = "s") -> str:

@@ -11,8 +11,9 @@ def test_cusum_floor_uses_detector_sample_gate_and_schmitt_keeps_duration_gate()
         prov={'detector':detector,'fs':fs,'min_dwell_s':.001}
         if samples:prov['min_dwell_samples']=samples
         floor,source,note=resolve_t_min(prov)
-        assert floor == 50/fs and source=='min_dwell_samples/fs' and note
-    assert resolve_t_min({'detector':'schmitt_hysteresis','fs':fs,'min_dwell_s':.001})[0]==.001
+        assert floor == 49.5/fs and source=='min_dwell_samples/fs' and note
+    # Schmitt compares seconds: 50 samples are 0.99999998 ms at this rate, so it keeps 51 and more.
+    assert resolve_t_min({'detector':'schmitt_hysteresis','fs':fs,'min_dwell_s':.001})[0]==50.5/fs
 
 
 def test_csv_quantization_at_cusum_floor_does_not_require_editing_events():

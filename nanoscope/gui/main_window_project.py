@@ -13,11 +13,14 @@ methods.
 from __future__ import annotations
 
 # Imports copied from main_window.py; the unused ones are pruned.
+import functools
 import os
+import traceback
 from pathlib import Path
 from typing import Any
 
-from PySide6 import QtWidgets
+import shiboken6
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.layer import ColourRegistry
 from ..core.analysis_workspace import OWNED_ARTIFACT_IDS
@@ -40,6 +43,45 @@ from .main_window_shared import (
     _stored_baseline_fingerprint,
 )
 from .main_window_seams import ask_export_path, locked_project_read
+from .worker_thread import detached_count
+
+
+def _restores_own_work(method):
+    """What ``method`` installs is the restore's own work, not an edit of the user's.
+
+    ``_mark_dirty`` does nothing during a restore, because a restore writes everything back.
+    An edit that is not the restore's must not be lost with it: outside these methods it is
+    noted, and the finished restore leaves the window unsaved (sweep 11, S11-08).
+    """
+    @functools.wraps(method)
+    def installing(self, *args, **kwargs):
+        self._restore_installing += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._restore_installing -= 1
+
+    return installing
+
+
+def _abandons_restore_on_error(method):
+    """An error that nothing inside ``method`` handled ends the restore it happened in.
+
+    Raised out of a slot it would leave the window as it stood: locked, or still in restore
+    mode, where Save is refused for as long as the window stays open. Outside a restore the
+    error goes on as usual.
+    """
+    @functools.wraps(method)
+    def guarded(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 -- said in the banner by _abandon_restore
+            if not self._restoring:
+                raise
+            traceback.print_exc()
+            self._abandon_restore(exc)
+
+    return guarded
 
 
 class _ProjectMixin:
@@ -261,6 +303,17 @@ class _ProjectMixin:
         prepare_sample_rate_workspace(workspace.extra)
         workspace.extra[RATE_KEY] = capture_sample_rate_declarations(
             session, workspace.extra.get(RATE_KEY, []))
+        # ...and what each channel called its unit under its earlier gains, which names the
+        # tables measured under them. Nothing is written where no gain was changed.
+        from ..core.unit_label_state import (
+            WORKSPACE_KEY as UNIT_KEY, capture_unit_labels, prepare_unit_label_workspace,
+        )
+        prepare_unit_label_workspace(workspace.extra)
+        earlier_units = capture_unit_labels(
+            session, workspace.extra.get(UNIT_KEY),
+            unrestored={record.doc_id for record in carried.get("results", [])})
+        if earlier_units or UNIT_KEY in workspace.extra:
+            workspace.extra[UNIT_KEY] = earlier_units
         from ..core.table_choice_state import (
             WORKSPACE_KEY as CHOICE_KEY, capture_table_choices, prepare_table_choice_workspace,
         )
@@ -347,9 +400,24 @@ class _ProjectMixin:
             return self._write_project(self._project_path)
         return self._save_project_as()
 
+    def _refuse_save_while_restoring(self) -> bool:
+        """True, and said, while a project is still reopening its recordings.
+
+        The session then holds only what has loaded so far, so a save would rewrite the file
+        with that and no more (sweep 11, S11-08). Nothing is written.
+        """
+        if not self._restoring:
+            return False
+        self.statusBar().showMessage(
+            "The project is still reopening its recordings; save it when that has finished. "
+            "Nothing was written.", 8000)
+        return True
+
     def _save_project_as(self) -> bool:
         """File ▸ Save Project As… — always prompts for a .nanoscope path. Returns True when
         a file was written, False if the dialog was cancelled or the save failed."""
+        if self._refuse_save_while_restoring():
+            return False
         save_epoch = self._figure_project_epoch
         recovery_target = self._recovery_suggested_project_path
         start = (str(Path(self._project_path).parent) if self._project_path else
@@ -363,14 +431,27 @@ class _ProjectMixin:
                       str(Path(start) / "analysis.nanoscope"))
         # `outputs` applies the SAME .nanoscope normalisation the write does, so the
         # overwrite prompt is about the file that will actually be replaced — typing
-        # "study" over an existing study.nanoscope has to warn, not sail past.
+        # "study" over an existing study.nanoscope has to warn, not sail past. It also notes
+        # the revision that prompt is about: Replace approves that one, so the write asks
+        # again only if the file changes afterwards (sweep 11, S11-76).
+        asked_about: list[ProjectDiskStamp | None] = []
+
+        def outputs(path: Path) -> tuple[Path]:
+            target = _with_project_suffix(str(path))
+            try:
+                asked_about.append(self._disk_stamp_of(target))
+            except OSError:          # the write reports what is wrong with the file
+                asked_about.append(None)
+            return (Path(target),)
+
         chosen = ask_export_path(
             self._project_save_parent(), title="Save Project", suggestion=suggestion,
             filters="NanoScope project (*.nanoscope);;All files (*)",
-            outputs=lambda p: (Path(_with_project_suffix(str(p))),))
+            outputs=outputs)
         if chosen is None or self._figure_project_epoch != save_epoch:
             return False
-        return self._write_project(_with_project_suffix(str(chosen)))
+        return self._write_project(_with_project_suffix(str(chosen)),
+                                   replaceable=asked_about[-1] if asked_about else None)
 
     @staticmethod
     def _unrestorable_segments(state) -> list:
@@ -512,7 +593,8 @@ class _ProjectMixin:
         box.exec()
         return "convert" if box.clickedButton() is convert else "copy" if box.clickedButton() is copy else "cancel"
 
-    def _write_project(self, path: str) -> bool:
+    def _write_project(self, path: str,
+                       replaceable: ProjectDiskStamp | None = None) -> bool:
         """Serialize the session to ``path`` and adopt it as the current project. Returns
         True when a file was written; on failure the error is reported and False returned
         (the window stays open with the work untouched). A successful write clears the
@@ -534,6 +616,9 @@ class _ProjectMixin:
         from ..core.project import VERSION, read_project_container_version, save_project
         from ..core.project_guard import retain_verified_project_backup
 
+        if self._refuse_save_while_restoring():
+            return False
+
         # Approval is local to this save attempt and NEVER changes the window's remembered
         # revision. Only a successful commit below may do that. The stamp names the exact
         # conflicting bytes the user agreed to replace; if another writer lands after the
@@ -552,7 +637,9 @@ class _ProjectMixin:
             self._confirm_overwrite_newer_project
             if same_held_target else self._confirm_overwrite_existing_project
         )
-        approved_stamp: ProjectDiskStamp | None = None
+        # ``replaceable`` is the file Save As already asked about. It never stands in for the
+        # question about this window's own project having changed on disk.
+        approved_stamp = None if same_held_target else replaceable
         approved_dropped: tuple[tuple[str, ...], int] | None = None
         approved_conversion: ProjectDiskStamp | None = None
         conversion_backup = None
@@ -601,6 +688,11 @@ class _ProjectMixin:
             # A conflict dialog runs a nested Qt event loop, so a successful confirmation
             # loops back here and gathers afresh rather than saving a pre-dialog snapshot.
             self._checkpoint_everything()
+            # The figure pages too. The gather below checkpoints them, which marks the session
+            # changed when a page has; read after that, the revision being written would look
+            # out of date and the window would stay unsaved (sweep 11, S11-73).
+            if self._figure_workspace is not None:
+                self._figure_workspace.commit_pages()
             write_revision = self._session_revision
             try:
                 state = self._gather_project_state()
@@ -839,6 +931,10 @@ class _ProjectMixin:
         :meth:`_run_save` seams the close guard uses, so there is ONE unsaved-work dialog.
         """
         if not (self._dirty and self._has_work_to_lose()):
+            if self._dirty and self._recovered_candidate is None:
+                # As in closeEvent: a copy taken while a recording was still open is no work
+                # of the project that opens now, and the next start may not offer it.
+                self._discard_recovery(None)
             return True
         choice = self._confirm_close_choice()
         if choice == _CLOSE_CANCEL:
@@ -887,6 +983,9 @@ class _ProjectMixin:
         stopped = self._controller.abort_stopped()
         stopped &= self._analysis_controller.abort_stopped()
         stopped &= self._batch_controller.abort_stopped()
+        # A reopening project writes its own line over this message in the same turn, so it
+        # is remembered for that line.
+        self._left_a_run_behind = not stopped
         if not stopped:
             self.statusBar().showMessage(
                 "A background run would not stop in time. Its answer is discarded, but it "
@@ -934,6 +1033,7 @@ class _ProjectMixin:
         from ..analysis.baseline import clear_baseline_cache
         clear_baseline_cache()
         self._current_selection = None
+        self._events_discarded = False     # the outgoing session's closes say nothing of this one
         # Colour identity is project state, not an application preference. The Session
         # object itself is reused across Open Project, so its registry must not carry the
         # outgoing project's identities into the incoming one.
@@ -953,6 +1053,237 @@ class _ProjectMixin:
         self._info_bar.hide()
 
     # -- async restore ---------------------------------------------------------------------------
+    def _owns_window(self, window) -> bool:
+        """Is ``window`` one of this window's own windows: kept in an attribute, or parented
+        here (directly or through another widget)?"""
+        if any(value is window for value in vars(self).values()):
+            return True
+        parent = window.parent()
+        while isinstance(parent, QtCore.QObject) and parent is not self:
+            parent = parent.parent()
+        return parent is self
+
+    def _own_and_found(self, kind, found) -> list:
+        """Every ``kind`` this window keeps in an attribute, then the others among ``found``
+        (what Qt answered), each once.
+
+        Qt's answer is not enough on its own. For a widget that lies in memory where a deleted
+        layout item lay, PySide now and then hands out that item's old wrapper, a
+        ``QWidgetItem``: asking it for its window type raised, and the project being opened
+        stayed closed (sweep 11).
+        """
+        own = [value for value in vars(self).values()
+               if isinstance(value, kind) and shiboken6.isValid(value)]
+        return list(dict.fromkeys(own + [item for item in found if isinstance(item, kind)]))
+
+    def _lock_for_restore(self) -> None:
+        """Take no edit while a project is still reopening its recordings (sweep 11, S11-08).
+
+        The restore lasts as long as the slowest recording takes to read, and the window used
+        to stay fully live meanwhile: Save rewrote the project from the recordings loaded so
+        far, and an accept/reject or a re-run of Detect was neither marked unsaved nor
+        undoable. Everything that edits is disabled until :meth:`_unlock_after_restore`: the
+        viewer, the docks, this window's other windows and the menus. The status bar
+        (progress and Cancel), Help and its windows, Open Project, Open Recent Project and Quit
+        stay usable.
+        """
+        if self._restore_locked is not None:
+            return   # a second project opened during a restore: the lock is already held
+        focus = QtWidgets.QApplication.focusWidget()
+        bar = self.menuBar()
+        widgets = [self.centralWidget(), *self._own_and_found(
+            QtWidgets.QDockWidget, self.findChildren(QtWidgets.QDockWidget))]
+        widgets += [top for top in self._own_and_found(
+                        QtWidgets.QWidget, QtWidgets.QApplication.topLevelWidgets())
+                    if top is not self and top.isWindow()
+                    # The Help windows only read: they stay usable, like the Help menu.
+                    and top not in (self._user_guide_window, self._build_info_dialog)
+                    and top.windowType() in (QtCore.Qt.Window, QtCore.Qt.Dialog)
+                    and self._owns_window(top)]
+        widgets += [menu for menu in self._own_and_found(
+                        QtWidgets.QMenu, bar.findChildren(QtWidgets.QMenu))
+                    if menu.parent() == bar and menu not in (self._file_menu, self._help_menu)]
+        widgets += [self._recent_menu, self._export_menu]
+        kept = (self._act_open_project, self._recent_projects_menu.menuAction(), self._act_quit,
+                self._recent_menu.menuAction(), self._export_menu.menuAction())
+        actions = [action for action in self._file_menu.actions()
+                   if isinstance(action, QtGui.QAction)
+                   and not action.isSeparator() and action not in kept]
+        # Only what is enabled now is touched, so that unlocking gives back exactly that.
+        held = [w for w in widgets if isinstance(w, QtWidgets.QWidget)
+                and not w.testAttribute(QtCore.Qt.WA_ForceDisabled)]
+        held += [action for action in actions if action.isEnabled()]
+        for item in held:
+            item.setEnabled(False)
+        self._restore_locked = (held, focus if isinstance(focus, QtWidgets.QWidget) else None)
+        self.statusBar().messageChanged.connect(self._keep_restore_line)
+
+    def _unlock_after_restore(self) -> None:
+        """Give back what :meth:`_lock_for_restore` took, and the keyboard with it."""
+        if self._restore_locked is None:
+            return
+        held, focus = self._restore_locked
+        self._restore_locked = None
+        # The restore's line and bar go with the lock.
+        self.statusBar().messageChanged.disconnect(self._keep_restore_line)
+        if self.statusBar().currentMessage() == self._restore_line:
+            self.statusBar().clearMessage()
+        self._restore_line = ""
+        if not self._has_cancellable_job():
+            self._set_progress_visible(False)
+        for item in held:
+            try:
+                item.setEnabled(True)
+            except RuntimeError:      # its window was closed and deleted during the restore
+                pass
+        try:
+            if focus is not None and focus.isVisible() and focus.isEnabled():
+                focus.setFocus()
+        except RuntimeError:
+            pass
+
+    def _announce_restore_step(self) -> None:
+        """Say in the status bar which recording the restore is reading, with Cancel beside it.
+
+        The window stays locked until the last recording is in, and a header alone can take
+        minutes to read on a network or cloud drive. The bar only shows that work is going on
+        until the sample read that follows puts its own progress on it.
+        """
+        path = self._active_open
+        if path is None or self._restore_locked is None or self._restore_state is None:
+            return
+        # Each file once: a project can list one recording twice, and it is read once.
+        files = list(dict.fromkeys(Path(ref.path) for ref in self._restore_state.documents))
+        doing = (f"Reopening {Path(self._project_path).name}" if self._project_path
+                 else "Recovering unsaved work")
+        which = (f"recording {files.index(path) + 1} of {len(files)} ({path.name})"
+                 if path in files else path.name)
+        self._restore_line = f"{doing}: {which}"
+        if self._left_a_run_behind and detached_count():
+            # Kept short: beside the bar and Cancel there is room for little more than the names.
+            self._restore_line += "; a run that would not stop is still finishing"
+        self.statusBar().showMessage(self._restore_line)
+        self._set_progress_visible(True)
+        self._progress.setRange(0, 0)
+
+    def _keep_restore_line(self, message: str) -> None:
+        """Put the restore's line back when another message goes (a menu row's help, a
+        refusal): the status bar says what is going on for as long as the window is locked."""
+        if not message and self._restore_line:
+            self.statusBar().showMessage(self._restore_line)
+
+    @_restores_own_work
+    def _put_back_recording(self, doc_id: str, *, opened_here: bool = True,
+                            match_key: str | None = None) -> bool:
+        """:meth:`_apply_restore_for_doc`, with an error in it kept to this one recording.
+
+        The banner then names the recording and what went wrong, and the restore goes on. A
+        recording the restore opened is closed again and none of its records counts as put
+        back, so the next save writes every one of them back as the project held them: saved
+        from a half-restored recording, what did not go in would be lost. True when all of it
+        went in.
+        """
+        doc = self._session.document(doc_id)
+        installed = set(self._restored_records)
+        said = (self._restore_notes, self._restore_path_moved, self._restore_channel_moved,
+                self._restore_channel_lost, self._restore_bad_calibrations)
+        marks = [len(sentences) for sentences in said]
+        try:
+            self._apply_restore_for_doc(doc_id, match_key=match_key)
+            return True
+        except Exception as exc:  # noqa: BLE001 -- one recording, never the whole restore
+            traceback.print_exc()
+            closed = ""
+            if opened_here:
+                for sentences, mark in zip(said, marks):
+                    del sentences[mark:]    # they speak of a recording that is being closed
+                self._restored_records = installed
+                self._session.close_document(doc_id)
+                closed = ", so it was left closed"
+            self._restore_notes.append(
+                f"“{doc.display_name}”: putting back what was saved for it failed "
+                f"({type(exc).__name__}: {exc}){closed}. {self._kept_for_later()}")
+            return False
+
+    def _kept_for_later(self) -> str:
+        """What the banner says becomes of the saved records of a recording a restore left out.
+        A recovered session has no project file to reopen until it is saved."""
+        if self._restore_is_recovery:
+            return "Everything saved for it is kept and will be saved with the project."
+        return "Everything saved for it is kept in the project; reopen the project to try again."
+
+    def _skip_restore_recording(self, path: Path, exc: Exception) -> None:
+        """A recording whose read the restore could not start: named in the banner, kept for
+        the next save like a missing one, and the restore goes on."""
+        traceback.print_exc()
+        self._controller.abort_stopped()
+        self._restore_notes.append(
+            f"“{path.name}” could not be opened ({type(exc).__name__}: {exc}). "
+            f"{self._kept_for_later()}")
+        self._finish_active()
+
+    def _abandon_restore(self, exc: Exception) -> None:
+        """End a restore that failed in a way nothing else handles.
+
+        What is on screen may be only part of the project, so it stops standing for the file:
+        Save asks for a new name and the file stays as it was. A recovered snapshot is not
+        discarded, so it is offered again at the next start.
+        """
+        name = Path(self._project_path).name if self._project_path else None
+        self._controller.abort_stopped()
+        self._open_queue.clear()
+        self._active_open = None
+        if self._restore_state is not None:
+            try:
+                self._capture_unrestorable(self._restore_state)     # so Save As keeps them
+            except Exception:  # noqa: BLE001 -- the file on disk is as it was either way
+                traceback.print_exc()
+        self._unlock_after_restore()
+        self._restore_state = None
+        self._restore_ranges = {}
+        self._restore_is_recovery = False
+        self._restore_edited = False
+        self._recovered_candidate = None
+        self._recovery_suggested_project_path = None
+        self._project_path = None
+        self._project_disk_stamp = None
+        self._restoring = False
+        for history in (self._history, self._measure_history, self._settings_history):
+            history.set_suspended(False)
+        # As a finished restore does: what is on screen is where Undo starts from, and the
+        # menu rows and the other windows follow it. A history that had not adopted it would
+        # take the first deletion or measurement as its starting point, out of Undo's reach.
+        try:
+            for doc in self._session.documents():
+                self._rebase_settings_of(doc.doc_id)
+            self._checkpoint_measurements()
+            self._adopt_saved_figures()
+            self._adopt_source_appearance()
+            self._sync_undo_actions()
+            self._sync_export_action()
+            self._sync_plots_action()
+            self._sync_saved_subpop_action()
+            if self._figure_library is not None:
+                self._figure_library.schedule_refresh()
+            if self._analysis_explorer is not None:
+                self._analysis_explorer.schedule_figures_refresh()
+            self._refresh_surface_windows()
+        except Exception:  # noqa: BLE001 -- it may be what failed; the banner still has to show
+            traceback.print_exc()
+        self._sync_close_action()
+        self._sync_create_segment_action()
+        self._mark_clean()
+        failed = (f"{name} could not be reopened completely" if name
+                  else "The recovered work could not be reopened completely")
+        then = (f"What is on screen may be only part of it and is no longer tied to the file: "
+                f"Save asks for a new name, and {name} stays as it was" if name else
+                "The recovery copy is kept and is offered again the next time NanoScope starts")
+        self._info_bar.show_message(f"{failed} ({type(exc).__name__}: {exc}). {then}.")
+        self.statusBar().showMessage(f"{failed}.", 12000)
+        self.projectRestored.emit()
+
+    @_abandons_restore_on_error
+    @_restores_own_work
     def _begin_restore(self, state) -> None:
         """Enter restore mode and reopen every referenced document through the SAME
         sequential open pipeline, each at its saved range. Missing sources are skipped
@@ -1001,6 +1332,7 @@ class _ProjectMixin:
         self._restore_bad_calibrations = []
         from ..core.acquisition_state import prepare_acquisition_workspace
         from ..core.sample_rate_state import prepare_sample_rate_workspace
+        from ..core.unit_label_state import prepare_unit_label_workspace
         self._restore_notes = self._restore_location_notes
         self._restore_location_notes = []
         self._restore_notes.extend(
@@ -1008,6 +1340,7 @@ class _ProjectMixin:
             for failure in migrated.failures)
         self._restore_notes.extend(prepare_acquisition_workspace(self._analytical_workspace.extra))
         self._restore_notes.extend(prepare_sample_rate_workspace(self._analytical_workspace.extra))
+        self._restore_notes.extend(prepare_unit_label_workspace(self._analytical_workspace.extra))
         # The project's copies of plot presets and templates: added to this computer where it
         # lacks them, never over its own, and said in the banner. A preference is never worth
         # a failed open: this runs before the restore has opened a single recording, so an
@@ -1026,6 +1359,7 @@ class _ProjectMixin:
         self._restore_path_moved = []
         self._restore_cancelled = []
         self._restored_records = set()
+        self._restore_edited = False
         self._info_bar.hide()
 
         to_open: list[str] = []
@@ -1042,7 +1376,12 @@ class _ProjectMixin:
             to_open.append(d.path)
 
         if to_open:
-            self.open_paths(to_open)
+            self._lock_for_restore()
+            self._restore_queueing = True      # the one open_paths call a restore accepts
+            try:
+                self.open_paths(to_open)
+            finally:
+                self._restore_queueing = False
         # Nothing to open (every source missing, or an empty project): finalise now so the
         # measurements/view/warning still land and projectRestored still fires.
         if self._active_open is None and not self._open_queue:
@@ -1064,6 +1403,7 @@ class _ProjectMixin:
         specs = list(getattr(state, "segments", ()) or ())
         if not specs:
             return
+        from ..core.identity import same_source
         from ..core.segment import persistent_key, spec_window_refusal
 
         # persistent key -> live doc_id for everything currently open (parents so far).
@@ -1109,14 +1449,30 @@ class _ProjectMixin:
                     progressed = True           # consumed (as a failure) — do not retry
                     continue
                 live[spec.segment_uid] = seg_id
-                self._restored_records.add(id(spec))    # INSTALLED — see _capture_unrestorable
-                self._apply_restore_for_doc(seg_id, match_key=spec.segment_uid)
+                if self._put_back_recording(seg_id, match_key=spec.segment_uid):
+                    self._restored_records.add(id(spec))  # INSTALLED: see _capture_unrestorable
+                else:
+                    del live[spec.segment_uid]      # closed again: nothing can be cut from it
                 progressed = True
             pending = still
+        parents = {spec.segment_uid: spec.parent_key for spec in specs}
+        recordings = [ref.path for ref in state.documents]
         for spec in pending:   # parents never showed up (missing file, or a broken parent chain)
-            self._restore_lost_segments.append(
-                f"“{spec.name}” (its parent recording is not in this project)")
+            root, seen = spec.parent_key, set()
+            while root in parents and root not in seen:     # up to the recording it was cut from
+                seen.add(root)
+                root = parents[root]
+            why = "its parent recording is not in this project"
+            if root in recordings:
+                if any(same_source(root, path) for path in self._restore_cancelled):
+                    why = "its parent recording was not loaded"
+                elif not any(same_source(root, key) for key in live):
+                    why = "its parent recording could not be reopened"
+                elif spec.parent_key in parents:    # the recording is open, that segment is not
+                    why = "the segment it was cut from could not be reopened"
+            self._restore_lost_segments.append(f"“{spec.name}” ({why})")
 
+    @_restores_own_work
     def _apply_restore_for_doc(self, doc_id: str, match_key: str | None = None) -> None:
         """Apply the saved calibrations, layers and results for ONE just-landed document.
 
@@ -1220,12 +1576,33 @@ class _ProjectMixin:
                     sink.append(said)
             return idx
 
+        def _on_the_empty_last_column(rec) -> bool:
+            """Is ``rec`` about the unnamed column without a value that builds before 2026-12-23
+            made of a delimiter at the end of every row? The file reader leaves it out now
+            (`io.text`), so there is nothing to put the record on and nothing to warn about."""
+            return (int(rec.channel) >= len(channels)
+                    and (rec.channel_name, rec.channel_kind) == ("", "unknown"))
+
         for d in getattr(state, "documents", ()) or ():
             if _belongs(d.path):
                 self._restored_records.add(id(d))
 
+        # Before the calibrations, whose labels are the newer ones. No figure or table is named
+        # before both are in. From the prepared workspace, so that an unreadable section, already
+        # said for the whole project, is not said again for each recording.
+        from ..core.unit_label_state import WORKSPACE_KEY as UNIT_KEY, restore_unit_labels
+        for message in restore_unit_labels(
+                self._session, doc_id, self._analytical_workspace.extra.get(UNIT_KEY, []),
+                match_key=key):
+            if message not in self._restore_notes:
+                self._restore_notes.append(message)
+
         for c in state.calibrations:
             if not _belongs(c.doc_id):
+                continue
+            if _on_the_empty_last_column(c) and not c.note and (
+                    c.gain, c.offset, c.target_units, c.kind) == (1.0, 0.0, "", None):
+                self._restored_records.add(id(c))
                 continue
             ch = _channel_for(c, "calibration")
             if ch is None:
@@ -1275,6 +1652,9 @@ class _ProjectMixin:
 
         for lay in state.layers:
             if not _belongs(lay.doc_id):
+                continue
+            if _on_the_empty_last_column(lay):
+                self._restored_records.add(id(lay))
                 continue
             ch = _channel_for(lay, "layer")
             if ch is None:
@@ -1605,6 +1985,7 @@ class _ProjectMixin:
             self._recent_projects.remove(p)
         self._recent_projects.insert(0, p)
         del self._recent_projects[_MAX_RECENT:]
+        self._write_recent("recentProjects", self._recent_projects)
         self._rebuild_recent_projects_menu()
 
     def _rebuild_recent_projects_menu(self) -> None:
@@ -1614,7 +1995,7 @@ class _ProjectMixin:
             empty.setEnabled(False)
             return
         for p in self._recent_projects:
-            act = self._recent_projects_menu.addAction(Path(p).name)
+            act = self._recent_projects_menu.addAction(Path(p).name.replace("&", "&&"))
             act.setToolTip(p)
             act.triggered.connect(lambda _checked=False, path=p: self._open_project(path))
         self._recent_projects_menu.addSeparator()
@@ -1623,4 +2004,5 @@ class _ProjectMixin:
 
     def _clear_recent_projects(self) -> None:
         self._recent_projects = []
+        self._write_recent("recentProjects", self._recent_projects)
         self._rebuild_recent_projects_menu()

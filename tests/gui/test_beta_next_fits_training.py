@@ -115,7 +115,7 @@ def test_fits_tab_and_substate_export(journey, qtbot, monkeypatch):
     assert dwell is not None and depth is not None, stats.results.toPlainText()
     selected = df.loc[df.accepted & ~df.filter_limited]
     assert dwell.payload.n == depth.payload.n == len(selected)
-    expected_tau = selected.dwell_s.mean() - .0002
+    expected_tau = selected.dwell_s.mean() - (.0002 - .5 / FS)   # half a sample below the gate (S11-66)
     assert dwell.payload.params["tau_1"] == pytest.approx(expected_tau, rel=1e-8)
     assert "failed" not in stats.results.toPlainText().lower()
     pd.testing.assert_frame_equal(df, before, check_exact=True)

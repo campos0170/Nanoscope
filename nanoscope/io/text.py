@@ -22,6 +22,7 @@ from ..core.types import (
     RecordingMeta,
     SampleRange,
     detect_dead,
+    detect_quiet,
     kind_for_units,
     normalise_units,
 )
@@ -152,14 +153,15 @@ class _InstrumentHeader:
     """What the keyed block above the table says. Every field is optional except what
     :data:`_INSTRUMENT_REQUIRED` demands: an exporter that omits one must cost the reader
     nothing more than the measurement it was already making."""
-    lines: int                  # physical rows the block occupies
+    lines: int                  # rows the block holds (non-blank lines: blank ones are not rows)
     names: tuple[str, ...]      # TraceName, one per SIGNAL column (the time column is unnamed)
     units: str                  # VUnit, normalised; "" unless every channel agrees
     time_unit: str | None       # HUnit, as a _TIME_UNIT_TOKENS name
     time_scale_s: float         # seconds per unit of HUnit (1.0 when undeclared)
     dt_s: float | None          # HResolution, in seconds
     t0_s: float | None          # HOffset, in seconds
-    n_samples: int | None       # BlockSize
+    n_samples: int | None       # BlockSize (the shortest channel's)
+    n_samples_max: int | None = None   # ...and the longest's
 
 
 def _header_key(field: str) -> str:
@@ -222,6 +224,7 @@ def _instrument_header(rows: list[list[str]]) -> _InstrumentHeader | None:
     t0_s = t0 * time_scale if t0 is not None else None
 
     n_samples: int | None = None
+    n_samples_max: int | None = None
     sizes: list[int] = []
     for value in fields.get("blocksize") or []:
         try:
@@ -231,6 +234,7 @@ def _instrument_header(rows: list[list[str]]) -> _InstrumentHeader | None:
     if sizes and min(sizes) > 0:
         # The shortest channel is how many rows the TABLE has; a longer one cannot be read past it.
         n_samples = min(sizes)
+        n_samples_max = max(sizes)
 
     units = ""
     declared = {normalise_units(v) for v in (fields.get("vunit") or []) if v.strip()}
@@ -246,6 +250,7 @@ def _instrument_header(rows: list[list[str]]) -> _InstrumentHeader | None:
         dt_s=dt_s,
         t0_s=t0_s,
         n_samples=n_samples,
+        n_samples_max=n_samples_max,
     )
 
 
@@ -283,9 +288,67 @@ _LENGTH_CODEC = {"utf-8-sig": "utf-8", "utf-16": "utf-16-le"}
 # A sample interval measured at the end of the file may differ from the one at the start by this
 # much before it is a different rate rather than round-off in the time column.
 _INTERVAL_TOL = 1e-2
+# A header's interval this close to the column's mean step is the column's interval: the same
+# tolerance the loaded-clock audit (io._clock.LoadedClockAudit) allows each step.
+_HEADER_TOL = 1e-3
+# A step over _LONG_STEP median steps is a missing sample or a pause where such steps are few, at
+# most _FEW_STEPS of all. A column whose interval is between one and two counts of its last printed
+# digit also steps that long, by twice the median and never by _PAUSE_STEP medians. The limit is
+# clear of one and a half medians, the longer step of a column with two to three counts to its
+# interval, which round-off would otherwise put on both sides of it.
+_LONG_STEP = 1.6
+_PAUSE_STEP = 2.5
+_FEW_STEPS = 0.01
 # The whole-file duration may differ from the one the measured rate implies by this much before
 # the rate is wrong for this file. Round-off over a 9.8 M-row file accumulates to ~1e-16 relative.
 _SPAN_TOL = 1e-3
+
+
+def _last_digit(token: str) -> float:
+    """What one count of a printed number's last digit is worth: 1e-05 for "0.00012"."""
+    mantissa, _, exponent = token.strip().lower().partition("e")
+    return 10.0 ** (int(exponent or 0) - len(mantissa.partition(".")[2]))
+
+
+def _column_step(diffs: np.ndarray, resolution: float = 0.0, digit: float = 0.0,
+                 declared: float | None = None) -> tuple[float, float | None]:
+    """The mean step of a time column, its pauses left out, and the one step all of them keep to.
+
+    A column is printed to a finite number of decimals, so its steps are the two printed values
+    either side of the sampled interval, and only their mean says what that interval is: the
+    median is one of the two.
+
+    A few steps far longer than the median are missing samples or pauses and are left out. They
+    are kept only where keeping them is what gives the ``declared`` interval and none is more
+    than one count of the last printed ``digit`` over the median: that is how a column prints
+    an interval just over one count.
+
+    The second value is what the loaded timestamps can be audited against: a step that every
+    one is within the header tolerance of, give or take ``resolution`` (what the difference of
+    two large time stamps cannot resolve, which the loaded-clock audit allows for too). It is
+    the median where that holds of the median, as of stamps quantized to a few values around
+    it, whose mean can lie further than that from one of them. It is the mean where it holds
+    only of the mean, as of two printed values a little over the tolerance apart. It is None
+    for a column that keeps to neither, such as a coarsely printed one, though the mean of
+    that column is still its interval.
+    """
+    typical = float(np.median(diffs))
+    regular = diffs[diffs <= _PAUSE_STEP * typical]
+    core = diffs[diffs <= _LONG_STEP * typical]
+
+    def is_declared(steps: np.ndarray) -> bool:
+        return declared is not None and abs(np.mean(steps) - declared) <= _HEADER_TOL * declared
+
+    if regular.size - core.size <= _FEW_STEPS * diffs.size:
+        rounding = (regular.max() <= typical + 1.5 * digit
+                    and is_declared(regular) and not is_declared(core))
+        if not rounding:
+            regular = core
+    mean = float(np.mean(regular))
+    for step in (typical, mean):
+        if np.all(np.abs(regular - step) <= _HEADER_TOL * step + resolution):
+            return mean, step
+    return mean, None
 
 
 @dataclass(frozen=True)
@@ -313,6 +376,10 @@ class _Scan:
     encoding: str                   # what pandas must be told, NOT a guess made twice
     last_t_s: float | None          # time of the file's final row, read by one tail seek
     estimate_note: str              # probe-only: n_samples is a guess until the file is read
+    trailing_fields: int = 0        # empty fields after the last column (a delimiter ends every row)
+    column_step_s: float | None = None  # the column's mean step, where it is not the header's
+    column_dt_s: float | None = None    # the step its loaded timestamps are audited against then
+    declared_rows: tuple[int, int] | None = None   # BlockSize, shortest and longest channel
 
 
 @contextmanager
@@ -483,6 +550,64 @@ def _looks_numeric(fields: list[str]) -> bool:
     return bool(fields)
 
 
+# A number written without a period: whole, or with a comma as its decimal mark.
+_COMMA_OR_WHOLE_RE = re.compile(r"[-+]?\d+(?:,\d+)?(?:[eE][-+]?\d+)?")
+_DECIMAL_COMMA_RE = re.compile(r"[-+]?\d+,\d+(?:[eE][-+]?\d+)?")
+_WHOLE_RE = re.compile(r"[-+]?\d+(?:[eE][-+]?\d+)?")
+# Digits with separators between them (1,234 / 1.234,5 / 1 234): what "thousands separators" means.
+_SEPARATED_DIGITS_RE = re.compile(r"[-+]?\d+(?:[ ,.'\u00a0\u202f]\d+)+(?:[eE][-+]?\d+)?")
+# Cells pandas reads as missing rather than as text.
+_NA_STRINGS = frozenset({
+    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN",
+    "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
+})
+# The columns that make a header an event table's (the schema this app exports).
+_EVENT_TABLE_COLUMNS = frozenset({"event_id", "start_idx", "end_idx", "t_start_s", "dwell_s"})
+# The end of the header-against-column sentence, taken back if the load ends with no rate.
+_HEADER_RATE_USED = "; the header's rate was used"
+
+
+def _decimal_comma_example(texts: list[str], rows: list[list[str]], delim: str) -> str | None:
+    """A number of this table written with a decimal comma, or ``None`` when it is not such a table.
+
+    Two shapes can be told apart from any other table. The first line is skipped as the column
+    header it may be.
+
+    * Columns split by a tab or a ';' (``0,0001;100,123``), every field a number with no period
+      and at least one with a comma in it. Asked of the raw lines, because without a header the
+      delimiter sniffer takes the decimal comma for the delimiter.
+    * Columns split by the comma itself under a header of N names, every data row 2N whole
+      numbers: each decimal comma became a column break.
+    """
+    for separator in ("\t", ";"):
+        cells = [[f.strip() for f in row] for row in _split_rows(texts[1:], separator)]
+        values = [f for row in cells for f in row if f]
+        if (cells and all(len(row) > 1 for row in cells)
+                and all(_COMMA_OR_WHOLE_RE.fullmatch(f) for f in values)):
+            example = next((f for f in values if _DECIMAL_COMMA_RE.fullmatch(f)), None)
+            if example is not None:
+                return example
+    if delim == "," and len(rows) > 1 and len(rows[0]) > 1 and not _looks_numeric(rows[0]):
+        width = 2 * len(rows[0])
+        if all(len(row) == width and all(_WHOLE_RE.fullmatch(f.strip()) for f in row)
+               for row in rows[1:]):
+            return f"{rows[1][0].strip()},{rows[1][1].strip()}"
+    return None
+
+
+def _physical_rows(path: Path, encoding: str, rows: int) -> int:
+    """How many PHYSICAL lines from the top hold the first ``rows`` non-blank ones (blank lines
+    are dropped as :func:`_read_sample_lines` drops them)."""
+    kept = 0
+    with path.open("r", encoding=encoding, errors="replace", newline="") as fh:
+        for number, raw in enumerate(fh, start=1):
+            if raw.rstrip("\r\n"):
+                kept += 1
+                if kept == rows:
+                    return number
+    return rows
+
+
 def _voltage_from_filename(stem: str) -> tuple[float | None, Provenance]:
     matches = _MV_RE.findall(stem)
     if len(matches) == 1:
@@ -547,9 +672,11 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
     preamble_lines = 0
     preamble_bytes = 0
     if instrument is not None:
-        preamble_lines = instrument.lines
-        preamble_bytes = sum(b for _, b in lines[:preamble_lines])
-        lines = lines[preamble_lines:]
+        # PHYSICAL lines, which is what load() skips: an empty line above or inside the block is
+        # not one of its rows but is one of its lines.
+        preamble_lines = _physical_rows(path, encoding, instrument.lines)
+        preamble_bytes = sum(b for _, b in lines[:instrument.lines])
+        lines = lines[instrument.lines:]
         if len(lines) < 2:
             raise UnsupportedFormatError(
                 f"{path.name}: the file is an instrument header block with "
@@ -558,9 +685,41 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
         delim = _detect_delimiter(path, sample_text)
         rows = _split_rows([t for t, _ in lines], delim)
 
+    # --- a delimiter at the END of every row is not a column --------------------------------
+    # `0.0000,100.35,` splits into three fields, the last one empty, and `float('')` made the
+    # FIRST DATA ROW look like a column header: the sample was lost, the channel was named
+    # '100.35' and an all-NaN channel stood beside it. When EVERY sampled row ends in an empty
+    # field (a column header included, so one that names its last column keeps it) the field is
+    # the delimiter's, not the table's. load() reads it and drops it.
+    trailing_fields = 0
+    while all(len(r) > 1 and not r[-1].strip() for r in rows):
+        rows = [r[:-1] for r in rows]
+        trailing_fields += 1
+    # The same delimiter under a column header that does not end with it: `time,current` over
+    # `0.0000,100.35,`. Every data row then holds one field more than the header names, and that
+    # field is empty.
+    if (not trailing_fields and len(rows) > 1 and not _looks_numeric(rows[0])
+            and all(len(r) == len(rows[0]) + 1 and not r[-1].strip() for r in rows[1:])):
+        rows = [rows[0], *(r[:-1] for r in rows[1:])]
+        trailing_fields = 1
+
     # Header detection: a first row whose fields are all numeric is data, not a header.
     first_fields = rows[0]
     has_header = not _looks_numeric(first_fields)
+
+    # Two refusals that must come before the guards below, which would give a false reason.
+    if has_header and _EVENT_TABLE_COLUMNS <= {f.strip() for f in first_fields}:
+        raise UnsupportedFormatError(
+            f"{path.name}: its header names the columns of an event table (event_id, start_idx, "
+            f"dwell_s). This looks like an event-table export, not a trace. Event tables land "
+            f"in v2.")
+    decimal = _decimal_comma_example([t for t, _ in lines], rows, delim)
+    if decimal is not None:
+        raise UnsupportedFormatError(
+            f"{path.name}: the numbers are written with a comma inside them ('{decimal}'), as a "
+            f"decimal-comma locale writes them. Locale-specific number formats are not "
+            f"inferred. Re-export with a period as the decimal mark and without thousands "
+            f"separators (for example, 0.0001).")
 
     # The time column's own unit, if its header names one (see _time_unit_from_header — the one
     # header this reader reads a unit from). Decided HERE, before the time base is measured, so
@@ -641,13 +800,31 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
     # the instrument's own statement of the interval it sampled at, while the column is that
     # statement printed to a finite number of decimals. When they disagree it is worth saying so
     # — a stripped or spliced file is exactly how they come to — but the declaration still wins.
+    # Where the column's mean step is not the header's, it is kept: every later question about
+    # whether the COLUMN keeps one interval is then asked of it, not of the declaration.
+    column_step: float | None = None    # the column's mean step, where it is not the header's
+    column_dt: float | None = None      # what the loaded samples are audited against then
+    digit = 0.0                         # one count of the column's last printed digit, seconds
     if instrument is not None and instrument.dt_s:
         declared_hz = 1.0 / instrument.dt_s
-        if abs(instrument.dt_s - dt) > _INTERVAL_TOL * instrument.dt_s:
-            report.issue(
-                f"the file header declares a sample interval of {instrument.dt_s:.6g} s "
-                f"({declared_hz:,.6g} Hz) and its time column steps by {dt:.6g} s "
-                f"({1.0 / dt:,.6g} Hz); the header's rate was used")
+        printed = Counter(_last_digit(r[0]) for r in data_rows)
+        digit = time_scale * printed.most_common(1)[0][0]
+        step, kept = _column_step(diffs, resolution=2.0 * float(np.spacing(np.abs(col0).max())),
+                                  digit=digit, declared=instrument.dt_s)
+        near = _HEADER_TOL * instrument.dt_s
+        if abs(instrument.dt_s - step) > near:
+            column_step = step
+            # An uneven column is asked for its median too: where only a part of it steps
+            # otherwise, most of its rows still step by the header's interval, and it is the
+            # column that is not uniform, which the audit of the loaded samples says.
+            if kept is not None or abs(instrument.dt_s - dt) > near:
+                report.issue(
+                    f"the file header declares a sample interval of {instrument.dt_s:.6g} s "
+                    f"({declared_hz:,.6g} Hz) and its time column steps by {step:.6g} s "
+                    f"({1.0 / step:,.6g} Hz){_HEADER_RATE_USED}")
+                # The audit refuses an uneven column. Against the step of most of its rows it
+                # names the row where the column leaves that step, not the first one.
+                column_dt = dt if kept is None else kept
         sample_rate_hz = declared_hz
         rate_provenance = Provenance.FILE_META
         dt = instrument.dt_s
@@ -672,8 +849,11 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
     # case exists to not do.
     refused_rate: float | None = None
     if time_unit is not None:
+        # A rate the header declared cannot be re-read in another unit (the dialog disables
+        # that choice), so what the note offers is declaring the rate.
         report.note(declared_time_unit_note(
-            source=time_source, unit=time_unit, hz=sample_rate_hz))
+            source=time_source, unit=time_unit, hz=sample_rate_hz,
+            declare="the sample rate" if rate_provenance is Provenance.FILE_META else "the unit"))
     elif rate_provenance is Provenance.FILE_META:
         pass
     elif sample_rate_hz < MIN_PLAUSIBLE_RATE_HZ:
@@ -686,10 +866,13 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
         report.issue(undeclared_low_rate_issue(
             source="this file's time column", dt=dt, hz=sample_rate_hz, header_hint=True))
 
-    rel_jitter = float(np.std(diffs) / dt) if dt else 0.0
+    own_step = column_step or dt
+    declared_rate = rate_provenance is Provenance.FILE_META
+    rel_jitter = float(np.std(diffs) / own_step) if dt else 0.0
     if rel_jitter > 1e-3 and sample_rate_hz is not None:
-        report.issue(f"time column is non-uniform (std/dt = {rel_jitter:.3g}); "
-                     f"sample rate taken as the median interval")
+        # Only a MEASURED rate is the column's median; a header's is not taken from the column.
+        used = "" if declared_rate else "; sample rate taken as the median interval"
+        report.issue(f"time column is non-uniform (std/dt = {rel_jitter:.3g}){used}")
 
     # --- DOES THAT RATE DESCRIBE THE WHOLE FILE? (guard #4) ----------------------------------
     # dt above is measured from the first _SCAN_LINES rows and then used as the sample rate of
@@ -700,7 +883,7 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
     # sentences ABOUT that rate ("the sample rate X Hz was measured from the first N rows, and
     # the rest of the file disagrees"), and a rate this reader has already refused to report is
     # not a thing to then argue with. The refusal itself is the louder statement.
-    tail = _tail_times(path, encoding, delim, ncols)
+    tail = _tail_times(path, encoding, delim, ncols + trailing_fields)
     if time_scale != 1.0:
         tail = [v * time_scale for v in tail]   # same unit as col0 above
     last_t: float | None = None
@@ -709,11 +892,14 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
         tail_diffs = np.diff(np.asarray(tail, dtype=np.float64))
         tail_diffs = tail_diffs[np.isfinite(tail_diffs) & (tail_diffs > 0)]
         if tail_diffs.size >= 2 and sample_rate_hz is not None:
-            dt_tail = float(np.median(tail_diffs))
-            if abs(dt_tail - dt) > _INTERVAL_TOL * dt:
+            # A header's interval is compared mean with mean: one of the two steps a rounded
+            # column prints is not its interval.
+            dt_tail = (_column_step(tail_diffs, digit=digit)[0] if declared_rate
+                       else float(np.median(tail_diffs)))
+            if abs(dt_tail - own_step) > _INTERVAL_TOL * own_step:
                 report.issue(rate_interval_changes_issue(
                     hz=sample_rate_hz, measured_over=len(data_lines), source="rows",
-                    dt_head=dt, dt_tail=dt_tail))
+                    dt_head=own_step, dt_tail=dt_tail, declared=declared_rate))
 
     # Column names: a column header's text if present, else the instrument block's TraceName
     # (which names the SIGNAL columns only — the time column it describes has no name), else
@@ -768,6 +954,11 @@ def _scan_impl(path: Path, encoding: str | None = None) -> _Scan:
         encoding=encoding,
         last_t_s=last_t,
         estimate_note=estimate_note,
+        trailing_fields=trailing_fields,
+        column_step_s=column_step,
+        column_dt_s=column_dt,
+        declared_rows=((instrument.n_samples, instrument.n_samples_max)
+                       if instrument is not None and instrument.n_samples else None),
     )
 
 
@@ -781,11 +972,12 @@ class TextTraceReader(BaseReader):
         # Text has no magic bytes; claim WEAK on extension only (never STRONG).
         return Claim.WEAK if path.suffix.lower() in cls.extensions else Claim.NO
 
-    def _channel_infos(self, scan: _Scan, dead: dict[int, tuple[bool, str | None]] | None
+    def _channel_infos(self, scan: _Scan, dead: dict[int, tuple[bool, str | None, bool]] | None
                        ) -> tuple[ChannelInfo, ...]:
         infos: list[ChannelInfo] = []
         for out_idx, file_col in enumerate(range(1, scan.ncols)):
-            is_dead, reason = dead.get(out_idx, (False, None)) if dead else (False, None)
+            is_dead, reason, is_quiet = (dead.get(out_idx, (False, None, False)) if dead
+                                         else (False, None, False))
             name = scan.names[file_col] if file_col < len(scan.names) else f"col{file_col}"
             # Units are NEVER inferred from a column NAME — but a header block that states them
             # is the file declaring them, exactly as a TDMS's are, so they are read when it does.
@@ -802,6 +994,7 @@ class TextTraceReader(BaseReader):
                 kind=kind,
                 is_dead=is_dead,
                 dead_reason=reason,
+                is_quiet=is_quiet,
             ))
         return tuple(infos)
 
@@ -855,7 +1048,16 @@ class TextTraceReader(BaseReader):
             for c in signal_cols
         ]
         rows_read = 0
-        clock = LoadedClockAudit("time column", scan.sample_rate_hz, start)
+        # A column that does not step at the header's interval says nothing against itself by
+        # that: it is audited against its own step. Otherwise the header's is its step.
+        clock = LoadedClockAudit(
+            "time column",
+            1.0 / scan.column_dt_s if scan.column_dt_s else scan.sample_rate_hz, start)
+        # The empty fields a trailing delimiter leaves are read (every row has them) and never
+        # selected; only the real columns are parsed as numbers.
+        width = scan.ncols + scan.trailing_fields
+        dtype = ({i: np.float64 for i in range(scan.ncols)} if scan.trailing_fields
+                 else np.float64)
         # Selecting only signal columns makes pandas silently discard extra fields in
         # malformed rows. Parse the complete row, including its clock. Explicit names and
         # index_col=False also prevent a malformed first row of a window from becoming an
@@ -864,8 +1066,8 @@ class TextTraceReader(BaseReader):
             warnings.simplefilter("error", pd.errors.ParserWarning)
             with pd.read_csv(
                 self.path, sep=scan.delimiter, header=header,
-                names=list(range(scan.ncols)), index_col=False,
-                dtype=np.float64, chunksize=LOAD_CHUNK_SAMPLES,
+                names=list(range(width)), index_col=False,
+                dtype=dtype, chunksize=LOAD_CHUNK_SAMPLES,
                 skiprows=skiprows, nrows=nrows, encoding=scan.encoding, engine="c",
             ) as reader:
                 for chunk in reader:
@@ -925,12 +1127,18 @@ class TextTraceReader(BaseReader):
                         if progress is not None:
                             progress(0.25 * min(1.0, count / est_total),
                                      f"Checking rows in {self.path.name}: {count:,}")
-                    if len(row) != scan.ncols:
+                    if len(row) != scan.ncols + scan.trailing_fields:
                         raise CorruptFileError(
                             f"{self.path.name}: ragged table at loaded row {count + 1:,}: "
-                            f"expected {scan.ncols} fields but found {len(row)}. "
-                            f"Re-export a rectangular time-and-signal table; no fields "
-                            f"were silently discarded or filled in.")
+                            f"expected {scan.ncols + scan.trailing_fields} fields but found "
+                            f"{len(row)}. Re-export a rectangular time-and-signal table; no "
+                            f"fields were silently discarded or filled in.")
+                    if any(f.strip() for f in row[scan.ncols:]):
+                        raise CorruptFileError(
+                            f"{self.path.name}: ragged table at loaded row {count + 1:,}: a "
+                            f"value follows the last column, where the other rows end with an "
+                            f"empty field. Re-export a rectangular time-and-signal table; no "
+                            f"fields were silently discarded or filled in.")
                     count += 1
                     if nrows is not None and count >= nrows:
                         break
@@ -938,6 +1146,48 @@ class TextTraceReader(BaseReader):
                 raise CorruptFileError(
                     f"{self.path.name}: malformed CSV near loaded row {count + 1:,} "
                     f"({exc}).") from exc
+
+    def _not_a_number(self, scan: _Scan, skiprows, nrows: int | None,
+                      header: int | None) -> str:
+        """The refusal for a value the parser could not read, naming the column and the value.
+
+        Only digits written with separators between them are told to drop thousands separators:
+        for a text column (a recording's name, say) that advice cannot work.
+        """
+        advice = ("Re-export numeric fields without thousands separators (for example, "
+                  "-500000.00). Locale-specific number formats are not inferred.")
+        where = ""
+        try:
+            found = self._first_non_number(scan, skiprows, nrows, header)
+        except (OSError, csv.Error):
+            found = None            # the general sentence stands
+        if found is not None:
+            row, column, value = found
+            where = f": column '{column}' holds {value[:60]!r} at loaded row {row:,}"
+            if not _SEPARATED_DIGITS_RE.fullmatch(value.strip()):
+                advice = ("A trace is a time column and numeric signal columns; nothing was "
+                          "converted or dropped.")
+        return (f"{self.path.name}: a time or signal column contains a value that is not a "
+                f"plain number{where}. {advice}")
+
+    def _first_non_number(self, scan: _Scan, skiprows, nrows: int | None,
+                          header: int | None) -> tuple[int, str, str] | None:
+        """``(loaded row, column name, value)`` of the first field the parser cannot read."""
+        with self.path.open("r", encoding=scan.encoding, errors="replace", newline="") as fh:
+            lines = islice(fh, len(skiprows) if skiprows is not None else 0, None)
+            rows = (row for row in csv.reader(lines, delimiter=scan.delimiter)
+                    if any(f.strip() for f in row))
+            if header == 0:
+                next(rows, None)
+            for number, row in enumerate(islice(rows, nrows), start=1):
+                for name, value in zip(scan.names, row[:scan.ncols]):
+                    if value.strip() in _NA_STRINGS:
+                        continue
+                    try:
+                        float(value)
+                    except ValueError:
+                        return number, name, value
+        return None
 
     def _count_data_rows(self, scan: _Scan) -> int:
         """The file's exact data-row count, by one streamed counting pass.
@@ -950,8 +1200,9 @@ class TextTraceReader(BaseReader):
         with _readable(self.path):
             with self.path.open("r", encoding=scan.encoding, errors="replace",
                                 newline="") as fh:
-                total = sum(1 for line in fh if line.strip())
-        return max(0, total - scan.preamble_lines - (1 if scan.has_header else 0))
+                total = sum(1 for number, line in enumerate(fh)
+                            if number >= scan.preamble_lines and line.strip())
+        return max(0, total - (1 if scan.has_header else 0))
 
     def _window_start(self, scan: _Scan, start: int) -> tuple[int, float | None]:
         """Where data row ``start`` really begins, and what the file's own clock says there.
@@ -992,22 +1243,18 @@ class TextTraceReader(BaseReader):
         """
         skip_lines = 0
         data_seen = 0
-        preamble_pending = scan.preamble_lines
         header_pending = scan.has_header
         t_at_start: float | None = None
         with _readable(self.path):
             with self.path.open("r", encoding=scan.encoding, errors="replace",
                                 newline="") as fh:
-                for raw in fh:
-                    if raw.strip() == "":
-                        skip_lines += 1          # a blank line is not a data row, for either of us
-                        continue
-                    if preamble_pending:
-                        # The instrument header block sits above the table; its rows are no more
+                for number, raw in enumerate(fh):
+                    if number < scan.preamble_lines or raw.strip() == "":
+                        # The instrument header block sits above the table (`preamble_lines` is
+                        # its PHYSICAL lines, blank ones in it included); its rows are no more
                         # data rows than a column header is, and a window that counted them would
-                        # start `preamble_lines` rows early with issues=() — the same defect this
-                        # method exists to have fixed for blank lines.
-                        preamble_pending -= 1
+                        # start early with issues=() — the same defect this method exists to have
+                        # fixed for blank lines, which are not data rows either.
                         skip_lines += 1
                         continue
                     if header_pending:
@@ -1111,13 +1358,11 @@ class TextTraceReader(BaseReader):
         except (pd.errors.ParserError, pd.errors.ParserWarning) as exc:
             raise CorruptFileError(
                 f"{self.path.name}: the data contains a malformed or ragged row; every row "
-                f"must have {scan.ncols} fields. No extra fields were discarded. ({exc})") from exc
+                f"must have {scan.ncols + scan.trailing_fields} fields. No extra fields were "
+                f"discarded. ({exc})") from exc
         except ValueError as exc:
             raise CorruptFileError(
-                f"{self.path.name}: a time or signal column contains a value that is not "
-                f"a plain number. Re-export numeric fields without thousands separators "
-                f"(for example, -500000.00). Locale-specific number formats are not "
-                f"inferred.") from exc
+                self._not_a_number(scan, skiprows, nrows, header)) from exc
         except OSError as exc:
             raise CorruptFileError(f"{self.path.name}: {exc}") from exc
 
@@ -1175,13 +1420,29 @@ class TextTraceReader(BaseReader):
             exact_rows = start + n
         if (exact_rows is not None and scan.last_t_s is not None
                 and scan.sample_rate_hz is not None and scan.sample_rate_hz > 0):
-            dt = 1.0 / scan.sample_rate_hz
+            # A header's rate that differs from the column was reported as that; here the
+            # question is whether the COLUMN keeps the mean step its first rows have.
+            dt = scan.column_step_s or 1.0 / scan.sample_rate_hz
             implied = (exact_rows - 1) * dt
             actual = float(scan.last_t_s) - scan.t0_s
             if abs(actual - implied) > max(_SPAN_TOL * abs(implied), 2.0 * dt):
                 report.issue(rate_disagrees_issue(
                     hz=scan.sample_rate_hz, measured_over=min(_SCAN_LINES, exact_rows),
-                    source="rows", implied_s=implied, actual_s=actual))
+                    source="rows", implied_s=implied, actual_s=actual,
+                    declared=scan.rate_provenance is Provenance.FILE_META))
+
+        # The header's own row count (BlockSize) against the rows actually there. Only an exact
+        # count can be compared: a window that stopped short of the end says nothing about it.
+        if exact_rows is not None and scan.declared_rows is not None:
+            fewest, most = scan.declared_rows
+            if not fewest <= exact_rows <= most:
+                declared = fewest if exact_rows < fewest else most
+                report.issue(
+                    f"the file header declares {declared:,} samples (BlockSize) and the file "
+                    f"holds {exact_rows:,}"
+                    + (f": {declared - exact_rows:,} are missing, as from a copy or an export "
+                       f"that was cut short" if exact_rows < declared
+                       else ": it holds more rows than its header states"))
 
         # The window asked for rows this file does not have. `loaded_range` is clamped to the
         # truth (that is C28's fix) and used to say nothing about it — the one place
@@ -1202,6 +1463,10 @@ class TextTraceReader(BaseReader):
         report.issue(clock.issue())
         rate = scan.sample_rate_hz if clock.problem is None else None
         rate_provenance = scan.rate_provenance if rate is not None else Provenance.UNKNOWN
+        issues = report.issues
+        if rate is None:
+            # Nothing used the header's rate after all, so the sentence must not say so.
+            issues = tuple(text.removesuffix(_HEADER_RATE_USED) for text in issues)
         # A NaN at a window's first row must never poison every plotted x coordinate.
         # The issue above names the invalid timestamp, and the axis falls back to samples.
         loaded_t0 = (clock.first if clock.first is not None and np.isfinite(clock.first)
@@ -1216,7 +1481,8 @@ class TextTraceReader(BaseReader):
                 # loaded float32 and its "constant 0.0" would assert a property no value in
                 # the file has — same substitution the HDF5 and TDMS readers make.
                 reason = audits[i].dead_reason()
-            dead[i] = (is_dead, reason)
+            # No step is stated by a text file, so neither question is given one.
+            dead[i] = (is_dead, reason, not is_dead and detect_quiet(a))
 
         meta = RecordingMeta(
             path=self.path,
@@ -1232,7 +1498,7 @@ class TextTraceReader(BaseReader):
             nominal_voltage_mV=scan.nominal_voltage_mV,
             voltage_provenance=scan.voltage_provenance,
             notes=report.notes,
-            issues=report.issues,
+            issues=issues,
             time_scale_s=scan.time_scale_s,
             refused_rate_hz=scan.refused_rate_hz,
         )

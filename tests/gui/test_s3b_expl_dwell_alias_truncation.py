@@ -101,7 +101,9 @@ def test_every_dwell_spelling_the_window_accepts_actually_fits(qapp, qtbot, dura
     fit = w.fit_result()
     assert fit is not None, text
     # Same data, same detector bounds -> the same tau, whatever the column is called.
-    assert fit.params["tau_1"] == pytest.approx(1.526e-3, rel=5e-3)
+    # (the limit stands half a sample below the detector's gate, so tau is 1.526e-3 + 0.5/fs:
+    # S11-66)
+    assert fit.params["tau_1"] == pytest.approx(1.526e-3 + 0.5 / 50_000.0, rel=5e-3)
 
 
 @pytest.mark.parametrize("duration_col", ["dwell_s", "dwell", "dwell_time_s"])
@@ -111,10 +113,11 @@ def test_the_detector_ceiling_is_credited_to_the_detector_under_every_spelling(
     w = _window(qtbot, duration_col)
     line = _modelled(w)
     # The same 0.05 s, in the form each spelling is shown in (see the module docstring):
-    # only the declared time column reads in the Time unit's ms.
-    shown = {"dwell_s": "t_max=50 ms is MODELLED",
-             "dwell": "t_max=0.05 is MODELLED",
-             "dwell_time_s": "t_max=0.05 s is MODELLED"}[duration_col]
+    # only the declared time column reads in the Time unit's ms. The limit stands half a sample
+    # at 50 kHz above the longest dwell it keeps: 0.05001 s.
+    shown = {"dwell_s": "t_max=50.01 ms is MODELLED",
+             "dwell": "t_max=0.05001 is MODELLED",
+             "dwell_time_s": "t_max=0.05001 s is MODELLED"}[duration_col]
     assert shown in line, line
     assert "detector max_dwell_s" in line, line
     assert "NOT a detector limit" not in line, line

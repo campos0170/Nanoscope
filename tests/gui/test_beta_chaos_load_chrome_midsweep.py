@@ -111,7 +111,7 @@ def test_load_finishing_mid_job_keeps_bar_and_cancel(window, qtbot, tmp_path, ru
     assert bar, "the progress bar must survive a load finishing mid-job"
     assert cancel, "Cancel is offered while something is genuinely stoppable"
     # ...and the bar speaks for the SURVIVING job, not the load that just ended.
-    assert window._progress.format() == "Analysing (sweep_threshold)…"
+    assert window._progress.format() == "Sweeping the threshold…"
 
     # When the job actually ends, the chrome comes down as always.
     with qtbot.waitSignal(window._analysis_controller.finished, timeout=30_000):
@@ -130,7 +130,7 @@ def test_failed_load_mid_job_keeps_bar_and_cancel(window, qtbot, monkeypatch, ru
 
     assert window._analysis_controller.is_busy()
     assert _chrome(window) == (True, True)
-    assert window._progress.format() == "Analysing (sweep_threshold)…"
+    assert window._progress.format() == "Sweeping the threshold…"
 
 
 # ================================================================================================

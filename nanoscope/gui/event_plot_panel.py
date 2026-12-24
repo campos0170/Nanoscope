@@ -61,6 +61,7 @@ from ..analysis import event_shape
 from ..analysis.curation_view import (FILTER_ACCEPTED, FILTER_ALL, FILTER_REJECTED,
                                       curation_progress, filter_mask, filter_options)
 from ..analysis.events import EventSet
+from ..core.quantity_display import result_units, with_recording_unit
 from ..core.session import Session
 from ..core.sources import amplitude_comparability, amplitude_units_label
 from ..plot.style import OKABE_ITO
@@ -233,7 +234,10 @@ class EventPlotWindow(QtWidgets.QMainWindow):
         self._eventset: EventSet | None = None
         self._signal: np.ndarray | None = None
         self._fs: float | None = None
-        self._units: str = "pA"
+        self._units: str = "pA"              # the trace's unit: the ensemble is drawn from it
+        # The unit of the bound table's stored currents (its depths); None for a table the
+        # session does not store, which is named as the trace is (_table_units).
+        self._stored_units: str | None = None
 
         # Live results (kept for tests + save).
         self._density_counts: np.ndarray | None = None
@@ -924,6 +928,7 @@ class EventPlotWindow(QtWidgets.QMainWindow):
         self._signal = None
         self._fs = None
         self._units = "pA"
+        self._stored_units = None
         if eventset is not None and doc_id is not None and channel is not None \
                 and self._session.has_document(doc_id):
             try:
@@ -936,7 +941,10 @@ class EventPlotWindow(QtWidgets.QMainWindow):
                 self._eventset = eventset
                 self._signal = np.asarray(ch.data)
                 self._fs = float(ch.sample_rate_hz)
-                self._units = ch.units or "pA"
+                self._units = ch.units or ""      # "" is undeclared, and never read as pA
+                for res in self._session.results.for_doc(self._doc_id):
+                    if res.payload is eventset and int(res.channel) == self._channel:
+                        self._stored_units = result_units(self._session, res)
         for combo in (self._x_combo, self._y_combo):
             index = combo.findData(_M_AMPLITUDE)
             item = combo.model().item(index)
@@ -1066,15 +1074,50 @@ class EventPlotWindow(QtWidgets.QMainWindow):
             return np.full(len(acc.df), np.nan, dtype=np.float64)
         return acc.df[metric_id].to_numpy(dtype=np.float64)
 
+    def _units_text(self) -> str:
+        """The recording's unit as a label says it: a channel that declares none says so."""
+        return self._units or "units unknown"
+
+    def _table_units(self) -> str:
+        """The unit of the bound table's stored currents. It is the trace's unless a gain edit
+        after detection left the table in the unit it was measured in."""
+        return self._units if self._stored_units is None else self._stored_units
+
+    def _saved_table(self):
+        """The stored result the saved picture was drawn from, while the session still has it;
+        None otherwise, and the picture is named by the unit it was saved with."""
+        from ..core.analysis_workspace import _resolve_source, fingerprint_frame
+        saved = getattr(self, "_nanoscope_workspace_event_source", None) or {}
+        rows = saved.get("event_frame_fingerprint")
+        doc_id, channel, _note = _resolve_source(self, saved)
+        if not rows or doc_id is None or channel is None:
+            return None
+        for res in self._session.results.for_doc(doc_id):
+            if int(res.channel) == channel and fingerprint_frame(
+                    getattr(res.payload, "df", None)) == rows:
+                return res
+        return None
+
+    def _ecd_units(self) -> str:
+        """The unit of the on-demand ECD's current: it integrates the trace against the
+        table's stored baselines, so it has one only when both are in the same."""
+        table = self._table_units()
+        if table == self._units:
+            return table
+        return "mixed units" if table and self._units else ""
+
     def _metric_label(self, metric_id: str) -> str:
         base = dict(_METRICS)[metric_id]
         if metric_id == _M_DEPTH:
-            return f"Median depth ({self._units})"
+            return f"Median depth ({self._table_units() or 'units unknown'})"
         if metric_id == _M_AMPLITUDE:
             # Units travel with the computed bins, never a newly bound live table.
             return f"Selected amplitude ({self._amplitude_snapshot_units})"
         if metric_id == _M_ECD:
-            return f"ECD ({self._units}·s)"
+            units = self._ecd_units()
+            if units == "mixed units":
+                return "ECD (mixed units)"
+            return f"ECD ({units}·s)" if units else "ECD (units unknown)"
         return base
 
     # -- redraw dispatch -------------------------------------------------------------------------
@@ -1424,7 +1467,7 @@ class EventPlotWindow(QtWidgets.QMainWindow):
         self._align_shown = None if normalize else align
         xlabel = "Normalized time (dwell)" if normalize else "Time (ms)"
         self._ensemble_plot.setLabel("bottom", xlabel)
-        self._ensemble_plot.setLabel("left", f"Current ({self._units})")
+        self._ensemble_plot.setLabel("left", f"Current ({self._units_text()})")
         self._ensemble_auto_title = self._ensemble_title(matrix.shape[0], skipped)
         self._apply_ensemble_title()
         self._refresh_ensemble_notes()
@@ -1819,6 +1862,15 @@ class EventPlotWindow(QtWidgets.QMainWindow):
         """
         self._amplitude_frozen_snapshot = _M_AMPLITUDE in (
             self._x_combo.currentData(), self._y_combo.currentData())
+        # A saved picture names its depths by the unit saved for them. One saved without it (by
+        # an older version) asks the stored table it was drawn from, while the session has it.
+        if self._stored_units is None and (table := self._saved_table()) is not None:
+            self._stored_units = result_units(self._session, table)
+            live = self._session.calibration(table.doc_id, int(table.channel)).fingerprint()
+            # That version also wrote "pA" over a recording that declared no unit. On the
+            # calibration the table was measured under, the unit declared since is the trace's.
+            if self._units == "pA" and tuple(table.calibration_fingerprint) == tuple(live):
+                self._units = self._stored_units
         self._view_shown = self.current_view()      # restore sets the tab with its signal blocked
         self._render_density_snapshot()
         self._render_ensemble_snapshot()
@@ -1972,7 +2024,7 @@ class EventPlotWindow(QtWidgets.QMainWindow):
         self._align_shown = None if normalize else self._align_combo.currentText()
         self._ensemble_plot.setLabel(
             "bottom", "Normalized time (dwell)" if normalize else "Time (ms)")
-        self._ensemble_plot.setLabel("left", f"Current ({self._units})")
+        self._ensemble_plot.setLabel("left", f"Current ({self._units_text()})")
         self._ensemble_auto_title = self._ensemble_title(*self._ensemble_kept_and_skipped())
         self._apply_ensemble_title()
         self._refresh_ensemble_notes()
@@ -2046,7 +2098,8 @@ class EventPlotWindow(QtWidgets.QMainWindow):
             "view": view, "source_identity_available": bool(self._doc_id),
             "source_doc_id": self._doc_id or "",
             "source_channel": np.nan if self._channel is None else self._channel,
-            "source_units": self._units,
+            # The density export is the table's numbers, the ensemble the trace's.
+            "source_units": self._table_units() if view == "density" else self._units,
             "provenance_json": json.dumps(
                 provenance, ensure_ascii=False, default=self._json_default),
         }
@@ -2269,8 +2322,23 @@ class EventPlotWindow(QtWidgets.QMainWindow):
                              ("left", ("y_left", "y_right", "y_center", "y_value") if density else ())):
             basis = getattr(plot.getAxis(side), "_nanoscope_quantity_basis", None)
             if basis is not None:
-                columns.update({name: basis.quantity for name in fields})
+                quantity = with_recording_unit(basis.quantity, self._export_unit(basis.quantity.key))
+                columns.update({name: quantity for name in fields})
         return export_display_columns(frame, columns)
+
+    def _export_unit(self, key: str) -> str:
+        """The unit the data export states for a current column: the one its numbers are in
+        (the stored table's for the depth, the recording's otherwise, and for the selected
+        amplitude the one its rows recorded), "" rather than the column name's pA."""
+        if key == _M_DEPTH:
+            return self._table_units()
+        if key == _M_ECD:
+            units = self._ecd_units()
+            return "" if units == "mixed units" else units
+        if key != _M_AMPLITUDE:
+            return self._units
+        units = self._amplitude_snapshot_units
+        return "" if units in ("units unstated", "unstated units", "mixed units") else units
 
     def export_data(self, path: str | None = None) -> Path | None:
         """Export the current density or ensemble view and provenance as staged CSV."""

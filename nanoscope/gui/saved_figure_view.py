@@ -9,6 +9,7 @@ import re
 
 from PySide6 import QtCore
 
+from ..analysis.scoring import table_export_path
 from .figure_library import FigureLibrary
 from .export_paths import ask_export_path
 from .plot_workflow import ExportEntry
@@ -44,13 +45,13 @@ class SavedFigureView(FigureLibrary):
             name = re.sub(r"\s*[·/]\s*", " - ", str(entry.payload.get("name", "Figure")))
             stem = re.sub(r"[^\w .-]", "_", name)[:100]
             path = ask_export_path(self, title="Export saved figure data", suggestion=stem + ".csv",
-                                   filters="CSV data (*.csv)", outputs=lambda chosen: [chosen.with_suffix(".csv")])
+                                   filters="CSV data (*.csv)", outputs=lambda chosen: [table_export_path(chosen)])
             if path is None:
                 return None
             if self._project_token() != project or self.current_id() != entry_id:
                 self.statusBar().showMessage("The selected figure changed; nothing was exported.", 10000)
                 return None
-        return self.export_current(Path(path).with_suffix(".csv"))
+        return self.export_current(table_export_path(path))
 
     def duplicate_current(self):
         entry = super().duplicate_current()

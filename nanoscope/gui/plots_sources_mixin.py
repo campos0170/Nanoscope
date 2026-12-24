@@ -19,11 +19,13 @@ from __future__ import annotations
 
 from dataclasses import replace as _dc_replace
 
+import numpy as np
 import pandas as pd
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
 from ..analysis import modules
+from ..core.quantity_display import column_entry, result_units, stored_units
 from ..core.sources import PlotSource, amplitude_units_label
 from .plot_interaction import keep_plot_history
 from .plots_constants import (
@@ -41,6 +43,7 @@ from .plots_constants import (
     _NORM_COUNT,
     _NORM_DENSITY,
     _PLOT_PROMPT,
+    _NO_DATA_NOTE,
     _METHOD_GMM,
     _K_FIXED,
     _PREFER_DWELL,
@@ -49,6 +52,7 @@ from .plots_constants import (
     _IDENTIFIER_FEATURES,
     _WARN_HEX,
     _plot_column_quantity,
+    _column_quantity,
     _numeric_columns,
     _detection_key,
     _normalize_sources,
@@ -266,7 +270,14 @@ class _PlotsSourcesMixin:
         prev_checked = self.selected_source_keys()
         prev_primary = self._primary_key()
 
-        self._sources = dict(sources)
+        # The window works on sources stamped with the gain their numbers are in.
+        # :meth:`sources` answers with the stamp a push carries instead, so that a caller
+        # comparing them with its next push compares like with like.
+        offered = {key: self._offered_gain(src) for key, src in sources.items()}
+        self._sources = {key: self._with_measured_gain(src) for key, src in sources.items()}
+        self._offered_gains = offered
+        self._named_units = {key: named for key, named in self._named_units.items()
+                             if key in self._sources}
         self._cluster_result = None
         self._pca_result = None
 
@@ -334,6 +345,58 @@ class _PlotsSourcesMixin:
         self._history.rebase(self.config())
         self._sync_config_buttons()
         self._sync_template_selection()
+
+    def _offered_gain(self, src: PlotSource):
+        """The gain stamp a push of ``src`` carries today: the open recording's live (gain,
+        offset). A saved figure hands its copy back with the measured pair instead."""
+        if (src.calibration_fingerprint is None or src.doc_id is None or src.channel is None
+                or not self._session.has_document(src.doc_id)):
+            return src.calibration_fingerprint
+        live = self._session.calibration(src.doc_id, int(src.channel)).fingerprint()
+        return tuple(float(v) for v in live)
+
+    def _measured_earlier(self, src: PlotSource) -> bool:
+        """Was ``src``'s table measured under a gain or offset its recording no longer has?"""
+        stamp = src.calibration_fingerprint
+        return stamp is not None and tuple(self._offered_gain(src)) != tuple(stamp)
+
+    def _stored_result_of(self, src: PlotSource):
+        """The stored result whose numbers ``src`` holds: that very table, or a copy of its rows
+        (a reopened figure draws one, and an Undo leaves the page holding one). None once the
+        table was detected or measured again at another gain. Judged by the depths, which a
+        Re-measure changes while the run stays the same."""
+        if (src.doc_id is None or src.channel is None or not src.module_id
+                or not self._session.has_document(src.doc_id)):
+            return None
+        res = self._session.results.get(src.doc_id, int(src.channel), src.module_id)
+        rows = getattr(res.payload, "df", None) if res is not None else None
+        if rows is None or rows is src.df:
+            return res if rows is not None else None
+        depths = [df["depth_pA"].to_numpy(dtype=float) if "depth_pA" in df else None
+                  for df in (rows, src.df)]
+        if depths[0] is None or depths[1] is None:
+            return None
+        return res if np.array_equal(*depths, equal_nan=True) else None
+
+    def _with_measured_gain(self, src: PlotSource) -> PlotSource:
+        """``src`` stamped with the (gain, offset) its own numbers were measured under.
+
+        A push stamps the channel's live pair, which after a gain or offset edit is not what a
+        table still waiting to be detected again is in. A saved figure keeps the stamp with its
+        copy of the rows, so the copy stays named for what it holds."""
+        if src.calibration_fingerprint is None:
+            return src
+        measured = None
+        res = self._stored_result_of(src)
+        if res is not None:     # an older version saved a figure with the live pair instead
+            measured = tuple(float(v) for v in res.calibration_fingerprint)
+        else:
+            held = self._sources.get(src.key)      # rows the window already holds, pushed again
+            if held is not None and held.df is src.df:
+                measured = held.calibration_fingerprint
+        if measured is None or measured == tuple(src.calibration_fingerprint):
+            return src
+        return _dc_replace(src, calibration_fingerprint=measured)
 
     @staticmethod
     def _source_tooltip(src: PlotSource) -> str:
@@ -635,27 +698,18 @@ class _PlotsSourcesMixin:
             h_prev = self._hist_col.currentText()
             feat_prev = set(self.feature_selection())
 
-            for combo in (self._hist_col, self._scatter_x, self._scatter_y,
-                          self._kde_x, self._kde_y, self._heatmap_x, self._heatmap_y):
+            units = self._picker_units = self._recording_units(selected)
+            for combo in self._column_combos():
                 combo.clear()
-                combo.addItems(cols)
-                for i, name in enumerate(cols):
-                    if name in {"depth_pA", "amplitude_pA"}:
-                        combo.setItemData(i, (
-                            name + " — Original whole-event median depth; unchanged by Curate amplitude choices."
-                            if name == "depth_pA" else
-                            name + " — Selected amplitude applied in Curate. Recorded units: "
-                            + amplitude_units_label(src.df for src in selected)
-                            + ". Review method, interval scope and stale-value warnings before pooling."),
-                            QtCore.Qt.ToolTipRole)
+                combo.addItems(cols, units)
+                self._describe_amplitude_entries(combo, selected)
 
             measured = [c for c in cols if c not in _IDENTIFIER_FEATURES]
             identifiers = [c for c in _IDENTIFIER_FEATURES if c in cols]
             self._features.set_separator_before(
                 identifiers[0] if identifiers else _IDENTIFIER_FEATURES[0], "Identifiers")
-            from ..core.quantity_display import column_entry
             self._features.set_entries(
-                [column_entry(c, _plot_column_quantity(c)) for c in measured + identifiers], (),
+                self._feature_entries(measured + identifiers, units), (),
                 [c for c in _PREFER_FEATURES if c in cols])
 
             if not cols:
@@ -696,6 +750,50 @@ class _PlotsSourcesMixin:
         # carries the old column -- and a move nobody typed invalidates exactly what a
         # typed one does. One rebase after the whole refill, not one per combo.
         self._rebase()
+
+    def _column_combos(self) -> tuple:
+        return (self._hist_col, self._scatter_x, self._scatter_y,
+                self._kde_x, self._kde_y, self._heatmap_x, self._heatmap_y)
+
+    def _describe_amplitude_entries(self, combo, selected) -> None:
+        """Say on the two depth columns' entries which measure each one is."""
+        for i in range(combo.count()):
+            name = combo.itemData(i)
+            if name in {"depth_pA", "amplitude_pA"}:
+                combo.setItemData(i, (
+                    name + " — Original whole-event median depth; unchanged by Curate amplitude choices."
+                    if name == "depth_pA" else
+                    name + " — Selected amplitude applied in Curate. Recorded units: "
+                    + amplitude_units_label(src.df for src in selected)
+                    + ". Review method, interval scope and stale-value warnings before pooling."),
+                    QtCore.Qt.ToolTipRole)
+
+    def _feature_entries(self, keys, units) -> list:
+        """The Features list's ``(key, label, tooltip)`` rows for ``keys``, named in ``units``."""
+        return [column_entry(c, _plot_column_quantity(c, units=units)) for c in keys]
+
+    def _sync_unit_names(self) -> None:
+        """Name the ticked recordings' unit on the column pickers, the Features list and the
+        range boxes.
+
+        A unit set or corrected in Calibration leaves the tables and their columns as they
+        are, so no push refills the pickers: the next draw, or an install of a whole
+        configuration (undo, a reopened project), rewrites their words here. Every entry is
+        renamed where it stands. This can run inside a draw that a click on a Features row
+        started, while Qt is still delivering that row's own signal, so nothing may be taken
+        out or rebuilt. Choices, ticks, order and typed limits stay, and nothing is marked as
+        pending."""
+        selected = self.selected_sources()
+        units = self._recording_units(selected)
+        # With nothing ticked there is no recording to name, and the entries keep their words.
+        if selected and units != self._picker_units:
+            self._picker_units = units
+            for combo in self._column_combos():
+                with QtCore.QSignalBlocker(combo):
+                    combo.relabel(units)
+                    self._describe_amplitude_entries(combo, selected)
+            self._features.relabel(self._feature_entries(self._features.keys(), units))
+        self._sync_range_unit_labels()
 
     def _changed(self, *_args) -> None:
         """Numerical/display geometry controls use the existing redraw path.
@@ -795,6 +893,13 @@ class _PlotsSourcesMixin:
                 self._stale_reasons.append(reason)
             self._sync_run_state()
         self._history_settle()  # see `_changed`; free, because the hook ends in a diff
+
+    def prompt_for_waiting_sources(self) -> None:
+        """A page not yet plotted may still read "No data yet" from before its tables arrived
+        (a catalog-only install leaves the canvas alone): ask for the plot instead."""
+        if (not self._plot_armed and self._sources and self._message_item is not None
+                and self._message_item.toPlainText() == _NO_DATA_NOTE):
+            self._show_plot_prompt()
 
     def _show_plot_prompt(self) -> None:
         """The empty canvas a never-run window carries, with the instruction on it."""
@@ -1086,6 +1191,88 @@ class _PlotsSourcesMixin:
             if df is not None and df.shape[0]:
                 out.append((src, df))
         return out
+
+    def _units_of_source(self, src: PlotSource) -> str | None:
+        """The unit the currents in ``src``'s table are in: the recording's, "" when it
+        declares none, None when nothing says (a bare frame or the hand table: the columns
+        keep the unit their names spell). While the recording is open, the stored table and
+        a copy of its rows answer as the Events table does, and rows of an earlier run by the
+        gain they were measured under. Once it is closed, or missing when a project opens,
+        the rows keep the unit they were last named with; failing that, their run's stamp.
+        So do rows measured under a gain the session does not remember (``Session.unit_labels``),
+        for example because the recording was closed since, or because an older version saved the
+        project without that memory."""
+        res = self._stored_result_of(src)
+        provenance = src.provenance or {}
+        stamp = provenance.get("units")
+        named, held = self._named_units.get(src.key, (None, None))
+        # A new table under this key (one whose events were edited) keeps the name only when it
+        # was measured under the same gain.
+        gain = src.calibration_fingerprint
+        if named is not None and named.df is not src.df and (
+                gain is None or named.calibration_fingerprint is None
+                or tuple(named.calibration_fingerprint) != tuple(gain)):
+            named, held = None, None
+        if res is not None:
+            units = result_units(self._session, res, held=held)
+        elif (src.doc_id is not None and src.channel is not None and src.module_id
+                and src.calibration_fingerprint is not None
+                and self._session.has_document(src.doc_id)):
+            units = stored_units(self._session, src.doc_id, int(src.channel),
+                                 src.calibration_fingerprint, stamp,
+                                 manual=provenance.get("detector") == "manual", held=held)
+        elif named is not None:
+            return held
+        else:
+            return None if stamp is None else str(stamp)
+        self._named_units[src.key] = (src, units)
+        return units
+
+    def name_units_of(self, doc_id: str) -> None:
+        """Calibration changed for ``doc_id``: note the unit its rows here now have. Nothing is
+        drawn; closing the recording before the next Update plot then loses no name."""
+        for src in tuple(self._sources.values()):
+            if src.doc_id == doc_id:
+                self._units_of_source(src)
+
+    def _drawn_sources(self) -> list[PlotSource]:
+        """The sources of the numbers on the figure, whatever is ticked now."""
+        return [self._sources[key] for key in getattr(self, "_figure_sources", {})
+                if key in self._sources]
+
+    def _recording_units(self, sources=None) -> str | None:
+        """The one unit of ``sources`` (the ticked ones by default), "mixed units" when
+        they differ, None when nothing says."""
+        if sources is None:
+            sources = self.selected_sources()
+        seen = {self._units_of_source(s) for s in sources} - {None}
+        if len(seen) > 1:
+            return "mixed units"
+        return seen.pop() if seen else None
+
+    def _column_quantity_for(self, col: str, src: PlotSource | None = None) -> tuple[str, str]:
+        """:func:`_column_quantity` in the unit of the recording (or recordings) drawn."""
+        return _column_quantity(col, self._recording_units(None if src is None else [src]))
+
+    def _unit_unknown_note(self, col: str) -> list[str]:
+        """The Details line for a current column whose numbers nothing names a unit for: the
+        recording declares none, or it does now and they were measured before it did."""
+        if self._recording_units() != "" or _column_quantity(col)[1] not in ("pA", "pA·s"):
+            return []
+
+        def declares_one_now(src: PlotSource) -> bool:
+            if src.doc_id is None or src.channel is None \
+                    or not self._session.has_document(src.doc_id):
+                return False
+            info = self._session.document(src.doc_id).meta.channels[int(src.channel)]
+            cal = self._session.calibration(src.doc_id, int(src.channel))
+            return bool(cal.target_units or info.raw_units)
+
+        unnamed = [s for s in self.selected_sources() if self._units_of_source(s) == ""]
+        if unnamed and all(declares_one_now(s) for s in unnamed):
+            return [f"Units of {col} unknown: these values were measured before a unit was "
+                    "declared, and a new detection names them."]
+        return [f"Units of {col} unknown: the recording declares none. Set them in Calibration."]
 
     def _source_provenance(self) -> dict:
         """The PRIMARY source's detection provenance ({} when there is none)."""

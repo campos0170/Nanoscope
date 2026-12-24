@@ -915,14 +915,17 @@ whole and an older v11 build carries through untouched:
   addition there is one versioned key with one contract — records keyed by the PERSISTENT key and
   matched with `identity.same_source`, unknown or malformed records kept verbatim and never
   applied, an unreadable section quarantined rather than overwritten: `sample_rate_declarations_v1`,
-  `acquisition_bandwidth_overrides_v1`, `event_table_choices_v1`, and `analysis_form_drafts_v1`,
-  the un-run Detection, ML and Baseline form each event table was left with — one record per
-  `(doc_id, channel, module_id or None)`, written by `core/form_draft_state.py` and restored before
-  the form on screen arrives. A draft differs from a table choice in one rule: a choice outlives the
-  session's interest in it, so only another live choice replaces a saved one, while a draft is
-  dropped when its own run settles it, and that absence is information. The live session therefore
-  replaces every saved record about a channel it holds, present or not, and keeps the records of a
-  recording that is not open.
+  `acquisition_bandwidth_overrides_v1`, `event_table_choices_v1`, `unit_labels_v1` (what each channel
+  called its unit under its earlier gains, `Session.unit_labels`: a unit label is not part of the
+  calibration fingerprint, so it names every table measured under its gain, also one whose run was
+  stamped before the unit was corrected; nothing is written for a channel that had one gain), and
+  `analysis_form_drafts_v1`, the un-run Detection, ML and Baseline form each event table was left with
+  — one record per `(doc_id, channel, module_id or None)`, written by `core/form_draft_state.py` and
+  restored before the form on screen arrives. A draft differs from a table choice in one rule: a
+  choice outlives the session's interest in it, so only another live choice replaces a saved one,
+  while a draft is dropped when its own run settles it, and that absence is information. The live
+  session therefore replaces every saved record about a channel it holds, present or not, and keeps
+  the records of a recording that is not open.
 
 **The save is atomic**, via `atomic_write.staged_write` (see the next section; `_staged_write` here is
 a one-line pass-through kept for this module's callers). This is not defensive decoration:

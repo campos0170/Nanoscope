@@ -179,7 +179,8 @@ def test_fit_dwell_models_max_dwell_s_from_provenance():
     res = fit_dwell(events, doc_id="d", channel=0, n_boot=0)
     fit = res.payload
 
-    assert fit.meta["t_max"] == pytest.approx(6e-4)
+    # 0.6 ms is 150 samples, the longest dwell kept; the likelihood is cut half a sample above it
+    assert fit.meta["t_max"] == pytest.approx(150.5 / FS)
     assert fit.meta["right_truncated"] is True
     assert "DOUBLE truncation" in fit.meta["censoring"]
     assert any("right truncation at" in w for w in fit.meta["warnings"])
@@ -496,12 +497,13 @@ def test_the_toggle_puts_filter_limited_events_back():
     # Each fit is the exact closed-form MLE of ITS OWN sample and floor -- the
     # invariant the old inequality was groping at. ``mean(t) - t_min``, bit-exact.
     dwell_all = events.df["dwell_s"].to_numpy(dtype=float)
-    assert kept.meta["t_min"] == pytest.approx(float(events.provenance["min_dwell_s"]))
+    # half a sample below the detector's gate: dwells are whole samples (S11-66)
+    assert kept.meta["t_min"] == pytest.approx(float(events.provenance["min_dwell_s"]) - 0.5 / FS)
     assert kept.params["tau_1"] == pytest.approx(
         float(dwell_all.mean()) - float(kept.meta["t_min"]), rel=1e-12)
     inp = dwell_fit_inputs(events)          # the excluded fit's own inputs
     assert excluded.meta["t_min"] == pytest.approx(
-        2.0 * float(events.provenance["filter_rise_s"]))
+        (np.ceil(2.0 * float(events.provenance["filter_rise_s"]) * FS) - 0.5) / FS)
     assert excluded.params["tau_1"] == pytest.approx(
         float(np.mean(inp.dwell)) - float(inp.t_min), rel=1e-12)
 
@@ -523,7 +525,8 @@ def test_excluding_filter_limited_moves_the_detection_floor_to_2x_rise():
 
     inp = dwell_fit_inputs(events)
 
-    assert inp.t_min == pytest.approx(2.0 * rise)
+    # half a sample below the first whole-sample dwell at or above 2 x rise (S11-66)
+    assert inp.t_min == pytest.approx((np.ceil(2.0 * rise * FS) - 0.5) / FS)
     assert inp.t_min_source == "2*filter_rise_s"
     assert inp.t_min > float(events.provenance["min_dwell_s"])
     assert float(inp.dwell.min()) >= inp.t_min
@@ -531,7 +534,7 @@ def test_excluding_filter_limited_moves_the_detection_floor_to_2x_rise():
 
     # With them included the floor is the detector's own min_dwell_s again.
     kept = dwell_fit_inputs(events, use_filter_limited=True)
-    assert kept.t_min == pytest.approx(events.provenance["min_dwell_s"])
+    assert kept.t_min == pytest.approx(events.provenance["min_dwell_s"] - 0.5 / FS)
     assert kept.t_min_source == "min_dwell_s"
 
 
@@ -556,7 +559,7 @@ def test_resolve_t_min_prefers_the_detector_gate_then_fs_then_the_data():
     assert (t_min, source, note) == (5e-5, "min_dwell_s", None)
 
     t_min, source, note = resolve_t_min({"fs": FS}, observed_min=9e-5)
-    assert t_min == pytest.approx(1 / FS) and source == "1/fs" and note
+    assert t_min == pytest.approx(0.5 / FS) and source == "1/fs" and note
 
     t_min, source, note = resolve_t_min({}, observed_min=9e-5)
     assert t_min == 9e-5 and source == "observed_min"
@@ -573,6 +576,7 @@ def test_fit_dwell_uses_the_detector_gate_not_the_shortest_observed_event():
     fit = fit_dwell((df, {"min_dwell_s": T_MIN, "fs": FS}),
                     doc_id="d", channel=0, n_boot=0).payload
 
-    assert fit.meta["t_min"] == T_MIN
+    limit = T_MIN - 0.5 / FS                     # half a sample below the gate (S11-66)
+    assert fit.meta["t_min"] == pytest.approx(limit)
     assert fit.meta["t_min_source"] == "min_dwell_s"
-    assert fit.params["tau_1"] == pytest.approx(float(dwell.mean()) - T_MIN)
+    assert fit.params["tau_1"] == pytest.approx(float(dwell.mean()) - limit)

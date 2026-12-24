@@ -101,7 +101,9 @@ from .detect import (
     _exclusion_samples,
     _validate_detection_timing,
     _unmeasurable_noise_message,
+    _on_one_value,
     detect_polarity,
+    follow_measured_direction,
     forced_polarity_warning,
     gap_window_samples,
     group_starts_by_gap,
@@ -1095,6 +1097,7 @@ def detect_events_cusum(
     baseline_provided = baseline is not None
     baseline_prov: dict[str, Any] = {}
     baseline_warnings: tuple[str, ...] = ()
+    vote: tuple[int, dict[str, Any]] | None = None    # `detect_polarity`'s, when already taken
     if baseline is None:
         # `work`, not `cur`: the door's whole-recording memo is keyed on array
         # identity and `cur` is a fresh object on every call. See the long note at
@@ -1103,6 +1106,10 @@ def detect_events_cusum(
             work, fs, config=baseline_config, polarity=est_polarity,
             param_source=baseline_param_source,
         )
+        if polarity is None:
+            result, vote = follow_measured_direction(
+                result, cur, work, fs, k=_POLARITY_K, config=baseline_config,
+                param_source=baseline_param_source, cancel=cancel)
         base = _as_baseline(result.baseline, n)
         baseline_method = result.config.method
         baseline_prov = result.provenance()
@@ -1122,11 +1129,12 @@ def detect_events_cusum(
             noise, "noise RMS", supplied_baseline=(
                 baseline_provided or bool(baseline_prov.get("baseline_reference_applied"))
             ) and bool(np.any(cur != cur[0])),
+            stepped=filter_cutoff_hz is None and _on_one_value(cur) is not None,
         ))
 
     # -- polarity ------------------------------------------------------------
     check_cancelled(cancel)
-    measured_polarity, evidence = detect_polarity(cur, base, k=_POLARITY_K)
+    measured_polarity, evidence = vote or detect_polarity(cur, base, k=_POLARITY_K)
     if polarity is None:
         polarity = measured_polarity
         polarity_source = "measured"

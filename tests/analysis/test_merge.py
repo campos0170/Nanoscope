@@ -542,10 +542,14 @@ def _burst_trace(n=60_000, *, seed=5, noise=NOISE):
     flank MAD: each flank is quiet, but together they straddle a step, so the pooled
     median absolute deviation reports the step rather than the noise. A flat-baseline
     trace cannot show the bug at all -- which is why every test above stayed green.
+
+    The step is inside the LAST fragment. Between the fragments the baseline, which follows a
+    downward step about 100 samples late when it masks downward events, would join two of them;
+    it did not while Direction: Auto masked this trace the wrong way (S11-10).
     """
     rng = np.random.default_rng(seed)
     x = np.full(n, I0, dtype=np.float64)
-    x[30_000:] = I0 - 150.0                 # the open pore steps mid-burst
+    x[30_300:] = I0 - 150.0                 # the open pore steps inside the last fragment
     x += rng.normal(0.0, noise, n)
     frags = [(29_600, 29_800), (29_850, 30_100), (30_150, 30_400)]
     for s, e in frags:
@@ -580,8 +584,7 @@ def test_a_merged_rows_snr_is_on_the_same_scale_as_its_unmerged_neighbours():
     # 1. Dilation grows the mask the BASELINE interpolates across. It does not join
     #    two detected spans, which the Schmitt trigger cuts out of
     #    ``current - baseline``. Measured on this exact fixture: ``dilate_ms=0.0``
-    #    gives the SAME seven spans -- only the baseline fingerprint moves
-    #    (sha256:8e331d... -> sha256:aa5961...).
+    #    cuts the same three fragments apart.
     # 2. The event-count collapse on the owner's -600 mV recording that motivated the
     #    weakening is caused by the baseline LEVEL, not by the dilation: turning the
     #    dilation off gives 263 events, FEWER than the 315 with it on, and a plain
@@ -589,10 +592,10 @@ def test_a_merged_rows_snr_is_on_the_same_scale_as_its_unmerged_neighbours():
     #
     # The merge does earn its keep on these gaps. Do not weaken this back.
     #
-    # The margin is real, not knife-edge: the fixture's two inter-fragment gaps are 50 and
-    # 100 samples (1.0 and 2.0 ms), so ``n == 2`` holds unchanged at max_gap_s = 1, 2, 3 and
-    # 5 ms. Only ``dilate_ms=5`` breaks it, and it does so by wrecking the DETECTION (6
-    # nonsense spans starting at 28,429 instead of the 7 real ones) -- which is the same
+    # The margin is real, not knife-edge: the fixture's two inter-fragment gaps are 50 samples
+    # (1.0 ms) each, so ``n == 2`` holds unchanged at max_gap_s = 1, 2, 3 and
+    # 5 ms. Only ``dilate_ms=5`` breaks it, and it does so by wrecking the DETECTION (8
+    # nonsense spans starting at 28,350 instead of the 7 real ones) -- which is the same
     # point again: what moves this fixture is the baseline the mask produces, not the
     # bridging of gaps.
     assert n == 2, (

@@ -49,6 +49,7 @@ from .plots_constants import (
     _FG_LIGHT,
     _plot_column_quantity,
     _plot_density_quantity,
+    _in_recording_unit,
     _swatch_text_color,
 )
 
@@ -702,16 +703,17 @@ class _PlotsStyleMixin:
         score), or a column the schema does not know."""
         unit = _TIME_UNITS.get(self._time_unit.currentText(), (1.0, "s"))[1]
         out = []
+        recorded = self._recording_units()
         for col in self._range_axis_columns():
             if not col:
                 out.append("")
             elif col in _TIME_COLUMNS:
                 out.append(unit)
             else:
-                out.append(_SCHEMA_UNITS.get(col, ""))
+                out.append(_in_recording_unit(_SCHEMA_UNITS.get(col, ""), recorded))
         if self._plot_type_combo.currentText() == HISTOGRAM and self._norm_combo.currentText() == _NORM_DENSITY:
             from ..core.quantity_display import density_quantity
-            out[1] = _plot_density_quantity(self._hist_col.currentText(), unit).display_unit
+            out[1] = _plot_density_quantity(self._hist_col.currentText(), unit, recorded).display_unit
         return out[0], out[1]
 
     def _sync_range_unit_labels(self) -> None:

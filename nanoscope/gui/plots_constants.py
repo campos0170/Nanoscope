@@ -230,6 +230,9 @@ _COMBO_CHARS = 14
 #: source on the left…") rather than merely being empty.
 _PLOT_PROMPT = ("Choose your data and plot type, then update the plot.")
 
+#: The canvas of a window that holds no table at all.
+_NO_DATA_NOTE = "No data yet — run detection or add measurements, then Refresh."
+
 #: Free parameters in EITHER scatter best fit: (slope, intercept) for the straight
 #: line, (coefficient, exponent) for the log-log one. What
 #: :func:`nanoscope.analysis.stats.r2_dof_tag` subtracts from n to decide whether the
@@ -460,17 +463,18 @@ def _rescaled(text: str, old_factor: float, new_factor: float) -> str:
 
 
 
-def _plot_column_quantity(column, display_unit="ms"):
-    from ..core.quantity_display import quantity_for
+def _plot_column_quantity(column, display_unit="ms", units=None):
+    from ..core.quantity_display import quantity_for, with_recording_unit
     # This finite native classification predates this presentation migration; unknown
     # columns are deliberately not assigned seconds from spelling or magnitude.
-    return quantity_for(column or "unselected", schema=events.SCHEMA,
-        declared_unit="s" if column in _TIME_COLUMNS else None, display_unit=display_unit)
+    # ``units`` is the recording's own unit for a current column (None: as its name spells).
+    return with_recording_unit(quantity_for(column or "unselected", schema=events.SCHEMA,
+        declared_unit="s" if column in _TIME_COLUMNS else None, display_unit=display_unit), units)
 
 
-def _plot_density_quantity(column, display_unit="ms"):
+def _plot_density_quantity(column, display_unit="ms", units=None):
     from ..core.quantity_display import density_quantity, QuantityPresentation
-    quantity = _plot_column_quantity(column, display_unit)
+    quantity = _plot_column_quantity(column, display_unit, units)
     key = "histogram.density:" + (column or "unselected")
     if quantity.known and quantity.quantity not in ("categorical", "count", "sample"):
         return density_quantity([quantity], key=key)
@@ -481,21 +485,21 @@ def _plot_density_quantity(column, display_unit="ms"):
     return QuantityPresentation(key, "Density", "density", per, per, known=quantity.known)
 
 
-def _plot_quantity_bases(cfg, *, legacy=False):
+def _plot_quantity_bases(cfg, *, legacy=False, units=None):
     from ..core.quantity_display import AxisDisplayBasis, quantity_for, density_quantity
     ident = cfg.identity
-    x = _plot_column_quantity(ident.x_column, cfg.axes.time_unit)
+    x = _plot_column_quantity(ident.x_column, cfg.axes.time_unit, units)
     if ident.density_y:
         # Histograms normalize by LINEAR raw bin width even with log-spaced bins.
         # The log axis does not change the statistical reference measure.
-        y = _plot_density_quantity(ident.x_column, cfg.axes.time_unit)
+        y = _plot_density_quantity(ident.x_column, cfg.axes.time_unit, units)
         if legacy:
             y = _dc_replace(y, display_unit=y.stored_unit, factor=1.)
     elif cfg.plot_type == HISTOGRAM:
         y = quantity_for("histogram." + cfg.histogram.normalization, declared_unit="-",
             quantity="count" if cfg.histogram.normalization == _NORM_COUNT else "dimensionless")
     else:
-        y = _plot_column_quantity(ident.y_column, cfg.axes.time_unit)
+        y = _plot_column_quantity(ident.y_column, cfg.axes.time_unit, units)
     return {side: AxisDisplayBasis(quantity, "log10" if log else "linear")
             for side, quantity, log in zip(("bottom", "left"), (x, y), cfg.log_state)}
 
@@ -811,7 +815,15 @@ def _prefer(cols: Sequence[str], prefs: Sequence[str], fallback: int = 0) -> str
     return None
 
 
-def _column_quantity(col: str) -> tuple[str, str]:
+def _in_recording_unit(spelled: str, units: str | None) -> str:
+    """The ``pA`` (or ``pA·s``) a column name spells, said in the unit the drawn numbers are
+    really in: the recording's, "" when it declares none, None when nobody has said."""
+    if units is None or spelled not in ("pA", "pA·s"):
+        return spelled
+    return units if spelled == "pA" or not units else f"{units}·s"
+
+
+def _column_quantity(col: str, units: str | None = None) -> tuple[str, str]:
     """``(quantity, unit)`` for a fitted column: what it measures, and in what.
 
     Fed to :func:`nanoscope.analysis.stats.fit_depth_gaussians`, which uses the first to
@@ -871,11 +883,11 @@ def _column_quantity(col: str) -> tuple[str, str]:
         return stats.DEFAULT_DEPTH_QUANTITY, ""
     declared = _SCHEMA_UNITS.get(name)
     if declared is not None:
-        return name, declared
+        return name, _in_recording_unit(declared, units)
     if name.endswith("_pA_s"):          # ecd_pA_s -- checked first, it also ends in _s
-        return name, "pA·s"
+        return name, _in_recording_unit("pA·s", units)
     if name.endswith("_pA"):
-        return name, "pA"
+        return name, _in_recording_unit("pA", units)
     if name.endswith("_s") or name in _TIME_COLUMNS:
         return name, "s"
     return name, ""

@@ -58,7 +58,9 @@ from ..analysis.baseline import (
 )
 from ..analysis.baseline_probe import BaselineProposal
 from ..analysis.characterize import recharacterize_span
-from ..analysis.detect import gap_window_samples
+from ..analysis.detect import (
+    DRAWN_DIRECTION_UNCLEAR, follow_measured_direction, gap_window_samples,
+)
 from ..analysis.conditioning import (
     BASELINE_CORRECTION_RETAINED_OFFSET_RUNTIME,
     BASELINE_CORRECTION_ZERO_CENTERED_DISPLAY,
@@ -89,9 +91,11 @@ from ..analysis.conditioning_recipes import (
 )
 from ..analysis.events import (
     MANUAL_MODULE_ID,
+    STALE_CALIBRATION_TEXT,
     EventSet,
     analysed_span,
     mark_reviewed,
+    stale_calibration_reason,
     stale_rate_hz,
     stale_rate_reason,
 )
@@ -168,13 +172,14 @@ from ..analysis.scoring import ADDED_COLUMN, ensure_added_column, score_detectio
 from ..core.analysis import AnalysisResult, OverlayHint, OverlayKind
 from ..core.confidence import NOT_KEPT_NOTE, ConfidenceTrack
 from ..core import clock
+from ..core.quantity_display import result_units
 from ..core.segment import persistent_key
 from ..core.session import Session
 from ..core.sources import (
     DETECTION_MODULE_IDS as STORED_DETECTION_MODULE_IDS,
     detector_name,
 )
-from ..core.types import ChannelKind
+from ..core.types import ChannelKind, Provenance
 from ..plot.style import PALETTE
 from .advisory_text import advisory_headline
 from .analysis_worker import AnalysisController
@@ -187,6 +192,7 @@ from ..analysis.background_correction import (
 from .categorical import category_colour
 from .export_paths import ask_export_path
 from .hand_row_preview import HandRowPreview
+from .inspector_widgets import _commit_focused_field
 from .measure_panel import MeasurePanel
 from .merge_panel import MergePanel
 from .panels import DetectionPanel, EventTable, ScorePanel, StatsPanel, SweepDialog, _near
@@ -206,8 +212,8 @@ class MergeReport(NamedTuple):
     ``"no_detection"`` (no active detection to merge), ``"reconciled"`` (the active
     derived table is curation-only), ``"no_selection"`` (a region merge with no
     usable on-trace Measure selection), or ``"stale_rate"`` (the table was detected at
-    a rate the recording no longer has, so it is not edited in place -- the sentence is
-    in ``refusal``). ``focus_id`` is the ``event_id``
+    a rate the recording no longer has, or measured under another gain or offset, so it is
+    not edited in place -- the sentence is in ``refusal``). ``focus_id`` is the ``event_id``
     the Event Inspector should advance to after a "Merge with next" (``-1`` when not
     applicable)."""
 
@@ -229,7 +235,7 @@ class MergeReport(NamedTuple):
     #: says so in both cases.
     n_refused_low_occupancy: int = 0
     #: What a refused merge says on the status bar -- non-empty with ``status ==
-    #: "stale_rate"`` only. It names the two rates, which a status token cannot.
+    #: "stale_rate"`` only. It says which of the two moved, which a status token cannot.
     refusal: str = ""
 
 class AddOutcome(NamedTuple):
@@ -389,6 +395,18 @@ _BASELINE_BUSY_JOBS = frozenset({"baseline_probe", "open_pore_reference_preview"
 _WORKSPACE_BUSY_JOBS = frozenset({"baseline_correction_preview", "baseline_correction_export"})
 
 
+def _direction_vote_k(params: Mapping[str, Any]) -> float:
+    """The sigmas of the vote that settles the polarity on auto for the detector a form selects.
+
+    The Schmitt trigger votes at its Enter threshold and CUSUM at 5 sigma. A baseline shown
+    from the form has to vote at the same level, or on very long events it can settle on the
+    other direction than the run of that form does.
+    """
+    if str(params.get("detector") or _MODULE_ID) == _MODULE_ID:
+        return float(params.get("k_in", 5.0))
+    return 5.0
+
+
 def _baseline_workspace_arrays(
     raw: np.ndarray,
     fs: float,
@@ -419,6 +437,11 @@ def _baseline_workspace_arrays(
                 x, float(fs), config=reference_config, polarity=polarity,
                 param_source=str(reference_source), health=False, cache=False,
             )
+            if polarity is None:  # on Auto, the estimate Detect measures against (S11-10)
+                result, _ = follow_measured_direction(
+                    result, x, x, float(fs), k=_direction_vote_k(runtime_params),
+                    config=reference_config, param_source=str(reference_source),
+                    health=False, cache=False, ask=DRAWN_DIRECTION_UNCLEAR)
             baseline = np.asarray(result.baseline)
             corrected = baseline_subtracted(x, baseline)
             # Short recordings can clamp the requested windows or fall back to a
@@ -474,7 +497,9 @@ def _baseline_workspace_recipe_signature(
     if mode == _BASELINE_WORKSPACE_ZERO:
         recipe = tuple(sorted((str(key), repr(value))
                               for key, value in reference_params.items()))
-        return (mode, str(reference_source), repr(runtime_params.get("polarity")), recipe)
+        polarity = runtime_params.get("polarity")
+        vote = None if polarity is not None else _direction_vote_k(runtime_params)
+        return (mode, str(reference_source), repr(polarity), vote, recipe)
     runtime = tuple((key, repr(runtime_params.get(key)))
                     for key in ("polarity", *DETREND_PARAM_KEYS))
     return (mode, runtime, _baseline_workspace_excluded_stages(runtime_params))
@@ -1350,7 +1375,8 @@ class AnalysisPanel(QtWidgets.QWidget):
     #: The app wrote the forms itself (a seed, a draft put back, an undo, a clamp), so the
     #: result is adopted, never recorded. Once per write, when the writing guard closes.
     formWritten = QtCore.Signal()
-    #: The key about to leave the screen, BEFORE anything changes the form.
+    #: The key about to leave the screen, or whose form a landing is about to re-seed over a
+    #: change made while the run worked: BEFORE anything changes the form.
     formLeaving = QtCore.Signal(object)
     #: ``(old_key, new_key)``, once the form for ``new_key`` is in place.
     formArrived = QtCore.Signal(object, object)
@@ -1378,6 +1404,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._baseline_view_worker.ready.connect(self._finish_baseline_view)
         self._baseline_view_worker.failed.connect(self._fail_baseline_view)
         self._baseline_view_identity = None
+        self._baseline_view_drawn_for: tuple[Any, float | None] | None = None
         #: The (runnable, reason) last pushed to the owned panels by `_regate`, so a
         #: calibration edit that leaves the gate where it was pushes nothing.
         self._gate_shown: tuple[bool, str] | None = None
@@ -1404,6 +1431,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         #: MainWindow (see set_subpop_labels); never read from, and never written to, the
         #: events frame.
         self._subpop_labels: dict[int, int] | None = None
+        #: ``(doc_id, channel, frame) -> bool``, installed by MainWindow (see set_level_fit_check).
+        self._level_fit_check = None
         self._selected_id: int | None = None    # event_id under the marker (for edit re-zoom)
         self._pending: str | None = None        # in-flight controller job kind
         self._fit_job = None
@@ -1473,6 +1502,11 @@ class AnalysisPanel(QtWidgets.QWidget):
         #: the undo step by it: with the estimator unchanged nothing in the result tells a
         #: Re-measure from a re-run that landed on the same rows.
         self.landing_remeasure: tuple[str, int, str] | None = None
+        #: True while an Undo or a Redo puts a table back over a form without one that still has
+        #: a change to undo (`MainWindow._write_detection_table`). That table is no first table:
+        #: the draft of that form stays where it is.
+        self.table_put_back = False
+
         #: Set by `_say_baseline`; `_on_remeasure_finished` uses it to guarantee
         #: exactly one terminal message per started job.
         self._baseline_said = False
@@ -1573,6 +1607,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._stale.set_inputs_source(self._stale_inputs_text)
 
         self._detection = DetectionPanel()
+        #: The form's Direction and direction vote when last looked at (``_on_params_changed``).
+        self._form_direction = self._direction_of(self._detection.params())
         #: What the Detection tab's "measured" polarity line reads before anything has been
         #: measured, taken from the widget itself instead of re-typed here so the two files
         #: cannot drift apart. It is what that line must read again the moment this panel is
@@ -2484,6 +2520,17 @@ class AnalysisPanel(QtWidgets.QWidget):
     _DETECTOR_KNOCK_ON_KEYS: tuple[str, ...] = tuple(sorted(
         {key for defaults in DetectionPanel._DETECTOR_DEFAULTS.values() for key in defaults}))
 
+    @property
+    def _form_defaulted(self) -> dict[str, Any] | None:
+        """The record of the shared knobs the app put on the form (see `_init_form_history`):
+        the Detection panel's (`DetectionPanel.app_knobs`), which the combo's re-seed reads and
+        which notes a hand edit itself."""
+        return self._detection.app_knobs
+
+    @_form_defaulted.setter
+    def _form_defaulted(self, record: dict[str, Any] | None) -> None:
+        self._detection.app_knobs = record
+
     def _init_form_history(self) -> None:
         """State and wiring for the form history (kept out of _build_ui, like the judge's)."""
         #: Un-run edits per form key, ``{key: form_state()}``, for every key NOT on screen.
@@ -2511,6 +2558,11 @@ class AnalysisPanel(QtWidgets.QWidget):
         #: run or a Re-measure lands, the key it came from. See :meth:`_on_results_changed`.
         self._form_run_from: tuple[str, int, str | None] | None = None
         self._landing_form_run: tuple[str, int, str | None] | None = None
+        #: The form that run was launched with (`form_state`), while it lands too, and the form
+        #: keys the user has typed into since the launch: what was typed then was not run.
+        self._form_run_state: dict[str, Any] | None = None
+        self._landing_form_state: dict[str, Any] | None = None
+        self._edited_since_run: set[tuple[str, int, str | None] | None] = set()
         #: The form a batch pass was launched from, while its tables land, and what a first
         #: table's arrival moved in the draft it took (`_move_first_draft`), until MainWindow
         #: carries it into the steps that change hands with it (`first_table_carry`).
@@ -2624,7 +2676,9 @@ class AnalysisPanel(QtWidgets.QWidget):
 
         Under the writing guard, so none of it reads as an edit, and it says so ONCE at the
         end (`formWritten`), after the chain notice and the amber line have been judged
-        again. The form now holds edits nothing has run: the key on screen counts as edited.
+        again. The form now holds edits nothing has run: the key on screen counts as edited,
+        and while a run is in flight it counts as changed after the launch
+        (`_typed_while_running`), so the landing leaves it on the form.
         """
         with self._writing_form():
             self._form_wrote = True
@@ -2654,6 +2708,7 @@ class AnalysisPanel(QtWidgets.QWidget):
                 self._baseline_workspace.restore_form_state(background)
                 self._refresh_background_sources()
             self._form_dirty = True
+            self._note_edit_during_run()
             res = self._stored_detection()
             if res is not None:
                 self._check_staleness(res)
@@ -2761,7 +2816,43 @@ class AnalysisPanel(QtWidgets.QWidget):
             self._form_absorbed = True
         else:
             self._form_dirty = True
+            self._note_edit_during_run()
             self.formEdited.emit()
+
+    def _note_edit_during_run(self) -> None:
+        """The user changed the form on screen, by typing or by Undo or Redo: while a run is in
+        flight the run did not take that change (:meth:`_typed_while_running`)."""
+        if self._form_run_state is not None:
+            self._edited_since_run.add(self.form_key())
+
+    def _launched_from_form(self) -> None:
+        """A run has started from the form on screen: remember which form, and what it held."""
+        self._form_run_from = self.form_key()
+        self.note_run_started()
+
+    def note_run_started(self) -> None:
+        """A run that reads the form has started (Detect, Run ML, Re-measure, Batch detect):
+        remember what the form holds now, so that what is changed from here on is known not to
+        have been run."""
+        self._form_run_state = self.form_state()
+        self._edited_since_run = set()
+
+    @property
+    def landing_launched_run(self) -> bool:
+        """Whether the table landing now is the answer of a run started here: a Detect, a Run
+        ML, the stale banner's Re-run, a Re-measure or a batch pass."""
+        return (self._landing_form_state is not None or self._landing_batch_form is not None
+                or self.landing_remeasure is not None)
+
+    def _typed_while_running(self, key: tuple[str, int, str | None] | None,
+                             state: Mapping[str, Any] | None) -> bool:
+        """Whether form ``key``, holding ``state`` as the run launched from it lands, was changed
+        after the launch (typed, undone or redone) and is no longer what was launched: those
+        changes were not run."""
+        launched = (self._landing_form_state if self._landing_form_state is not None
+                    else self._landing_batch_form)
+        return (launched is not None and state is not None
+                and key in self._edited_since_run and state != launched)
 
     def _on_detector_combo_settled(self, *_a) -> None:
         """The detector combo has finished moving -- this slot is connected after the
@@ -2807,6 +2898,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         if self._form_writes:
             return
         self._form_dirty = True
+        self._note_edit_during_run()
         self.formStepNamed.emit(label)
 
     def _leave_form(self, old: tuple[str, int, str | None] | None,
@@ -2823,7 +2915,10 @@ class AnalysisPanel(QtWidgets.QWidget):
             return
         if (self._form_dirty or self._baseline_workspace.has_recipe_draft()) and self._session.has_document(old[0]):
             self._form_drafts[old] = self.form_state()
-            defaulted = self._form_defaulted
+            # Filed while the detector combo moves (`_form_override`): the record as the move
+            # found it, like the values.
+            defaulted = (self._detection.knobs_before_move if self._form_override
+                         else self._form_defaulted)
             self._draft_defaulted[old] = None if defaulted is None else dict(defaulted)
         else:
             self._form_drafts.pop(old, None)
@@ -3202,8 +3297,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         if self._active_detection == _ML_MODULE_ID:
             if not res.params.get("model_path"):
                 return ("this ML result records no model path, so the same model cannot "
-                        "be run again; load a model on the Detection tab's ML page and "
-                        "press Run.")
+                        "be run again; load a model on the ML tab (Inspector ▸ Detect ▸ "
+                        "ML) and press Run.")
             return None
         replay = self._rerun_params(res)
         return (self._open_pore_reference_problem(replay) or self._notch_replay_why(replay)
@@ -3421,10 +3516,23 @@ class AnalysisPanel(QtWidgets.QWidget):
         rather than a flag on :meth:`trigger_detection` because a default decides
         behaviour, and the default for a programmatic run must be "do what you were told".
         """
+        self.commit_field_being_typed()
         params = self._form_params()
         if not self.confirm_replacing_curation(str(params.get("detector") or _MODULE_ID)):
             return
         self._run_detection(params)
+
+    def commit_field_being_typed(self) -> None:
+        """Put on the form what is being typed into a Detect-tab box, as a click on a run button
+        does. A menu or a shortcut leaves the focus in the box, so its value is not on the form
+        yet (CUSUM Drift and Threshold, a stage's cutoff). The stage editors and the reference
+        boxes may sit in another window."""
+        focus = QtWidgets.QApplication.focusWidget()
+        for scope in (self._detection, self._detection.filter_stack, self._baseline):
+            if isinstance(focus, QtWidgets.QWidget) and (
+                    focus is scope or scope.isAncestorOf(focus)):
+                _commit_focused_field(scope)
+                break
 
     def _on_detect_requested(self, params: dict[str, Any]) -> None:
         # The DetectionPanel emits its OWN params; the baseline block lives beside it
@@ -3675,7 +3783,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         # a table from before it. See :attr:`willReplaceEvents`.
         self.willReplaceEvents.emit()
         self._pending, self._pending_sel = "detect", self._sel
-        self._form_run_from = self.form_key()
+        self._launched_from_form()
         return True
 
     @staticmethod
@@ -3913,8 +4021,8 @@ class AnalysisPanel(QtWidgets.QWidget):
                     f"{n_lines:,} lines and “notch lines” is capped at "
                     f"{_ML_NOTCH_MAX_LINES} — each line is one zero-phase filtfilt pass "
                     f"over the analysed range, so {n_lines:,} lines would be minutes of "
-                    f"filtering per run. Trim the notch list on the Detection tab’s ML "
-                    f"page and run again.")
+                    f"filtering per run. Trim the notch list on the ML tab (Inspector ▸ "
+                    f"Detect ▸ ML) and run again.")
                 return False
         doc_id, channel = self._sel
         meta = self._session.document(doc_id).meta
@@ -3926,7 +4034,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         # past. See :attr:`willReplaceEvents`.
         self.willReplaceEvents.emit()
         self._pending, self._pending_sel = "ml_detect", self._sel
-        self._form_run_from = self.form_key()
+        self._launched_from_form()
         return True
 
     def _visible_sample_range(self, doc_id: str, channel: int,
@@ -4364,12 +4472,38 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._baseline_view_worker.abort()
         self._baseline.clear_view_status()
 
+    @staticmethod
+    def _direction_of(params: Mapping[str, Any]) -> tuple[Any, float | None]:
+        """The form's polarity, and on auto (None) the sigmas its run votes at to settle it."""
+        polarity = params.get("polarity")
+        return (polarity, None if polarity is not None else _direction_vote_k(params))
+
+    def _baseline_view_direction(self) -> tuple[Any, float | None]:
+        """The direction the baseline on the trace is built for: the form's, except on Auto with
+        a table on screen that is no run of the form (Manual, ML, Reconciled). Its rows were
+        measured in the direction it records, the baseline's own where it names that."""
+        direction = self._direction_of(self._detection.params())
+        shown = self._stored_detection() if direction[0] is None else None
+        if (shown is not None and shown.module_id not in (_MODULE_ID, _CUSUM_MODULE_ID)
+                and len(shown.payload.df) and tuple(shown.calibration_fingerprint)
+                == tuple(self._session.calibration(*self._sel).fingerprint())):
+            recorded = shown.payload.provenance or {}
+            for key in ("baseline_polarity", "polarity"):
+                if recorded.get(key) in (-1, 1):
+                    return int(recorded[key]), None
+        return direction
+
+    def _follow_table_direction(self) -> None:
+        """Draw a shown baseline again when another table on screen turns its direction."""
+        if self._sel is not None and self._baseline_view_direction() != self._baseline_view_drawn_for:
+            self._schedule_baseline_view_refresh()
+
     def _baseline_view_stamp(self):
         if self._sel is None:
             return None
         return (self._background_source_stamp(*self._sel),
                 repr(self._baseline.params()), repr(conditioning_params(self._detection.params())),
-                repr(self._detection.params().get('polarity')),
+                repr(self._baseline_view_direction()),
                 self._baseline.show_baseline(), self._baseline.subtract_baseline())
 
     def _apply_baseline_views(self) -> None:
@@ -4400,7 +4534,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         config = self._live_baseline_config()
         source = panel.param_source()
         params = dict(self._form_params())
-        polarity = self._detection.params().get('polarity')
+        polarity, vote_k = self._baseline_view_drawn_for = self._baseline_view_direction()
         raw = np.asarray(chan.data)
         identity = self._baseline_view_stamp()
         self._baseline_view_identity = identity
@@ -4411,6 +4545,10 @@ class AnalysisPanel(QtWidgets.QWidget):
             result = characterisation_baseline(signal, float(fs), config=config,
                 polarity=None if polarity is None else int(polarity),
                 param_source=source, health=False)
+            if polarity is None:  # on Auto, draw what Detect measures against (S11-10)
+                result, _ = follow_measured_direction(result, signal, signal, float(fs),
+                    k=vote_k, config=config, param_source=source, health=False,
+                    ask=DRAWN_DIRECTION_UNCLEAR)
             return {'baseline': result.baseline, 'track': decimate_track(result.baseline)}
         self._baseline_view_worker.submit(identity, calculate)
 
@@ -4429,7 +4567,8 @@ class AnalysisPanel(QtWidgets.QWidget):
     def _fail_baseline_view(self, identity, message):
         if identity == self._baseline_view_identity and identity == self._baseline_view_stamp():
             self._baseline_view_identity = None
-            self._baseline.say_view_problem(f'The baseline could not be drawn here: {message}')
+            self._baseline.say_view_problem(
+                f'The baseline could not be drawn here: {_failure_sentence(message)}')
 
     # -- unified baseline-correction workspace --------------------------------------------------
     def _sync_baseline_workspace(self, params: Mapping[str, Any] | None = None) -> None:
@@ -4931,11 +5070,18 @@ class AnalysisPanel(QtWidgets.QWidget):
             # be guessed at.
             health = None
             try:
-                health = characterisation_baseline(
+                checked = characterisation_baseline(
                     data, float(fs), config=proposal.config,
                     polarity=(int(proposal.probe.polarity)
                               if proposal.probe is not None else None),
-                    health=True, cache=False).health
+                    health=True, cache=False)
+                if pol is None:  # on Auto, a detection may take the other side (S11-10)
+                    # No question: where the direction cannot be told, these checks are what
+                    # condemns the windows.
+                    checked, _ = follow_measured_direction(
+                        checked, data, data, float(fs), k=_direction_vote_k(params),
+                        config=proposal.config, cache=False, ask=None)
+                health = checked.health
             except Exception:  # noqa: BLE001
                 # A refusal here must not cost the user the proposal: an estimator that
                 # will not run on these windows is exactly what the panel then says,
@@ -5371,6 +5517,7 @@ class AnalysisPanel(QtWidgets.QWidget):
             elif now == self._suggest_taken_for:
                 if not dialog.is_taken():
                     dialog.mark_taken()
+                    dialog.set_detected(self._compute_chain_status().kind == "match")
             else:
                 dialog.mark_out_of_date()
 
@@ -5575,13 +5722,15 @@ class AnalysisPanel(QtWidgets.QWidget):
             # A run started from the form lands on the form that made it, which then holds
             # no un-run edits (`_on_results_changed`); the key it was started on says where.
             launched_from, self._form_run_from = self._form_run_from, None
+            launched_as, self._form_run_state = self._form_run_state, None
             if self._session.has_document(obj.doc_id):
-                self._landing_form_run = (launched_from if pending in ("detect", "ml_detect")
-                                          else None)
+                own = pending in ("detect", "ml_detect")
+                self._landing_form_run = launched_from if own else None
+                self._landing_form_state = launched_as if own else None
                 try:
                     self.install_detection_result(obj)
                 finally:
-                    self._landing_form_run = None
+                    self._landing_form_run = self._landing_form_state = None
             else:
                 self._announce_discarded(obj)
             return
@@ -5752,7 +5901,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         if pending == "distribution_fits":
             self._fit_job = None
             self._stats.set_fit_busy(False)
-            self._stats.set_fit_text(f"Fitting failed: {_msg}. Previous fits are unchanged.")
+            self._stats.set_fit_text(
+                f"Fitting failed: {_failure_sentence(_msg)} Previous fits are unchanged.")
         # Whatever raised, the result on screen is the one that was there before, and its
         # staleness is a fact about it, not about the job: re-judge it, so a launched
         # re-run that failed (a stored cutoff the declared rate refuses) cannot leave a
@@ -5799,7 +5949,8 @@ class AnalysisPanel(QtWidgets.QWidget):
             self._baseline_workspace.set_busy(False)
             if failed_target == self._sel:
                 self._baseline_workspace.mark_preview_stale(
-                    f'Background calculation refused: {_msg}. Previous comparison and raw data are unchanged.')
+                    f'Background calculation refused: {_failure_sentence(_msg)} '
+                    'Previous comparison and raw data are unchanged.')
 
     def _on_controller_cancelled(self) -> None:
         self.forget_pending_job()
@@ -5936,17 +6087,28 @@ class AnalysisPanel(QtWidgets.QWidget):
                 # The form that leaves is the one in the widgets: the store holds the new
                 # table already, so `form_key` names it before the form has followed.
                 old, new = self._form_shown, self._form_key_showing(res)
+                if self.landing_launched_run and old == new and old in self._edited_since_run:
+                    # Changed while the run worked, the last change perhaps still in its
+                    # pause: it is a step before the landing re-seeds the form, or the
+                    # re-seed adopts it without one and the step before it has nothing left
+                    # to change.
+                    self.formLeaving.emit(old)
                 # A recording and channel's first table lands on the key that stood for
                 # it, ``(doc, ch, None)`` (design §3.4). Only a table BORN here: a re-run of
                 # a table that existed lands from a batch while the combo shows a detector
                 # with no table, and taking that form's edit with it lost it (S10-FORM2).
                 first = (old is not None and new is not None and old[2] is None
-                         and new[:2] == old[:2]
+                         and new[:2] == old[:2] and not self.table_put_back
                          and (self._session.announcing is None
                               or self._session.announcing_new))
-                if ((self._landing_form_run is not None and self._landing_form_run == old
-                        and (new == old or first))
-                        or (first and self._made_from_form_on_screen(res))):
+                made_here = (self._landing_form_run is not None
+                             and self._landing_form_run == old and (new == old or first))
+                if (new == old or first) and self._typed_while_running(old, self.form_state()):
+                    # Changed while the run was in flight, so the run did not take it: it
+                    # stays on the form, edited, over the new seed (a first table takes it as
+                    # its draft, below).
+                    self._form_dirty, self._form_seed = True, None
+                elif made_here or (first and self._made_from_form_on_screen(res)):
                     # A run this panel started from the form lands on the form that made
                     # it (Detect, Run ML, Re-measure; not a batch run, an undo, or the
                     # banner's Re-run, which replays the stored run): that form holds no
@@ -6003,9 +6165,11 @@ class AnalysisPanel(QtWidgets.QWidget):
         not come from that form, which keeps its edit (design 13.4 Q6; S10-FORM2)."""
         written = self._session.announcing
         if (written is not None and written[0] == doc_id and written[2] == module_id
-                and module_id in _DETECTION_MODULE_IDS and self._session.announcing_new):
+                and module_id in _DETECTION_MODULE_IDS and self._session.announcing_new
+                and not self.table_put_back):
             stood_for_it, key = (doc_id, written[1], None), (doc_id, written[1], module_id)
-            if self._landing_form_run == stood_for_it:
+            if (self._landing_form_run == stood_for_it and not self._typed_while_running(
+                    stood_for_it, self._form_drafts.get(stood_for_it))):
                 self._form_drafts.pop(stood_for_it, None)
             self._move_first_draft(stood_for_it, key, self._session.results.get(*key))
 
@@ -6188,6 +6352,9 @@ class AnalysisPanel(QtWidgets.QWidget):
         # score can read it even before the user hand-adds a missed event.
         ensure_added_column(events.df)
         self._sync_result_selector()
+        # WHICH UNIT the table's currents are in, so its headers never say pA for a channel
+        # that is in nA, or that declares nothing.
+        self._table.set_units(result_units(self._session, res))
         self._table.set_events(events)
         # WHICH CLOCK the table's t_start_s is on, relative to the trace beside it. The
         # offset belongs to what is DRAWN (meta.t0_s + the layer's alignment nudge), so
@@ -6261,6 +6428,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._stats.set_detection_present(True)
         # The study readouts belong to the DETECTOR of the table now on screen.
         self._sync_surrogate_readouts()
+        self._follow_table_direction()
 
     def _show_result_advisories(self, res: AnalysisResult) -> None:
         """Keep recorded caveats and current advisory validity beside the summary.
@@ -6412,16 +6580,20 @@ class AnalysisPanel(QtWidgets.QWidget):
         # what channel produced them — on an HDF5 whose loader note reads "Units are not
         # declared in this file. Magnitudes suggest nA" the Summary asserted picoamps
         # while the PSD window on the same channel printed "(units unknown)". The panel
-        # is handed the channel's own units and says "units unknown" when there are
-        # none, which is what every other read-out in the app already does (FE-04).
-        self._stats.set_units(self._selection_units())
+        # is handed the unit the table's numbers were measured in, which a gain edit does
+        # not change (`result_units`), and says "units unknown" when there is none, which
+        # is what every other read-out in the app already does (FE-04).
+        shown = self._stored_detection()
+        self._stats.set_units(result_units(self._session, shown)
+                              if shown is not None and shown.payload is events
+                              else self._selection_units())
         self._stats.set_summary(summary)
         # The Results status line's count. This is its one writer, and it reruns on every
         # curation through `_refresh_summary_from_table`.
         self._results_summary.setText(
             f"{n:,} event{'s' if n != 1 else ''} · {summary['n_accepted']:,} accepted")
 
-    def _selection_units(self) -> str:
+    def _selection_units(self, target: tuple[str, int] | None = None) -> str:
         """The units the selected channel's numbers are in, or ``""`` when undeclared.
 
         ``calibration.target_units`` when the user has set one, else the file's
@@ -6430,10 +6602,12 @@ class AnalysisPanel(QtWidgets.QWidget):
         the Summary cannot name one channel two ways. Never raises and never guesses: a
         panel with no selection, a document that has closed under it, or a channel index
         the meta does not carry all read as "undeclared", which the labels state.
+        ``target`` asks it of another ``(doc_id, channel)`` than the selection.
         """
-        if self._sel is None:
+        target = target or self._sel
+        if target is None:
             return ""
-        doc_id, channel = self._sel
+        doc_id, channel = target
         try:
             cal = self._session.calibration(doc_id, channel)
             info = self._session.document(doc_id).meta.channels[channel]
@@ -6600,8 +6774,11 @@ class AnalysisPanel(QtWidgets.QWidget):
             return None
         doc_id, channel = self._sel
         res = self._session.results.get(doc_id, channel, "fit.levels")
-        if res is None:
-            return None
+        if res is None or tuple(res.calibration_fingerprint) != tuple(
+                self._session.calibration(doc_id, channel).fingerprint()):
+            return None     # measured on another calibration: not a level of this trace
+        if self._level_fit_check is not None and not self._level_fit_check(doc_id, channel, df):
+            return None     # fitted on another detector's table of this recording and channel
         levels = res.payload
         if levels is None or getattr(levels, "empty", True):
             return None
@@ -6656,6 +6833,12 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._load_stored_detection(*sel)
         self._arrive_form(old)
         self._sync_result_selector()
+
+    def set_level_fit_check(self, check) -> None:
+        """``check(doc_id, channel, frame) -> bool``: was the stored level fit measured on the
+        table that holds ``frame``? The level steps are drawn over that table only. MainWindow
+        keeps each fit's table and answers; without an answer the fit is drawn over any table."""
+        self._level_fit_check = check
 
     def redraw_overlays(self) -> None:
         """Public entry point (MainWindow) after the stored level fit changed — fitted
@@ -6916,9 +7099,15 @@ class AnalysisPanel(QtWidgets.QWidget):
         meta = self._session.document(doc_id).meta
         return meta.path.name, meta.stem_key
 
-    def _manual_contract(self, doc_id: str, channel: int) -> ManualContract:
+    def _manual_contract(self, doc_id: str, channel: int,
+                         marked: tuple[tuple[int, int], ...] = ()) -> ManualContract:
         """The measurement contract of the Manual table on ``(doc_id, channel)``: built once per
         recording, channel, rate, calibration and estimator, then reused.
+
+        ``marked`` is the ``(start, end)`` spans of the events about to be filed, empty when there
+        is none to hand. They decide the direction when the recording's two votes differ
+        (`build_contract`), so a stored contract is reused only for spans that give its
+        direction, and the other direction gets a contract of its own.
 
         Runs the whole-recording baseline (about 0.3 s per 3 M samples), so a caller on the GUI
         thread owns the wait cursor. Raises ``ValueError`` with a sentence a person can act on."""
@@ -6933,17 +7122,21 @@ class AnalysisPanel(QtWidgets.QWidget):
         calibration = tuple(float(v) for v in self._session.calibration(doc_id, channel).fingerprint())
         key = contract_key(doc_id, channel, signal.size, fs, calibration,
                            resolved.fingerprint(fs))
-        hit = self._manual_contracts.get(key)
-        if hit is not None:
-            return hit
+        last = self._manual_contracts.get(key)
+        if last is not None:
+            for stored in (last, self._manual_contracts.get((*key, -last.polarity))):
+                hit = None if stored is None else stored.for_marked(signal, marked)
+                if hit is not None:
+                    return hit
         contract = build_contract(
             signal, fs, ch.units, config=cfg, param_source=source,
             recording=meta.path.name, calibration_fingerprint=calibration,
-            doc_id=doc_id, channel=channel)
-        if len(self._manual_contracts) >= 8:
+            doc_id=doc_id, channel=channel, marked=marked)
+        while len(self._manual_contracts) >= 8:
             self._manual_contracts.pop(next(iter(self._manual_contracts)))
         self._manual_contracts[contract.key] = contract
         self._manual_contracts[key] = contract
+        self._manual_contracts[(*key, contract.polarity)] = contract
         return contract
 
     def _manual_result(self, doc_id: str, channel: int, contract: ManualContract,
@@ -6971,6 +7164,33 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._session.add_result(res)
         return self._session.results.get(doc_id, channel, MANUAL_MODULE_ID)
 
+    def _unfiled_manual_table(self, doc_id: str, channel: int,
+                              marked: tuple[tuple[int, int], ...]) -> AnalysisResult:
+        """The Manual table the first events of a channel go into, not stored: a new empty one,
+        or the stored one that holds no rows, on the basis ``marked`` (their spans) gives it. A
+        table without rows has not settled its direction (`build_contract`).
+
+        Shows the wait cursor over the baseline. Raises as :meth:`_manual_contract` does."""
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            contract = self._manual_contract(doc_id, channel, marked)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        res = self._session.results.get(doc_id, channel, MANUAL_MODULE_ID)
+        if res is None:
+            return self._manual_result(doc_id, channel, contract, empty_manual_events(contract))
+        prov = contract.events_provenance()
+        prov["detected_at"] = res.payload.provenance.get("detected_at", prov["detected_at"])
+        return reconcile_result(
+            res, EventSet(res.payload.df, prov),
+            calibration_fingerprint=contract.calibration_fingerprint,
+            baseline_fingerprint=contract.baseline_fingerprint)
+
+    #: The Manual table's sentence for an open-pore estimator that changed since it was built.
+    _MANUAL_ESTIMATOR_STALE = (
+        "The open-pore estimator changed since this Manual table was built, so its depths are "
+        "stale. Rebuild the Manual table first.")
+
     def _manual_stale_reason(self, res: AnalysisResult, *,
                              on_screen: bool = True) -> str | None:
         """Why a Manual table cannot take another row as it stands, in its own words, or
@@ -6993,11 +7213,12 @@ class AnalysisPanel(QtWidgets.QWidget):
                     f"({stamped:,.6g} Hz → {now}): every time in it is on the old rate. "
                     "Rebuild the Manual table first.")
         if self._calibration_moved(res):
-            return ("The calibration changed since this Manual table was built, so its depths "
-                    "are on the old gain. Rebuild the Manual table first.")
+            return stale_calibration_reason(
+                res.calibration_fingerprint,
+                self._session.calibration(res.doc_id, int(res.channel)).fingerprint(),
+                manual=True)
         if on_screen and self._baseline_staleness(res) is not None:
-            return ("The open-pore estimator changed since this Manual table was built, so "
-                    "its depths are stale. Rebuild the Manual table first.")
+            return self._MANUAL_ESTIMATOR_STALE
         return None
 
     def rebuild_manual_table(self) -> str:
@@ -7031,12 +7252,13 @@ class AnalysisPanel(QtWidgets.QWidget):
         cfg, source = baseline_config_from_params(self._baseline.params())
         calibration = tuple(float(v) for v in self._session.calibration(doc_id, channel).fingerprint())
         frozen = frozen_for_dispatch(res.payload)
+        marked = tuple(zip(frozen.df["start_idx"].tolist(), frozen.df["end_idx"].tolist()))
 
         def job() -> _ManualRebuild:
             contract = build_contract(
                 signal, fs, units, config=cfg, param_source=source,
                 recording=meta.path.name, calibration_fingerprint=calibration,
-                doc_id=doc_id, channel=channel)
+                doc_id=doc_id, channel=channel, marked=marked)
             return _ManualRebuild(doc_id, channel, contract,
                                   rebuild_manual_events(frozen, signal, contract, units=units))
 
@@ -7174,19 +7396,15 @@ class AnalysisPanel(QtWidgets.QWidget):
         created = False
         try:
             res = self._session.results.get(doc_id, channel, MANUAL_MODULE_ID)
-            if res is None:
-                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-                try:
-                    contract = self._manual_contract(doc_id, channel)
-                finally:
-                    QtWidgets.QApplication.restoreOverrideCursor()
-                res = self._manual_result(doc_id, channel, contract, empty_manual_events(contract))
-                created = True
-            else:
+            if res is not None:
                 stale = self._manual_stale_reason(res)
                 if stale is not None:
                     self.runRefused.emit(f"Nothing was converted. {stale}")
                     return ConversionReport((), tuple(skipped))
+            if res is None or not len(res.payload.df):
+                created = res is None
+                res = self._unfiled_manual_table(
+                    doc_id, channel, tuple((row.start, row.end) for row in rows))
             prov = dict(res.payload.provenance or {})
             signal, fs = self._active_signal(prov, strict=True)
         except Exception as exc:  # noqa: BLE001
@@ -7274,14 +7492,6 @@ class AnalysisPanel(QtWidgets.QWidget):
                     self.runRefused.emit(
                         f"{detector_name(target_module_id)} has no stored table on this channel.")
                     return None
-                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-                try:
-                    contract = self._manual_contract(doc_id, channel)
-                finally:
-                    QtWidgets.QApplication.restoreOverrideCursor()
-                target = self._manual_result(doc_id, channel, contract,
-                                             empty_manual_events(contract))
-                created = True
             elif target_module_id == MANUAL_MODULE_ID:
                 stale = self._manual_stale_reason(target)
                 if stale is not None:
@@ -7292,6 +7502,15 @@ class AnalysisPanel(QtWidgets.QWidget):
                 if stale is not None:
                     self.runRefused.emit(stale)
                     return None
+            if target_module_id == MANUAL_MODULE_ID and (
+                    target is None or not len(target.payload.df)):
+                created = target is None
+                # The rows the copy places: hand-made and accepted, as `copy_hand_rows` takes.
+                rows = source.payload.df
+                rows = rows.loc[hand_made_mask(rows) & rows["accepted"].to_numpy(dtype=bool)]
+                target = self._unfiled_manual_table(
+                    doc_id, channel,
+                    tuple(zip(rows["start_idx"].tolist(), rows["end_idx"].tolist())))
             signal, fs = self._active_signal(target.payload.provenance, strict=True)
             if signal is None or fs is None:
                 self.runRefused.emit("Nothing was copied: this channel has no samples.")
@@ -7322,10 +7541,14 @@ class AnalysisPanel(QtWidgets.QWidget):
         return report
 
     # -- edge fitting and catching (the cursor keys' analysis) ----------------------------------
-    def fit_context(self, doc_id: str, channel: int) -> "_FitContext | str":
+    def fit_context(self, doc_id: str, channel: int,
+                    marked: tuple[tuple[int, int], ...] = ()) -> "_FitContext | str":
         """The basis an edge fit or a catch on ``(doc_id, channel)`` runs on, or the sentence
         saying why there is none. The TARGET table's own signal, polarity, noise and baseline
-        track, so a fitted bound is a bound of the same measurement the row will get."""
+        track, so a fitted bound is a bound of the same measurement the row will get.
+
+        ``marked`` is the span being looked at, when there is one: a Manual table without rows
+        takes its direction from it as the add will (`_unfiled_manual_table`)."""
         channel = int(channel)
         if self._sel != (doc_id, channel) or not self._session.has_document(doc_id):
             return "The cursors are not on the channel shown in the Detect tab."
@@ -7342,13 +7565,9 @@ class AnalysisPanel(QtWidgets.QWidget):
         res = self._session.results.get(doc_id, channel, module_id)
         try:
             if res is None and module_id == MANUAL_MODULE_ID:
-                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-                try:
-                    contract = self._manual_contract(doc_id, channel)
-                finally:
-                    QtWidgets.QApplication.restoreOverrideCursor()
-                prov = contract.events_provenance()
-                df = empty_manual_events(contract).df
+                unfiled = self._unfiled_manual_table(doc_id, channel, marked).payload
+                prov = dict(unfiled.provenance)
+                df = unfiled.df
             elif res is None or not isinstance(res.payload, EventSet):
                 return f"{detector_name(module_id)} has no stored table on this channel."
             else:
@@ -7358,6 +7577,9 @@ class AnalysisPanel(QtWidgets.QWidget):
                     stale = self._manual_stale_reason(res)
                     if stale is not None:
                         return stale
+                    if marked and not len(df):
+                        unfiled = self._unfiled_manual_table(doc_id, channel, marked).payload
+                        prov = dict(unfiled.provenance)
                 else:
                     stale = self._stale_edit_refusal(res, "")
                     if stale is not None:
@@ -7442,7 +7664,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         `measure_hand_row`), changes nothing and emits nothing. The first call on a channel
         builds the Manual contract (a whole-recording baseline) under a wait cursor, once."""
         channel = int(channel)
-        ctx = self.fit_context(doc_id, channel)
+        ctx = self.fit_context(doc_id, channel, marked=((int(start), int(end)),))
         if isinstance(ctx, str):
             return HandRowPreview(reason=ctx)
         name = detector_name(ctx.module_id)
@@ -7566,12 +7788,16 @@ class AnalysisPanel(QtWidgets.QWidget):
                        px_samples: float | None = None,
                        edges: tuple[str, ...] = ("start", "end"),
                        drawn: bool = False,
-                       bounds: tuple[int, int] | None = None) -> tuple[EdgeFit | None, str]:
+                       bounds: tuple[int, int] | None = None,
+                       provisional: bool = False) -> tuple[EdgeFit | None, str]:
         """Fit the edges of a placed span to the step each sits on, on the target table's own
         measurement basis. ``(fit, "")``, or ``(None, sentence)`` when nothing could be tried.
         ``drawn``: the span came from one drag (`fit_edges`'s ``drawn``). ``bounds``: outer
-        limits no window crosses, on top of the annotated neighbours (an unannotated one's gap)."""
-        ctx = self.fit_context(doc_id, channel)
+        limits no window crosses, on top of the annotated neighbours (an unannotated one's gap).
+        ``provisional``: the span is room opened beside one edge, not an event, so it says
+        nothing about the direction (`fit_context`'s ``marked``)."""
+        ctx = self.fit_context(doc_id, channel,
+                               marked=() if provisional else ((int(start), int(end)),))
         if isinstance(ctx, str):
             return None, ctx
         lo, hi = self._neighbours(ctx, int(start), int(end))
@@ -7703,12 +7929,14 @@ class AnalysisPanel(QtWidgets.QWidget):
                 continue
             ch = self._session.calibrated(res.doc_id, res.channel)
             cal = self._session.calibration(res.doc_id, res.channel)
+            origin = clock.instrument_origin_s(meta)      # a segment's is its parent's clock
             frame, skipped = event_statistics_frame(
                 res.payload.df, signal, float(fs), provenance=res.payload.provenance or {},
                 table_name=name, units=ch.units or "", recording=meta.path.name,
                 doc_key=persistent_key(self._session.document(res.doc_id)),
                 channel_name=meta.channels[res.channel].name, channel_index=res.channel,
-                cal_gain=float(cal.gain), cal_offset=float(cal.offset), t0_s=float(meta.t0_s),
+                cal_gain=float(cal.gain), cal_offset=float(cal.offset),
+                t0_s=float("nan") if origin is None else float(origin),
                 amplitude_method=amplitude_method)
             skipped_rows += len(skipped)
             if len(frame):
@@ -7809,15 +8037,9 @@ class AnalysisPanel(QtWidgets.QWidget):
         res = self._session.results.get(doc_id, channel, module_id)
         created = False
         try:
-            if module_id == MANUAL_MODULE_ID and res is None:
-                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-                try:
-                    contract = self._manual_contract(doc_id, channel)
-                finally:
-                    QtWidgets.QApplication.restoreOverrideCursor()
-                res = self._manual_result(doc_id, channel, contract,
-                                          empty_manual_events(contract))
-                created = True
+            if module_id == MANUAL_MODULE_ID and (res is None or not len(res.payload.df)):
+                created = res is None
+                res = self._unfiled_manual_table(doc_id, channel, ((start, end),))
         except Exception as exc:  # noqa: BLE001 — the contract can fail on a degenerate trace
             return refuse(f"Nothing was added: {exc}")
 
@@ -8093,10 +8315,11 @@ class AnalysisPanel(QtWidgets.QWidget):
     def _stale_merge_report(self, res: AnalysisResult,
                             window_s: float | None = None) -> MergeReport | None:
         """The report a merge returns INSTEAD of merging a table that is on another clock than
-        its recording (``None``: go ahead). All three entry points ask this first, before
-        ``_active_signal`` -- a merge re-characterizes the union spans at the LIVE rate, so the
-        merged rows would be a second clock inside a table the amber line calls entirely the
-        old one (S8-DATA1). Nothing runs, nothing moves, no undo step."""
+        its recording, or was measured under another gain or offset (``None``: go ahead). All
+        three entry points ask this first, before ``_active_signal`` -- a merge
+        re-characterizes the union spans at the LIVE rate and calibration, so the merged rows
+        would be a second clock or gain inside a table the amber line calls entirely the old
+        one (S8-DATA1). Nothing runs, nothing moves, no undo step."""
         refusal = self._stale_edit_refusal(res, "Nothing was merged.")
         if refusal is None:
             return None
@@ -8409,7 +8632,7 @@ class AnalysisPanel(QtWidgets.QWidget):
             # another clock and holds times fixed, which is exactly what a Manual table needs
             # moved after a rate declaration.
             return self.rebuild_manual_table()
-        stale = self._stale_edit_refusal(res, "Nothing was re-measured.")
+        stale = self._stale_edit_refusal(res, "Nothing was re-measured.", calibration=False)
         if stale is not None:
             return self._refuse_baseline_job("stale_rate", stale)
         if self._calibration_moved(res):
@@ -8453,7 +8676,7 @@ class AnalysisPanel(QtWidgets.QWidget):
                 "manual", "The Manual table is measured on the raw trace under the confirmed "
                           "open-pore estimator. To see what another estimator changes, show a "
                           "detector table and compare there; Rebuild re-measures this one.")
-        stale = self._stale_edit_refusal(res, "Nothing was re-measured.")
+        stale = self._stale_edit_refusal(res, "Nothing was re-measured.", calibration=False)
         if stale is not None:
             return self._refuse_baseline_job("stale_rate", stale)
         if self._reference_redetection_needed(res):
@@ -8562,6 +8785,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._remeasure_target = (res.doc_id, res.channel, res.module_id)
         self._remeasure_curation = curation
         self._remeasure_params = params_snapshot
+        self.note_run_started()
         return True
 
     def _on_remeasure_finished(self, result: Any, install: bool) -> None:
@@ -8626,12 +8850,13 @@ class AnalysisPanel(QtWidgets.QWidget):
             # long as the report is open, and would never arrive at all if the user
             # dismissed it (the measured defect -- one signal, ever).
             c = result.comparison
+            units = self._medians_unit(res)
             self._say_baseline(
                 "compared",
                 f"Compared {c.n_events} events: median depth "
-                f"{c.median_old_depth_pA:.4g} → {c.median_new_depth_pA:.4g} pA "
-                f"({c.median_ratio:.3g}×). Nothing changed.")
-            self._show_comparison(result.comparison)
+                f"{c.median_old_depth_pA:.4g} → {c.median_new_depth_pA:.4g}"
+                f"{' ' + units if units else ''} ({c.median_ratio:.3g}×). Nothing changed.")
+            self._show_comparison(result.comparison, units)
             return
 
         df = result.events.df
@@ -8690,25 +8915,34 @@ class AnalysisPanel(QtWidgets.QWidget):
         # repaints the table, the spans, the summary and the staleness banner. A Re-measure
         # is run from the form on screen as Detect is (`_on_results_changed`).
         self._landing_form_run = target
+        self._landing_form_state, self._form_run_state = self._form_run_state, None
         self.landing_remeasure = (doc_id, int(channel), module_id)
         try:
             self._session.add_result(new_res)
         finally:
-            self._landing_form_run = None
+            self._landing_form_run = self._landing_form_state = None
             self.landing_remeasure = None
         self._last_comparison = result.comparison
         c = result.comparison
+        units = self._medians_unit(res)
         self._say_baseline(
             "remeasured",
             f"Re-measured {c.n_events} events: median depth "
-            f"{c.median_old_depth_pA:.4g} → {c.median_new_depth_pA:.4g} pA "
+            f"{c.median_old_depth_pA:.4g} → {c.median_new_depth_pA:.4g}"
+            f"{' ' + units if units else ''} "
             f"({c.median_ratio:.3g}×). Detection geometry and curation unchanged.")
 
-    def _show_comparison(self, comparison: Any) -> None:
+    def _medians_unit(self, res: AnalysisResult) -> str:
+        """The one unit of a "median depth a → b" sentence about ``res``: the stored depths'
+        and the live channel's, or "" when those differ or neither is declared."""
+        stored = result_units(self._session, res)
+        return stored if stored == self._selection_units((res.doc_id, int(res.channel))) else ""
+
+    def _show_comparison(self, comparison: Any, units: str = "pA") -> None:
         from .panels import EstimatorCompareDialog
 
         self._last_comparison = comparison
-        dlg = EstimatorCompareDialog(comparison, self)
+        dlg = EstimatorCompareDialog(comparison, self, units=units)
         if dlg.exec() == QtWidgets.QDialog.Accepted:
             # "Re-measure now" from inside the report. Goes through the ordinary
             # entry point, so the gating, the target resolution and the off-thread
@@ -9033,6 +9267,19 @@ class AnalysisPanel(QtWidgets.QWidget):
                                      or self._baseline.reference_error()):
             self._regate()
             self._schedule_baseline_view_refresh()
+        # A baseline shown from the form follows its polarity and, on auto, the level of its
+        # direction vote, which Enter and the detector choice move. Read from the form as it
+        # is now: a detector switch above may have filled it from a stored table.
+        direction = self._direction_of(self._detection.params())
+        old, self._form_direction = self._form_direction, direction
+        if direction != old:
+            self._schedule_baseline_view_refresh()
+            # (a change of the polarity itself is flagged by the runtime signature above)
+            if (direction[0] == old[0]
+                    and self._baseline_workspace.output_mode() == _BASELINE_WORKSPACE_ZERO):
+                self._baseline_workspace.mark_preview_stale(
+                    "The sigma level that settles the polarity on auto (measure) changed — "
+                    "refresh the comparison before relying on it.")
         # Recompute the preview if it is live and ANY stage is still on; clear when the
         # low-pass AND every pre-detection filter (notch / high-pass / detrend / savgol)
         # are off.
@@ -9353,8 +9600,7 @@ class AnalysisPanel(QtWidgets.QWidget):
             # open-pore reference on screen with no mark on it, and invites reading it
             # as the trustworthy number that explains the badge next to it.
             return _Staleness(
-                text=("Calibration changed since this detection ran — the blockade depths and "
-                      "ECDs are computed against the old gain/offset and are now stale."
+                text=(STALE_CALIBRATION_TEXT
                       + (" Refresh the source detector results, then reconcile again."
                          if reconciled else
                          " The user reference also changed; run detection with the live "
@@ -9419,6 +9665,20 @@ class AnalysisPanel(QtWidgets.QWidget):
             return (), ""
         stale = self._staleness(res, on_screen=res is self._stored_detection())
         return ((), "") if stale is None else (stale.columns, stale.text)
+
+    def estimator_staleness(self, res: AnalysisResult) -> str:
+        """Why ``res``'s open-pore estimator is out of date, whatever its calibration says, or
+        ``""``: the baseline policy for any table, the estimator set on the form only for the
+        table on screen, whose form it is.
+
+        The amber line names one cause, the calibration before the estimator, so an export that
+        writes its own sentence about the calibration asks for this one as well."""
+        reason = self._detrend_policy_staleness(res)
+        if reason is None and res is self._stored_detection():
+            reason = self._baseline_staleness(res)
+            if reason is not None and res.module_id == MANUAL_MODULE_ID:
+                reason = self._MANUAL_ESTIMATOR_STALE
+        return reason or ""
 
     def _stale_inputs_text(self, res: AnalysisResult | None = None) -> str:
         """The amber line's Details list: every input the table on screen was made with, each
@@ -9536,19 +9796,59 @@ class AnalysisPanel(QtWidgets.QWidget):
         live = self._session.calibration(res.doc_id, int(res.channel)).fingerprint()
         return tuple(res.calibration_fingerprint) != tuple(live)
 
-    def _stale_edit_refusal(self, res: AnalysisResult, outcome: str) -> str | None:
+    def _stale_edit_refusal(self, res: AnalysisResult, outcome: str,
+                            *, calibration: bool = True) -> str | None:
         """What an in-place door says INSTEAD of writing into ``res``: ``outcome`` ("Nothing
         was added.") and then the amber line's own sentence -- or ``None`` when the table is on
-        its recording's live clock and the door goes ahead exactly as it always did.
+        its recording's live clock and calibration and the door goes ahead exactly as it
+        always did.
 
         A door that writes ``t_start_s`` / ``dwell_s`` reads the LIVE rate; a table stamped at
         another one would hold two clocks, with the line above it still saying every time in it
         is on the old one. Detections keep the rate they were measured at and are never silently
-        re-scaled (USER_GUIDE section 2), so the way forward is the line's Re-run. Every door
-        calls this BEFORE it reads or writes anything, so a refusal leaves no half-applied
-        state and no undo step."""
+        re-scaled (USER_GUIDE section 2), so the way forward is the line's Re-run. The same
+        holds for gain and offset: a row measured after they changed would be on another
+        calibration than the rows beside it, and the table has one unit for them all. Every
+        door calls this BEFORE it reads or writes anything, so a refusal leaves no
+        half-applied state and no undo step.
+
+        ``calibration=False`` is for the doors that write no row of the table: Re-measure and
+        *Fit sub-state levels* judge the calibration themselves and say so in the short
+        "Re-run first" sentence, and the estimator comparison writes nothing."""
         reason = self._sample_rate_staleness(res) or self._detrend_policy_staleness(res)
+        if (reason is None and calibration and isinstance(res.payload, EventSet)
+                and self._session.has_document(res.doc_id)):
+            reason = stale_calibration_reason(
+                res.calibration_fingerprint,
+                self._session.calibration(res.doc_id, int(res.channel)).fingerprint(),
+                manual=res.module_id == MANUAL_MODULE_ID)
         return None if reason is None else f"{outcome} {reason}"
+
+    def level_fit_refusal(self, res: AnalysisResult) -> str | None:
+        """Why *Fit sub-state levels* cannot run on ``res``, or ``None``. The fit reads the live
+        trace against the noise and depths recorded in the table, so it is judged as Add event
+        and Re-measure judge: a Manual table by its own stamps, a detector table by the clock,
+        the detrend policy and the calibration."""
+        outcome = "No levels were fitted."
+        if res.module_id == MANUAL_MODULE_ID:
+            stale = self._manual_stale_reason(res)
+            return None if stale is None else f"{outcome} {stale}"
+        refusal = self._stale_edit_refusal(res, outcome, calibration=False)
+        if refusal is None and self._calibration_moved(res):
+            return (f"{outcome} Re-run first — the calibration changed since this table was "
+                    "detected.")
+        return refusal
+
+    def level_fit_first_step(self, res: AnalysisResult | None) -> str:
+        """What has to happen before *Fit sub-state levels* will run on ``res``, worded to go
+        before "then fit the levels", or ``""`` when it runs on the table as it stands. Every
+        sentence that sends the user to that command names this first."""
+        if (res is None or not isinstance(res.payload, EventSet)
+                or not self._session.has_document(res.doc_id)
+                or self.level_fit_refusal(res) is None):
+            return ""
+        return ("rebuild the Manual table" if res.module_id == MANUAL_MODULE_ID
+                else "run the detection again")
 
     @staticmethod
     def _detrend_policy_staleness(res: AnalysisResult) -> str | None:
@@ -9848,21 +10148,21 @@ class AnalysisPanel(QtWidgets.QWidget):
             # detection" or "press Fit"), so it is redrawn with the line it sits under, or
             # it contradicted that line both ways after an Apply or its Undo (S10-LIN2).
             self._refresh_fit_text()
-            # THE CAPTION FOLLOWS A LABEL EDIT, NEVER A GAIN EDIT. `target_units` is a
-            # label and does not touch the array ("Only gain/offset alter the ARRAY;
-            # target_units is a label" — core/calibration.fingerprint), so declaring the
-            # channel nA on an unchanged gain tells us what the numbers on screen have
-            # been in all along, and the row labels should say so at once rather than
-            # waiting for a re-detection while the PSD window already says "nA".
-            #
-            # When the GAIN moved, the depths above are the old gain's and the staleness
-            # banner has just said so; re-captioning them in the new units would
-            # re-describe measured numbers under a calibration they were never measured
-            # under, which is the thing the stamp exists to prevent. So the caption
-            # stands until a re-run re-measures them.
-            live = self._session.calibration(doc_id, channel).fingerprint()
-            if tuple(res.calibration_fingerprint) == tuple(live):
-                self._stats.set_units(self._selection_units())
+            # ...and fitted sub-state levels leave the trace with the gain they were measured
+            # on (and come back with it).
+            if self._session.results.get(doc_id, channel, "fit.levels") is not None:
+                self._redraw_spans_from_df()
+        # THE EVENTS HEADERS AND THE CAPTION NAME THE TABLE'S OWN NUMBERS
+        # (`result_units`). `target_units` is a label and does not touch the array
+        # ("Only gain/offset alter the ARRAY; target_units is a label" —
+        # core/calibration.fingerprint), so declaring the channel nA on an unchanged
+        # gain says at once what the numbers on screen have been in all along. After a
+        # gain or offset edit they keep the unit they were measured in, never the new
+        # one, and an Undo or Redo of a label takes that back on both surfaces. With no
+        # table yet they name the channel's unit, as they did when it was selected.
+        units = result_units(self._session, res) if res is not None else self._selection_units()
+        self._table.set_units(units)
+        self._stats.set_units(units)
         # The live "processed trace" preview is computed from session.calibrated(),
         # which this edit just changed. Recompute it through the SAME path the tick
         # uses (_update_filter_preview reads the fresh calibrated data and redraws,
@@ -10167,6 +10467,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         repoint, and all three survived onto an EMPTY panel — ``set_recording(None)``
         means "do not judge", so with the last document closed they still described it.
         """
+        self._table.set_units(self._selection_units() if self._sel is not None else None)
         self._table.set_events(_empty_events())
         self._sync_results_presence(False)
         self._table.set_stale_columns(())
@@ -10188,6 +10489,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._stats.set_units(self._selection_units())
         self._refresh_fit_text()
         self._show_polarity_evidence(None)
+        self._follow_table_direction()
         # The baseline health block, when what is on screen is the verdict on a
         # DETECTION: with no detection shown it describes a table that is not there.
         # A 'proposal'-scope block is left alone — it belongs to the proposal on offer
@@ -10329,6 +10631,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         # Detect reads "Detect ●" on this same verdict, pushed with the chip below, so the
         # button and the chip move together on every route that re-judges.
         self._detection.set_run_pending(differs)
+        if self._suggest_dialog is not None:    # its "press Detect" sentence follows the button
+            self._suggest_dialog.set_detected(status.kind == "match")
         # "Settings" once a threshold differs: the difference is no longer the chain's alone,
         # and Revert puts the thresholds back too (design 7.2).
         notice = "⚠ Settings changed" if status.thresholds_differ else "⚠ Chain changed"
@@ -10602,6 +10906,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         info = meta.channels[channel]
         path: str | None = str(meta.path)
         loaded = meta.loaded_range
+        source = doc                    # the recording the script opens
         segment = None
         path_note = ""
         if isinstance(doc, SegmentDocument):
@@ -10616,8 +10921,14 @@ class AnalysisPanel(QtWidgets.QWidget):
             else:
                 path, loaded = str(parent_doc.meta.path), parent_doc.meta.loaded_range
             segment = (int(origin.i0), int(origin.i1))
+            source = parent_doc
         offset = self._trace_view.clock_offset_for(doc_id, channel)
         params = self._detection.params()
+        # A rate declared in File info is not in the file: the script computes with it, and
+        # can only check that the file still reads as it did.
+        fs_declared = meta.rate_provenance is Provenance.USER
+        file_fs = (self._session.time_base_as_read(source.doc_id).sample_rate_hz
+                   if fs_declared and source is not None else None)
         script = python_script(
             params, path=path, channel_index=int(channel),
             channel_name=str(info.name or ""), units=str(cal.target_units or info.raw_units or ""),
@@ -10625,7 +10936,8 @@ class AnalysisPanel(QtWidgets.QWidget):
             loaded_range=(None if loaded is None else (int(loaded.start), int(loaded.stop))),
             segment=segment, t0_s=float(offset if offset is not None else meta.t0_s),
             window=window, app_version=str(__version__), polarity=params.get("polarity"),
-            path_note=path_note)
+            path_note=path_note, fs_declared=fs_declared, file_fs=file_fs,
+            rebased_origin_s=clock.rebased_origin_s(offset))
         QtGui.QGuiApplication.clipboard().setText(script)
         n = script.count("\n")
         self.statusMessage.emit(

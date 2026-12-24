@@ -19,8 +19,8 @@ from pathlib import Path
 
 from PySide6 import QtWidgets
 
-from ..analysis.reconcile import CONSENSUS_MODULE_ID
 from ..core.identity import source_of
+from ..core.sources import detector_name
 from ..core.analysis_workspace import SUBPOPULATION_ARTIFACT_ID
 from .analysis_explorer import PAGE_SUBPOPULATIONS
 from .main_window_seams import ask_export_path
@@ -411,21 +411,10 @@ class _SubpopMixin:
         self._push_subpop_assignment()
         self._sync_subpop_window()
 
-    #: Short human name for each detector, for the report window's "held" sentence when a
-    #: DIFFERENT detector's result is on screen. The three the app runs; anything else
-    #: reads back its own module id rather than a guess.
-    _DETECTOR_DISPLAY_NAMES = {
-        "detect.schmitt": "Schmitt",
-        "detect.cusum": "CUSUM",
-        "detect.keras": "ML",
-        "detect.study": "Study candidates",
-        CONSENSUS_MODULE_ID: "Reconciled",
-    }
-
-    @classmethod
-    def _detector_display_name(cls, module_id) -> str:
+    @staticmethod
+    def _detector_display_name(module_id) -> str:
         """The short name a "held" sentence names a detector by (see :meth:`_subpop_state`)."""
-        return cls._DETECTOR_DISPLAY_NAMES.get(str(module_id), str(module_id))
+        return detector_name(module_id)
 
     #: The four things the report window can be told about its assignment. Spelled here
     #: as the window spells them (``subpop_window.ASSIGNMENT_*``; a test pins the two

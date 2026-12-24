@@ -25,15 +25,16 @@ from __future__ import annotations
 
 import json
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 
 from .baseline import (
     BaselineConfig,
+    BaselineResult,
     characterisation_baseline,
     measured_polarity,
     repair_nonfinite,
@@ -84,6 +85,7 @@ __all__ = [
     "join_edge_fits",
     "join_ids",
     "join_notes",
+    "marked_polarity",
     "measure_hand_row",
     "merged_edge_cells",
     "measurement_noise_rms",
@@ -167,9 +169,10 @@ class ManualContract:
     ``provenance`` is the dict the Manual `EventSet` carries, and therefore the dict every
     `recharacterize_span` call reads: the signal basis is the raw calibrated channel (no
     conditioning keys, so `modules.detection_signal` returns it untouched), the polarity is
-    measured over the whole channel, the baseline block is the confirmed Detection-form
-    `BaselineConfig`, and the noise is ``noise_rms(trace - characterisation_baseline)`` over
-    the whole recording, the number every detector's own rows divide by.
+    the one two whole-channel votes agree on, or else the one the marked events give
+    (`build_contract`), the baseline block is the confirmed Detection-form `BaselineConfig`,
+    and the noise is ``noise_rms(trace - characterisation_baseline)`` over the whole
+    recording, the number every detector's own rows divide by.
 
     Deliberately absent: the analysed span, ``analyzed_duration_s``, ``min_dwell_s``,
     ``max_dwell_s`` and every threshold. Nobody knows how much was searched by hand, so the
@@ -183,10 +186,26 @@ class ManualContract:
     polarity: int
     noise_rms_pA: float
     open_pore_tau: float | None
+    #: What the two whole-channel votes said: `baseline.measured_polarity`, and
+    #: `detect.detect_polarity` over the baseline built with that, ``None`` where it could not
+    #: say. Marked events can only change the direction while the two differ.
+    votes: tuple[int, int | None]
 
     def events_provenance(self) -> dict[str, Any]:
         """A fresh, mutable copy of the provenance for a new `EventSet`."""
         return dict(self.provenance)
+
+    def for_marked(self, signal: np.ndarray,
+                   marked: Sequence[tuple[int, int]]) -> "ManualContract | None":
+        """This contract for a caller whose marked events are ``marked``, its provenance saying
+        what decides the direction for them; ``None`` when they give the other direction, so a
+        contract has to be built for them."""
+        polarity, source = _decide_direction(signal, self.votes, marked)
+        if polarity != self.polarity:
+            return None
+        if source == self.provenance.get("polarity_source"):
+            return self
+        return replace(self, provenance={**self.provenance, "polarity_source": source})
 
 
 # ---------------------------------------------------------------------------
@@ -277,6 +296,75 @@ def empty_manual_events(contract: ManualContract) -> EventSet:
 # ---------------------------------------------------------------------------
 # The measurement contract
 # ---------------------------------------------------------------------------
+_NO_MEASURABLE_NOISE = (
+    "The recording shows no measurable noise (the trace is flat, or digitised more coarsely "
+    "than its noise), so a Manual table "
+    "cannot be measured on it.")
+
+#: The fewest samples :func:`marked_polarity` reads on each side of a marked span, and the
+#: number next to it that it reads where the two sides differ.
+_BESIDE_MIN_SAMPLES = 32
+
+
+def marked_polarity(signal: np.ndarray, spans: Sequence[tuple[int, int]]) -> int | None:
+    """Which way the events marked in ``spans`` run: +1, -1, or ``None`` when they give no sign.
+
+    Each ``[start, end)`` votes and the majority decides. A span's vote is the sign of (median
+    inside it) minus (median of the samples beside it), taken against each side on its own, and
+    it counts where both sides give it. One median over both sides can mislead: a side that
+    reaches across a step of the open level pulls it between the two levels, past the span's
+    own. "Beside" is a stretch as long as the span on each side, at least
+    :data:`_BESIDE_MIN_SAMPLES` a side, clipped to the recording, without the samples of the
+    other spans; a side with nothing left is not read. Where the two sides differ, as when one
+    of them holds a neighbouring event, the :data:`_BESIDE_MIN_SAMPLES` next to the span on
+    each side are read the same way, and a span they differ on too gives no sign. Non-finite
+    samples are not read.
+    """
+    x = np.asarray(signal)
+    n = int(x.size)
+    clipped = [(max(int(s), 0), min(int(e), n)) for s, e in spans]
+    clipped = [(s, e) for s, e in clipped if e > s]
+    marked = None
+    if len(clipped) > 1:                    # one span has no others to leave out
+        marked = np.zeros(n, dtype=bool)
+        for s, e in clipped:
+            marked[s:e] = True
+    total = 0
+    for s, e in clipped:
+        inside = x[s:e]
+        inside = inside[np.isfinite(inside)]
+        if not inside.size:
+            continue
+        level = np.median(inside)
+        for width in (max(e - s, _BESIDE_MIN_SAMPLES), _BESIDE_MIN_SAMPLES):
+            signs = set()
+            for lo, hi in ((max(s - width, 0), s), (e, min(e + width, n))):
+                side = x[lo:hi] if marked is None else x[lo:hi][~marked[lo:hi]]
+                side = side[np.isfinite(side)]
+                if side.size:
+                    signs.add(int(np.sign(level - np.median(side))))
+            if signs in ({1}, {-1}):
+                total += signs.pop()
+                break
+    return None if total == 0 else (1 if total > 0 else -1)
+
+
+def _decide_direction(signal: np.ndarray, votes: tuple[int, int | None],
+                      marked: Sequence[tuple[int, int]] | None) -> tuple[int, str]:
+    """``(polarity, polarity_source)`` of a Manual table, from the channel's two votes
+    (`ManualContract.votes`) and the events ``marked`` on it, as `build_contract` describes."""
+    first, second = votes
+    if second != first:
+        if marked is None:
+            if second is not None:
+                return second, "detect_polarity"
+        else:
+            sign = marked_polarity(signal, marked)
+            if sign is not None:
+                return sign, "marked_events"
+    return first, "measured_polarity"
+
+
 def measurement_noise_rms(signal: np.ndarray, baseline: np.ndarray) -> float:
     """``noise_rms(signal - baseline)`` over the finite samples: THE SNR denominator a
     detector stamps as ``provenance['noise_rms_pA']`` and every re-measured row divides by.
@@ -297,9 +385,7 @@ def measurement_noise_rms(signal: np.ndarray, baseline: np.ndarray) -> float:
             "cannot be measured on it.")
     noise = float(noise_rms(resid))
     if not np.isfinite(noise) or noise <= 0:
-        raise ValueError(
-            "The recording shows no measurable noise (the trace is flat), so a Manual table "
-            "cannot be measured on it.")
+        raise ValueError(_NO_MEASURABLE_NOISE)
     return noise
 
 
@@ -325,6 +411,7 @@ def build_contract(
     channel: int = 0,
     tau: float | None = None,
     detected_at: str | None = None,
+    marked: Sequence[tuple[int, int]] | None = None,
 ) -> ManualContract:
     """Measure a recording once and return the basis every row of its Manual table uses.
 
@@ -333,20 +420,56 @@ def build_contract(
     (`baseline._BaselineCache`), so a contract built on one copy and rows measured on another
     would each pay the full estimate. The panel keeps one conditioned array per key.
 
+    The direction comes from two whole-recording votes while they agree: `measured_polarity`,
+    then `detect.detect_polarity` on the residual over the baseline built with the first answer.
+    Where they differ, the second cannot say, or the baseline leaves the one value that most
+    samples hold (`detect.leaves_the_commonest_value`), ``marked`` decides: the ``(start, end)``
+    spans of the events the person marked, read by :func:`marked_polarity`. With no span at
+    hand (``()``), or none that gives a sign, the first vote stands until an event is filed.
+    ``None``, from a caller that files no marked events, does as the detectors do: it takes the
+    second vote where it is measured, and on a baseline that leaves that value it is refused.
+
     This runs the whole-recording baseline (about 0.3 s per 3 M samples) and the noise over it,
     so it belongs on a worker thread, never on a key press.
+
+    Raises:
+        ValueError: with a sentence a person can act on, where the recording has no measurable
+            noise, or its direction is in doubt and ``marked`` is ``None``.
     """
+    from .detect import DIRECTION_UNCLEAR, detect_polarity, leaves_the_commonest_value
+
     sig = np.asarray(signal)
     fs = float(fs)
     cfg = config
     # The polarity vote refuses a non-finite trace; one bad sample must not stop a table from
     # existing, so the VOTE (not the rows) reads a repaired copy. Rows are measured on `sig`
     # itself, where `recharacterize_span` poisons the few rows that actually read the sample.
-    pol = int(measured_polarity(repair_nonfinite(sig)[0], fs, config=cfg))
-    result = characterisation_baseline(
-        sig, fs, config=cfg, polarity=pol, param_source=param_source, health=False,
-        on_nonfinite="interpolate")
+    votes_on = repair_nonfinite(sig)[0]
+
+    def estimate(side: int) -> BaselineResult:
+        return characterisation_baseline(
+            sig, fs, config=cfg, polarity=side, param_source=param_source, health=False,
+            on_nonfinite="interpolate")
+
+    first = int(measured_polarity(votes_on, fs, config=cfg))
+    result = estimate(first)
     noise = measurement_noise_rms(sig, result.baseline)
+    # Neither vote is safe alone. `measured_polarity` reads events longer than its two narrowest
+    # detrend windows (10 and 30 ms) from their edges and can get them backwards; the second
+    # vote can count the level steps of a gating pore instead of its events.
+    try:
+        _, evidence = detect_polarity(votes_on, result.baseline)
+    except ValueError:  # no noise to set a threshold with: nothing to check against
+        evidence = {"verdict": "undetermined"}
+    second = int(evidence["polarity"]) if evidence["verdict"] == "measured" else None
+    if leaves_the_commonest_value(result, votes_on, slice(None)):
+        if marked is None:
+            raise ValueError(DIRECTION_UNCLEAR)
+        second = None       # a coarsely digitised recording: the votes can be wrong together
+    pol, pol_source = _decide_direction(sig, (first, second), marked)
+    if pol != first:
+        result = estimate(pol)
+        noise = measurement_noise_rms(sig, result.baseline)
     if tau is None:
         # The open-pore autocorrelation time the cursor design's edge fit needs, measured in
         # the same pass over the same residual (pseudo-events stand in for a table with no
@@ -366,7 +489,7 @@ def build_contract(
         "fs": fs,
         "units": units or "pA",
         "polarity": pol,
-        "polarity_source": "measured_polarity",
+        "polarity_source": pol_source,
         "noise_rms_pA": noise,
         "signal_basis": "raw",
         "detected_at": detected_at or datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -386,6 +509,7 @@ def build_contract(
         polarity=pol,
         noise_rms_pA=noise,
         open_pore_tau=prov.get("open_pore_tau"),
+        votes=(first, second),
     )
 
 

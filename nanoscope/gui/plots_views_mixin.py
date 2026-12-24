@@ -593,17 +593,28 @@ class _PlotsViewsMixin:
                            ignore_index=True)
         if kind != PCA and len(df):
             from .quantity_axis import export_display_columns
-            bases = _plot_quantity_bases(applied)
+            # The drawn figure's recordings: a tick moved since is not in these numbers.
+            units = self._recording_units(self._drawn_sources() or None)
+            bases = _plot_quantity_bases(applied, units=units)
             xq, yq = bases["bottom"].quantity, bases["left"].quantity
             columns = {x_name: xq, y_name: yq}
             if kind == HISTOGRAM:
                 columns.update(bin_left=xq, bin_right=xq)
             elif kind == KDE and "density" in df:
+                from dataclasses import replace
                 from ..core.quantity_display import density_quantity
+                pair, named = (xq, yq), True
+                if not (xq.known and yq.known):
+                    # The conversion still holds where a recording declares no unit; only
+                    # the unit's name is withheld.
+                    pair = tuple(b.quantity for b in _plot_quantity_bases(applied).values())
+                    named = False
                 if all(q.known and q.quantity not in ("unknown", "sample", "count", "categorical")
-                       for q in (xq, yq)):
-                    columns["density"] = density_quantity([xq, yq],
+                       for q in pair):
+                    density = density_quantity(pair,
                         measures=["log10" if log_x else "linear", "log10" if log_y else "linear"])
+                    columns["density"] = density if named else replace(
+                        density, stored_unit="", display_unit="")
             df = export_display_columns(df, columns)
         if hasattr(self, "_nonlinear_fitter"):
             extra = self._nonlinear_fitter.export_rows()

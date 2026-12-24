@@ -119,8 +119,9 @@ def test_with_nothing_open_there_is_nothing_to_declare(tmp_path):
     st = compute_status(Session(), None, None)
     for stage in LOCKED:
         assert DECLARE_THE_CURRENT not in st.stage(stage).reason, stage
-    # ...and the chip is not told to say "this recording" about a recording there is none of.
-    assert st.calibration.issue == ""
+    # ...and the chip is not told to say "this recording" about a recording there is none of:
+    # its generic tooltip does (S11-83), so it is given the stages' own sentence.
+    assert st.calibration.issue == "Open and select a recording first."
 
 
 def test_the_remedy_goes_away_once_a_current_channel_exists(tmp_path):

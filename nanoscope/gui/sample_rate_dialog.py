@@ -109,8 +109,9 @@ class SampleRateDialog(QtWidgets.QDialog):
                    else f"{noun} scaled by {read.time_scale_s:g} s per unit")
             self.header.setText(f"{rate_prov} ({how})")
         else:
-            self.header.setText(f"{rate_prov} (declared in the file's header; there is no "
-                                f"time column to read in another unit)")
+            # Not "there is no time column": an Xviewer CSV has one, and still states its rate.
+            self.header.setText(f"{rate_prov} (declared in the file's header; to correct it, "
+                                f"declare the sample rate)")
         if self._segment:
             # A window of its parent: the clock is the parent's, declared there and followed
             # here (Session.set_sample_rate_declaration), so nothing on this dialog applies.

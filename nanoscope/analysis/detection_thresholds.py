@@ -322,7 +322,11 @@ def detection_threshold_tracks(localization: np.ndarray, fs: float,
     if reason is not None:
         raise ThresholdsUnavailable(reason)
     cfg = BaselineConfig.reproducible_from(prov)
-    requested = prov.get("polarity_requested")
+    # The side the detector's baseline was masked on. On Auto it need not be what a new Auto
+    # call would guess: the detector takes the estimate again where it measures otherwise
+    # (S11-10). Every table records it; a user's reference has none and keeps the request.
+    built = prov.get("baseline_polarity")
+    requested = built if built in (-1, 1) else prov.get("polarity_requested")
     try:
         result = characterisation_baseline(
             x, float(fs), config=cfg,

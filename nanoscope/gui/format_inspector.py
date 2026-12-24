@@ -719,7 +719,7 @@ class AxisPanel(_Panel):
         dots.addRow("Major tick", self.major_dot)
         self._column.addWidget(self.dots)
         self.log_link = QtWidgets.QToolButton()
-        self.log_link.setText("Change Log in Data & analysis")
+        self.log_link.setText("Change Log in Data && analysis")     # "&&" draws one "&"
         self.log_link.setAutoRaise(True)
         self.log_link.setToolTip("Log changes what is binned or fitted, so it stays with the "
                                  "page's own controls.")
@@ -751,7 +751,7 @@ class AxisPanel(_Panel):
         self.log_link.setVisible(state.log_available and destination is not None)
         self.log_link.setText("Change Log in Colour map" if destination is not None
                              and destination[0] == "@format:colour_map"
-                             else "Change Log in Data & analysis")
+                             else "Change Log in Data && analysis")
 
     def _edited(self) -> None:
         pane = self.pane

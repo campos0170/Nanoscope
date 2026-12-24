@@ -61,7 +61,7 @@ def test_residual_axes_preserve_quantity_units_and_linked_tick_scale(qapp,qtbot,
     dialog.show();qtbot.wait(30)
     dialog.preview.setXRange(.001,.009,padding=0);qapp.processEvents()
     main=dialog.preview.getAxis('bottom');residual=dialog.residual.getAxis('bottom')
-    assert main.labelText==residual.labelText=='dwell_s'
+    assert main.labelText==residual.labelText=='Dwell time'
     assert main.labelUnits==residual.labelUnits=='s'
     assert main.autoSIPrefixScale==residual.autoSIPrefixScale==1000
     assert dialog.residual.getAxis('left').labelUnits=='pA'

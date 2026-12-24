@@ -286,19 +286,24 @@ class EstimatorComparison:
         r = self.median_ratio
         return bool(np.isfinite(r) and abs(r - 1.0) > MATERIAL_RATIO_TOLERANCE)
 
-    def summary(self) -> str:
-        """One paragraph, for a readout or a log. States the factor and the count."""
+    def summary(self, units: str = "pA") -> str:
+        """One paragraph, for a readout or a log. States the factor and the count.
+
+        ``units`` is the unit the depths and the moved-baseline threshold are in, the
+        channel's own; "" names none.
+        """
         if not self.n_events:
             return "No events to compare."
         pct = 100.0 * self.frac_baseline_moved
+        shown = f" {units}" if units else ""
         head = (
             f"{self.n_events} events. Median depth {self.median_old_depth_pA:.3g} -> "
-            f"{self.median_new_depth_pA:.3g} pA "
+            f"{self.median_new_depth_pA:.3g}{shown} "
             f"({self.median_ratio:.3g}x; p10 {self.ratio_p10:.3g}x, "
             f"p90 {self.ratio_p90:.3g}x over {self.n_ratio} comparable rows). "
             f"{self.n_baseline_moved} of {self.n_events} events ({pct:.1f}%) have a "
             f"stamped baseline that moves more than "
-            f"{MOVED_BASELINE_THRESHOLD_PA:g} pA."
+            f"{MOVED_BASELINE_THRESHOLD_PA:g}{shown}."
         )
         if not self.changed:
             head += (

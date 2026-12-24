@@ -58,7 +58,7 @@ from ..core.project_guard import (
     project_save_lock,
 )
 from ..core.session import Session
-from ..core.types import SOFT_SAMPLE_CEILING, ChannelKind, SampleRange
+from ..core.types import SOFT_SAMPLE_CEILING, ChannelKind, SampleRange, quiet_last
 from .analysis_launcher import (
     SURFACE_EVENT_PLOTS,
     SURFACE_FIGURES,
@@ -105,7 +105,7 @@ from .worker_thread import (
 )
 from .workers import LoadController
 from .workflow_rail import WorkflowStrip
-from .workflow_status import Stage, compute_status
+from .workflow_status import NoTableShown, Stage, compute_status
 
 __all__ = ["MainWindow"]
 
@@ -175,7 +175,9 @@ from .main_window_figures import _FiguresMixin
 from .main_window_exports import _ExportsMixin
 from .main_window_surfaces import _SurfacesMixin
 from .main_window_subpop import _SubpopMixin
-from .main_window_project import _ProjectMixin
+from .main_window_project import (
+    _ProjectMixin, _abandons_restore_on_error, _restores_own_work,
+)
 from .main_window_layout import _LayoutMixin
 from .main_window_recovery import _RecoveryMixin
 
@@ -276,7 +278,8 @@ SURFACE_NEUTRAL_SIGNALS: dict[str, str] = {
     "measure_panel.measureActiveChanged": "the measure tool's on/off state, not its table",
     "analysis_panel.willReplaceEvents": "a detection run has STARTED and the table it will "
                                         "overwrite has to be recoverable — wired to "
-                                        "``_checkpoint_everything`` (undo), never to the "
+                                        "``_checkpoint_everything`` and ``_mark_launch`` "
+                                        "(undo), never to the "
                                         "refresher: at the instant it fires no frame has "
                                         "moved yet, and the replacement itself arrives on "
                                         "``resultsChanged``, which is wired above",
@@ -340,9 +343,9 @@ SURFACE_NEUTRAL_SIGNALS: dict[str, str] = {
     "analysis_panel.formWritten": "the app wrote a form itself (a seed from a stored run, a "
                                   "draft, an undo) — the settings history adopts it without a "
                                   "step (see _on_form_written); no frame moved",
-    "analysis_panel.formLeaving": "a table's form is about to leave the screen — its pending "
-                                  "edit becomes a step first (see _on_form_leaving); no frame "
-                                  "moved",
+    "analysis_panel.formLeaving": "a table's form is about to leave the screen or be "
+                                  "re-seeded — its pending edit becomes a step first (see "
+                                  "_on_form_leaving); no frame moved",
     "analysis_panel.formArrived": "another table's form is on screen — the settings history "
                                   "adopts it (see _on_form_arrived); the switch that brought "
                                   "it reaches the surfaces on its own signal",
@@ -440,7 +443,8 @@ _UNDO_MEASUREMENTS = "measurements"
 _UNDO_SETTINGS = "settings"
 #: ...and ONE PRESS FOR A RUN (design §3.6, the owner's decision 3). ``(_UNDO_RUN, scope, n)``
 #: is a step that installed a new run on the table ``scope[1:]`` together with the ``n``
-#: settings steps of that table's form that came right before it. Taking the old table back
+#: settings steps of that table's form that led to it: the ones made right before the run was
+#: launched, and for a table's first run every one that made it. Taking the old table back
 #: re-seeds the form from it, so those steps would otherwise be left pointing at a form that
 #: has already moved; they go in the same press, as one Ctrl+Z always restored table and
 #: form together. The ``scope`` is the form's ``("form", doc_id, channel, module_id)``, whose
@@ -625,10 +629,15 @@ class _CalibrationState:
     where there was no file); ``None`` when the commit wrote no file (a segment, a recording
     that moved, a change made by anything but the Calibration panel); or the OS's words when
     the file could not be read around it, which leaves it out of the undo's reach.
+
+    ``unit_labels`` rides along too: the unit each gain and offset of the channel was live
+    under at this state (``Session.unit_labels``), so a step taken back also takes back what
+    it did to the names of tables measured under an earlier calibration.
     """
 
     calibration: ChannelCalibration
     sidecar: Any = field(default=None, compare=False)
+    unit_labels: Any = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -954,6 +963,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._batch_controller = BatchDetectController(self._session, self)
         self._batch_skipped = 0                  # recordings skipped this batch (no current/rate)
         self._batch_form: dict | None = None     # the form this batch was launched from
+        #: The run in flight as it was launched, ``(form key, the numbers of the steps every
+        #: form held, the numbers of the launch form's steps standing right before the
+        #: launch)``, or None (:meth:`_mark_launch`).
+        self._launch_mark: tuple | None = None
         #: The detector the batch in flight runs (a module id), for its progress and summary
         #: texts: the one the Detection panel had selected when the batch was launched.
         self._batch_module: str = "detect.schmitt"
@@ -1216,7 +1229,25 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         #: today's drop, and say so".
         self._level_fit_inputs = None
         self._level_fit_pending = None
+        #: The store holds one level fit per recording and channel and the three above are the
+        #: one "in hand". Every fit's anchor is kept here, so that one the window is not holding
+        #: is retired with its table like the one it is (see `_sync_level_fit`):
+        #: ``(doc_id, channel) -> (fit, anchor frame, re-fit inputs, run)``.
+        self._level_fit_records: dict = {}
+        #: The records of fits whose table was taken away (a discard, or an undone first run),
+        #: for the press that brings the table back: ``id(anchor frame) -> record``.
+        self._level_fits_set_aside: dict = {}
+        #: Events whose levels an Undo/Redo dropped, for that press's own sentence: those still
+        #: in the table with another span, and those no longer in it.
+        self._levels_dropped_by_step = 0
+        self._levels_gone_by_step = 0
         self._active_analysis_label: str | None = None
+        #: The line the run in flight put on the status bar ("Running Schmitt…"), so that its
+        #: end takes down that line and no other (:meth:`_end_running_status`).
+        self._running_status: str = ""
+        #: The key of the Reconciled table :meth:`_reconcile_detections` is installing, so
+        #: that its undo step goes by the command's name (:meth:`_checkpoint_results`).
+        self._reconcile_landing: tuple | None = None
         self._event_plot_window = None   # compatibility alias
         self._psd_window = None   # compatibility alias
         # Stage 3 analytical state belongs to the PROJECT, not to whichever optional
@@ -1291,6 +1322,20 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         #: eighth way a restore can fall short, and the only one that is not a failure of
         #: the project or the disk. See :meth:`_cancel_load`.
         self._restore_cancelled: list[str] = []
+        #: While a restore loads: what :meth:`_lock_for_restore` disabled (with the keyboard's
+        #: home), the depth of the restore's own installs, whether its one ``open_paths`` call
+        #: is running, and whether an edit that was not its own got in. See sweep 11, S11-08.
+        self._restore_locked: tuple[list, object] | None = None
+        self._restore_installing = 0
+        self._restore_queueing = False
+        self._restore_edited = False
+        #: What the status bar says while the window is locked, and whether a run of the session
+        #: before would not stop when it was emptied: that line says so while it is running.
+        self._restore_line = ""
+        self._left_a_run_behind = False
+        #: A close has discarded events and no setting has been changed since. Once nothing is
+        #: open, the settings left on the form are then no unsaved work.
+        self._events_discarded = False
         #: ``id()`` of every record from the opened project that a restore call ACTUALLY
         #: installed into the live session. The carry is the complement of this set — see
         #: :meth:`_capture_unrestorable`, which is why this is a stamp at the install and
@@ -1500,6 +1545,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             "Reopen a saved .nanoscope project: its documents, calibrations, layers, "
             "detections (with curation) and manual measurements are all restored.")
         act_open_project.triggered.connect(self._open_project_dialog)
+        self._act_open_project = act_open_project
 
         self._recent_projects_menu = file_menu.addMenu("Open Recent Pro&ject")
         self._rebuild_recent_projects_menu()
@@ -1533,14 +1579,16 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_create_segment.triggered.connect(self._create_segment_from_selection)
 
         file_menu.addSeparator()
-        act_close = file_menu.addAction("&Close recording")
-        act_close.setShortcut(QtGui.QKeySequence.Close)
-        act_close.triggered.connect(self._close_current)
+        self._act_close_recording = file_menu.addAction("&Close recording")
+        self._act_close_recording.setShortcut(QtGui.QKeySequence.Close)
+        self._act_close_recording.triggered.connect(self._close_current)
+        self._act_close_recording.setEnabled(False)     # nothing selected yet (_sync_close_action)
 
         file_menu.addSeparator()
         act_quit = file_menu.addAction("&Quit")
         act_quit.setShortcut(QtGui.QKeySequence.Quit)
         act_quit.triggered.connect(self.close)
+        self._act_quit = act_quit
 
         # ``&Edit`` exists for exactly one thing: walking back a step — an event table, the
         # measurement table or an analysis setting. Its two actions are the visible half of
@@ -1870,7 +1918,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             "Show what re-measuring this detection against the configured open-pore "
             "estimator would change: old vs new depth per event, the ratio "
             "distribution, and how many events have a stamped baseline that moves "
-            "more than 10 pA. Nothing is re-measured until you say so.")
+            "more than 10 in the channel's own unit (10 pA on a recording in pA). "
+            "Nothing is re-measured until you say so.")
         self._act_compare_baseline.setToolTip(self._compare_baseline_tooltip)
         self._act_compare_baseline.setEnabled(False)
         self._act_compare_baseline.triggered.connect(self._compare_baseline_estimators)
@@ -2132,9 +2181,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
         self._act_export_levels = export_menu.addAction("Export sub-state &levels…")
         self._act_export_levels.setToolTip(
-            "Export the fitted sub-state levels (one row per event level, plus a "
-            "provenance sidecar naming the CUSUM parameters). Enabled once a level fit "
-            "has been run.")
+            "Export the levels found by Analysis ▸ Fit sub-state levels: one row per level of "
+            "each accepted event, plus a provenance sidecar naming the CUSUM parameters. When "
+            "the selected current channel has a detection, it writes that channel's levels and "
+            "is greyed until they have been fitted. Selecting a current channel that has no "
+            "detection leaves the command as it was, so it can still write another channel's "
+            "levels.")
         self._act_export_levels.setEnabled(False)
         self._act_export_levels.triggered.connect(self._export_levels)
 
@@ -2267,6 +2319,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
         self._build_window_menu(menubar)
         help_menu = self.menuBar().addMenu("&Help")
+        self._help_menu = help_menu
         self._act_user_guide = help_menu.addAction("User guide…")
         self._act_user_guide.setToolTip("Read the NanoScope user guide in its own window, from the beginning.")
         self._act_user_guide.triggered.connect(self._open_user_guide)
@@ -2487,11 +2540,21 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             return sel
         return None, None
 
+    def _workflow_shown(self):
+        """``compute_status``'s ``shown`` for :meth:`_workflow_target`: the table the Results
+        panel has on screen or, when the panel is on that recording with no table on screen, which
+        detector it names. ``None`` when the panel is not on it."""
+        panel = self._analysis_panel
+        shown, target = panel.current_detection(), panel.current_target()
+        if shown is None and target is not None and target[0] == self._workflow_target()[0]:
+            return NoTableShown(target[0], target[1], panel._active_detection)
+        return shown
+
     def _refresh_workflow_status(self) -> None:
         """Recompute the pipeline status for the active target and push it to the chip + strip.
         The SINGLE point that drives both features; connected to every state-changing signal."""
         doc_id, channel = self._workflow_target()
-        status = compute_status(self._session, doc_id, channel)
+        status = compute_status(self._session, doc_id, channel, shown=self._workflow_shown())
         self._workflow_status = status
         self._calibration_chip.set_status(status.calibration)
         self._workflow_strip.set_status(status)
@@ -2686,6 +2749,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # the table is the panel's widget, but the ledger is cross-surface wiring, which
         # is this window's job as the sole wirer (the panel exposes no table accessor).
         self._analysis_panel._table.set_refusals_source(self._current_refusal_ledger)
+        # The trace's level steps go over the table the fit was measured on, as the Inspector's
+        # and the gallery's do; only this window keeps track of which table that is.
+        self._analysis_panel.set_level_fit_check(self._level_fit_was_made_on)
         # A refusal WRITES nothing, so no data signal will repaint the other two surfaces;
         # this repaint-only hop keeps their notes current the moment the table refuses.
         self._analysis_panel._table.acceptanceRefused.connect(
@@ -2740,6 +2806,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # It can also move the panel's target to another channel of the recording; the trace's
         # keys, the Navigator and the Scan bar follow it there.
         self._session.calibrationChanged.connect(self._follow_analysis_target)
+        # ...and it can rename the numbers a Distributions figure already holds.
+        self._session.calibrationChanged.connect(self._name_figure_units)
 
         # Unsaved-work tracking. The SAME state-changing signals that refresh the strip also
         # mark the session dirty — each is a mutation a project save would persist: a document
@@ -2879,6 +2947,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # (§3.6), and the re-seed that follows would adopt the edit without a step at all.
         self._analysis_panel.baselineJobStatus.connect(
             lambda token, _message: self._checkpoint_form() if token == "started" else None)
+        self._analysis_panel.baselineJobStatus.connect(
+            lambda token, _message: self._mark_launch() if token == "started" else None)
         self._batch_controller.started.connect(lambda *_: self._checkpoint_form())
 
         # Every announcement of an EventSet mutation, routed to the ONE recorder.
@@ -2905,6 +2975,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # menu had said it was walking the run back. Free when nothing moved, by the same
         # contract that lets the four redundant signals above drive a checkpoint each.
         self._analysis_panel.willReplaceEvents.connect(self._checkpoint_everything)
+        # ...and, once everything is committed, note which settings came before this launch.
+        self._analysis_panel.willReplaceEvents.connect(self._mark_launch)
         # A closed recording's history can no longer be applied to anything.
         self._session.documentClosed.connect(self._history.drop_doc)
         self._session.documentClosed.connect(self._settings_history.drop_doc)
@@ -3037,7 +3109,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         no-op during a restore.
         """
         if self._restoring:
-            self._apply_restore_for_doc(doc_id)
+            self._put_back_recording(doc_id, opened_here=False)
         self._show_document(doc_id)
         self._file_dock.focus_document(doc_id)
 
@@ -3087,6 +3159,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             # describing it as a recording whose bytes match no reader.
             self._open_project(str(projects[0]))
             return
+        if self._restoring and not self._restore_queueing:
+            # A recording added mid-restore would join the project unmarked (sweep 11, S11-08).
+            self.statusBar().showMessage(
+                "The project is still reopening its recordings; open more when that has "
+                "finished.", 8000)
+            return
         for p in paths:
             path = Path(p)
             doc_id = self._already_open(path.resolve())
@@ -3118,7 +3196,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             return
         self._active_open = path
         self._controller.probe(path)
+        if self._restoring:
+            self._announce_restore_step()
 
+    @_abandons_restore_on_error
     def _finish_active(self) -> None:
         self._active_open = None
         self._maybe_start_next()
@@ -3135,7 +3216,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if self._restoring:
             # Restore reopens each document at its SAVED range; never nag about the
             # ceiling — the user already chose the range when the project was made.
-            self._begin_load(path, self._restore_ranges.get(str(path.resolve())))
+            try:
+                self._begin_load(path, self._restore_ranges.get(str(path.resolve())))
+            except Exception as exc:  # noqa: BLE001 -- one recording, never the whole restore
+                self._skip_restore_recording(path, exc)
             return
         if not probe.exceeds_ceiling:
             self._begin_load(path, None)
@@ -3233,9 +3317,11 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             # been freshly added. Gating it meant an already-open document kept its stale
             # in-memory state while the project's saved state was thrown away. Selection and
             # finalisation are deferred to _finalize_restore so the project settles as one.
-            self._apply_restore_for_doc(doc_id)
-            self._update_rate_label(doc_id)
-            self._finish_active()
+            try:
+                if self._put_back_recording(doc_id, opened_here=fresh):
+                    self._update_rate_label(doc_id)
+            finally:
+                self._finish_active()
             return
 
         if fresh:
@@ -3330,6 +3416,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._batch_skipped = 0
         self._batch_form = None
         self._batch_module = "detect.schmitt"
+        self._launch_mark = None
         self._set_progress_visible(False)
         # A multi-file open is ONE gesture to the user, so Cancel abandons ALL of it —
         # the load in flight AND the files still waiting their turn. ``_finish_active``
@@ -3372,7 +3459,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if self._controller.is_busy():
             jobs.append("opening " + (self._active_open.name if self._active_open else "a recording"))
         if self._analysis_controller.is_busy():
-            jobs.append("analysis " + (self._active_analysis_label or "run"))
+            jobs.append(self._job_description(self._active_analysis_label))
         if self._batch_controller.is_busy():
             jobs.append("batch detection")
         return jobs
@@ -3406,7 +3493,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         started-slot put up — the bar otherwise keeps claiming "Opening <file>…" about
         a load that just ended. Any later progress tick overwrites this repaint."""
         if not self._has_cancellable_job():
-            self._set_progress_visible(False)
+            # Between two recordings of a restore it stays: the next header read takes it over.
+            if not (self._restoring and self._open_queue):
+                self._set_progress_visible(False)
             return
         self._set_progress_visible(True)
         self._progress.setRange(0, 100)
@@ -3434,36 +3523,106 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                     or self._batch_controller.is_busy())
 
     # -- analysis controller chrome --------------------------------------------------------------
+    #: The words for each job of ``_analysis_controller`` that is not a detector, by the label it
+    #: is started with: ``(the command on screen, the line shown while it runs)``. A detector goes
+    #: by `detector_name`, and an id named in neither place reads as itself.
+    _JOB_WORDS: dict[str, tuple[str, str]] = {
+        "baseline_compare": ("Compare baseline estimators", "Comparing baseline estimators…"),
+        "baseline_correction_export": ("Export current recipe", "Exporting the current recipe…"),
+        "baseline_correction_preview": ("Update comparison",
+                                        "Updating the baseline comparison…"),
+        "baseline_probe": ("Estimate window settings", "Estimating window settings…"),
+        "baseline_remeasure": ("Re-measure depths", "Re-measuring depths…"),
+        "distribution_fits": ("Fit distributions", "Fitting distributions…"),
+        "fit.levels": ("Fit sub-state levels", "Fitting sub-state levels…"),
+        "manual_rebuild": ("Rebuild Manual table", "Rebuilding the Manual table…"),
+        "merge_all": ("Merge all", "Merging events…"),
+        "null_control": ("Null control", "Running the null control…"),
+        "open_pore_reference_preview": ("Preview reference and detection",
+                                        "Previewing the reference and detection…"),
+        "recovery_map": ("Recovery map", "Measuring the recovery map…"),
+        "subpopulations": ("Generate Subpopulations", "Generating subpopulations…"),
+        "suggest_settings": ("Suggest settings", "Suggesting settings…"),
+        "sweep_threshold": ("Sweep threshold", "Sweeping the threshold…"),
+        "UMAP": ("Generate UMAP", "Generating the UMAP…"),
+    }
+
+    def _job_name(self, job_id: str) -> str:
+        """The job as "Replaced … with …" names it."""
+        from ..core.sources import detector_name
+
+        words = self._JOB_WORDS.get(job_id)
+        return words[0] if words else detector_name(job_id)
+
+    def _job_description(self, job_id: str | None) -> str:
+        """The running analysis as the Cancel button and the sentence after it name it."""
+        from ..core.sources import DETECTOR_NAMES
+
+        if job_id in self._JOB_WORDS:
+            return self._JOB_WORDS[job_id][0]
+        if job_id in DETECTOR_NAMES:
+            return f"{DETECTOR_NAMES[job_id]} detection"
+        return "analysis " + (job_id or "run")
+
+    def _job_running_lines(self, job_id: str) -> tuple[str, str]:
+        """What the status bar and the progress bar say while the job runs."""
+        from ..core.sources import detector_name
+
+        words = self._JOB_WORDS.get(job_id)
+        if words:
+            return words[1], words[1]
+        name = detector_name(job_id)
+        return f"Running {name}…", f"Analysing ({name})…"
+
     @QtCore.Slot(str)
     def _on_analysis_started(self, module_id: str) -> None:
         previous = self._active_analysis_label
         self._active_analysis_label = module_id
+        self._launch_mark = None          # a new job: the launch that marks it comes next
         # started is emitted before each caller installs its NEW pending state.
         # Replacement uses abort(), which deliberately emits no terminal signal.
         self._level_fit_pending = None
         self._on_subpop_stopped()
+        status_line, bar_line = self._job_running_lines(module_id)
         if previous is not None:
             self.statusBar().showMessage(
-                f"Replaced {previous} with {module_id}. The previous run's result "
-                "will not be applied.", 12000)
+                f"Replaced {self._job_name(previous)} with {self._job_name(module_id)}. The "
+                "previous run's result will not be applied.", 12000)
         else:
-            self.statusBar().showMessage(f"Running {module_id}…", 6000)
+            self._running_status = status_line
+            self.statusBar().showMessage(self._running_status, 6000)
         self._set_progress_visible(True)
         self._progress.setValue(0)
         # Remembered so a load finishing mid-run can repaint it (_release_load_chrome).
-        self._busy_job_format = f"Analysing ({module_id})…"
+        self._busy_job_format = bar_line
         self._progress.setRange(0, 0 if len(self._active_job_descriptions()) > 1 else 100)
         self._progress.setFormat(self._progress_description(self._busy_job_format))
+
+    def _end_running_status(self) -> None:
+        """Take the run's line ("Running Schmitt…", "Merging events…") off the status bar once
+        the run it names has ended. Only that line: a sentence posted since ("Schmitt
+        finished: …") stays."""
+        if self._running_status and self.statusBar().currentMessage() == self._running_status:
+            self.statusBar().clearMessage()
+        self._running_status = ""
 
     @QtCore.Slot(object)
     def _on_analysis_finished(self, _result: object) -> None:
         # The AnalysisPanel installs/handles the result; MainWindow just clears the bar.
+        # The panel's slot ran first: this run's table has landed and its mark is spent. But
+        # that slot can have launched again (the comparison report's "Re-measure now"): the
+        # mark is then the new job's, which is still in flight.
+        if not self._analysis_controller.is_busy():
+            self._launch_mark = None
         self._active_analysis_label = None
+        self._end_running_status()
         self._release_load_chrome()
 
     @QtCore.Slot(str)
     def _on_analysis_failed(self, message: str) -> None:
+        self._launch_mark = None
         self._active_analysis_label = None
+        self._end_running_status()
         self._release_load_chrome()
         box = QtWidgets.QMessageBox(self)
         box.setIcon(QtWidgets.QMessageBox.Warning)
@@ -3473,7 +3632,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
     @QtCore.Slot()
     def _on_analysis_cancelled(self) -> None:
+        self._launch_mark = None
         self._active_analysis_label = None
+        self._end_running_status()
         self._release_load_chrome()
 
     # -- batch detection -------------------------------------------------------------------------
@@ -3481,7 +3642,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         """Every open recording that CAN be batch-detected (by either threshold detector):
         a live CURRENT channel and a known sample rate. Returns
         ``(doc_id, channel, display_name)`` per recording, the channel being the
-        document's first live current channel."""
+        document's first live current channel, a quiet one only if there is no other."""
         out: list[tuple[str, int, str]] = []
         for doc in self._session.documents():
             meta = doc.meta
@@ -3490,7 +3651,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             # effective_kind, not the header: a channel corrected to pA in the
             # Calibration panel must count as current HERE too, or it ranks as
             # current in the panes while this picker skips its recording entirely.
-            cur = next((c for c in meta.channels
+            cur = next((c for c in quiet_last(meta.channels)
                         if effective_kind(self._session, doc.doc_id, c.index)
                         is ChannelKind.CURRENT and not c.is_dead), None)
             if cur is None:
@@ -3521,6 +3682,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         (the single run's check and sentence). Everything is committed to the undo
         history just before the pass starts, as before a single run."""
         from ..core.sources import detector_name
+        # A menu leaves the focus in a box being typed in: commit it before the form is read,
+        # as Detect does.
+        self._analysis_panel.commit_field_being_typed()
         if (self._analysis_panel.baseline_panel.reference_mode() != "automatic"
                 or self._analysis_panel.baseline_panel.reference_error()):
             self.statusBar().showMessage(
@@ -3660,8 +3824,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # counted -- were jumped past, and Undo of the re-run brought the tables back with
         # every row accepted. Free when nothing moved.
         self._checkpoint_everything()
-        self._batch_controller.start(
-            [(d, c) for (d, c, _n) in run_targets], params, module=module_id)
+        if self._batch_controller.start(
+                [(d, c) for (d, c, _n) in run_targets], params, module=module_id):
+            self._mark_launch()
+            self._analysis_panel.note_run_started()
 
     @staticmethod
     def _batch_title(module_id: str) -> str:
@@ -3759,6 +3925,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._batch_skipped = 0
         self._batch_form = None
         self._batch_module = "detect.schmitt"
+        self._launch_mark = None
         self.statusBar().showMessage(" ".join(parts), 12000)
         self._sync_export_action()
         self._sync_plots_action()
@@ -3779,6 +3946,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._batch_skipped = 0
         self._batch_form = None
         self._batch_module = "detect.schmitt"
+        self._launch_mark = None
         self.statusBar().showMessage("Cancelled.", 6000)
 
     # -- layer + selection policy ----------------------------------------------------------------
@@ -3799,8 +3967,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
     # ``self._restoring`` for that reason.
 
     def _create_default_layers(self, doc) -> None:
-        """Add a Layer for every non-dead channel of ``doc``. Dead channels are never
-        auto-layered but are always listed in the dock and can be ticked on.
+        """Add a Layer for every non-dead channel of ``doc``, except a quiet current channel
+        where another live current channel is not quiet. Dead channels, and a quiet one left
+        out so, are always listed in the dock and can be ticked on.
 
         This used to layer only channels "whose kind is already layered" for the 2nd and later
         documents, so that a second voltage run overlaid the first comparably. That rule existed
@@ -3809,9 +3978,14 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         otherwise opening a 3-channel ABF after a current-only CSV would display the ABF with its
         voltage channel silently missing.
         """
-        for info in doc.meta.channels:
-            if not info.is_dead:
-                self._session.add_layer(doc.doc_id, info.index)
+        live = [info for info in doc.meta.channels if not info.is_dead]
+        currents = [info for info in live
+                    if effective_kind(self._session, doc.doc_id, info.index)
+                    is ChannelKind.CURRENT]
+        if any(not info.is_quiet for info in currents):
+            live = [info for info in live if not (info.is_quiet and info in currents)]
+        for info in live:
+            self._session.add_layer(doc.doc_id, info.index)
 
     def _show_document(self, doc_id: str) -> None:
         """Make ``doc_id`` the shown recording (THE SHOWN-RECORDING RULE, above).
@@ -3983,6 +4157,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         step("view", lambda: self._show_document(doc_id))
         step("view", lambda: self._ensure_target_drawn(doc_id))
         self._current_selection = (doc_id, channel)
+        self._sync_close_action()
         step("Calibration", lambda: self._calibration_panel.set_selection(doc_id, channel))
         step("File info", lambda: self._file_info_panel.set_document(doc_id))
         # AnalysisPanel.set_selection repoints its owned MeasurePanel too (which clears
@@ -4413,8 +4588,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             "Exports now leave out the events you drew by hand. They stay in the table.", 8000)
 
     def _choose_statistics_scope(self) -> str | None:
-        """Ask which tables an event-statistics export covers, or ``None`` when the user backs
-        out. The one modal behind a seam: the tests answer it."""
+        """Ask which tables an event-statistics export covers, or ``None`` when there are no
+        events (said on the status bar) or the user backs out (nothing said). The one modal
+        behind a seam: the tests answer it."""
         from ..core.sources import detector_name
 
         panel = self._analysis_panel
@@ -4428,6 +4604,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if panel.event_statistics_tables("manual"):
             offers.append(("Every Manual table in the project", "manual"))
         if not offers:
+            self.statusBar().showMessage("There are no events to export statistics for.", 8000)
             return None
         if len(offers) == 1:
             return offers[0][1]
@@ -4440,7 +4617,6 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         """File ▸ Export ▸ Export event statistics…"""
         scope = self._choose_statistics_scope()
         if scope is None:
-            self.statusBar().showMessage("There are no events to export statistics for.", 8000)
             return
         out = self._analysis_panel.export_event_statistics(scope=scope)
         if out is not None:
@@ -4522,10 +4698,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
     # -- create segment from selection ---------------------------------------------------------
     def _can_create_segment(self) -> bool:
         """True when a segment could be cut right now: an active recording IS selected AND the
-        on-trace Measure region is a non-empty span. Reuses the SAME LinearRegionItem selection
-        the Measure + Merge tools use — no second selection mechanism."""
+        on-trace Measure region is a non-empty span, and no project is still reopening. Reuses
+        the SAME LinearRegionItem selection the Measure + Merge tools use — no second selection
+        mechanism."""
         sel = self._current_selection
-        if sel is None or not self._session.has_document(sel[0]):
+        if (sel is None or self._restore_locked is not None
+                or not self._session.has_document(sel[0])):
             return False
         bounds = self._trace_view.measure_bounds()
         return bounds is not None and (bounds[1] - bounds[0]) >= 2
@@ -4645,7 +4823,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         other is how a headline noise figure came out 5.7x wrong, so this takes the
         number the user reads off the axis — the one beside where they will land — and
         quotes the axis label, which already says where t₀ is, rather than guessing which
-        clock a bare number was meant on.
+        clock a bare number was meant on. On a time axis that number is in MILLISECONDS
+        (the ticks, the crosshair and the table's "Start time (ms)" all are), so the box
+        is too, and only the seek itself is in the seconds the data are stored in.
 
         The ``t_start_s`` sentence is about the NUMBERS ON SCREEN: the axis is
         ``t_start_s`` plus the drawn offset (t₀ and the layer's alignment shift), so the
@@ -4664,28 +4844,31 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         lo, hi = extent
         view = self._trace_view.anchor_plot().vb.viewRange()[0]
         start = min(max(0.5 * (float(view[0]) + float(view[1])), lo), hi)
+        per_unit = 1.0              # the box's numbers per x-axis value
         if xax.is_time:
             offset = self._trace_view.clock_offset_for(layer.doc_id, layer.channel)
             drawn = 0.0 if offset is None else float(offset)
             if clock.clocks_agree(drawn):
-                table = "The event table's t_start_s reads the same number here."
+                table = "The event table's Start time (t_start_s, in ms) reads the same number here."
             else:
-                # Six decimals, as the box takes, not format_t0's four: this is a number
-                # to add, and 10 µs of rounding is samples at these rates.
-                shift = f"{drawn:.6f}".rstrip("0").rstrip(".")
-                table = (f"The event table's t_start_s counts from the first loaded sample: "
-                         f"add {shift} s to one to type it here.")
+                # Three decimals of ms (a microsecond), as the box takes, not format_t0's
+                # one: this is a number to add, and rounding it is samples at these rates.
+                shift = f"{drawn * 1000.0:.3f}".rstrip("0").rstrip(".")
+                table = (f"The event table's Start time (t_start_s, in ms) counts from the first "
+                         f"loaded sample: add {shift} ms to one to type it here.")
             label = (f"A time on the trace's x axis, which reads\n"
                      f"{self._trace_view.x_axis_label()}.\n"
                      f"Type it as the axis and the crosshair show it. {table}")
-            decimals = 6
+            per_unit = 1000.0       # the axis reads ms; its values are seconds
+            decimals = 3
         else:
             label = ("A sample number on the trace's x axis (this recording declares no "
                      "sample rate, so the axis is in samples).")
             decimals = 0
-        x = self._ask_trace_time(label, start, lo, hi, decimals)
+        x = self._ask_trace_time(label, start * per_unit, lo * per_unit, hi * per_unit,
+                                 decimals)
         if x is not None:
-            self._go_to_time(x)
+            self._go_to_time(x / per_unit)
 
     def _go_to_time(self, x: float) -> bool:
         """Centre the trace on axis value ``x`` (zoom kept) and put the crosshair there.
@@ -4704,10 +4887,19 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         x = float(x)
         lo, hi = extent
         half = 0.5 * abs(self._trace_view.sample_dx(layer.doc_id, layer.channel))
+        is_time = self._trace_view.x_axis_for(layer.doc_id, layer.channel).is_time
+        unit = " ms" if is_time else ""
+
+        def shown(value: float) -> str:
+            """An x-axis value as the axis and the crosshair show it: ms on a time axis."""
+            if not is_time:
+                return f"{value:.6g}"
+            return f"{round(value * 1000.0, 3) + 0.0:.3f}".rstrip("0").rstrip(".")
+
         if not (lo - half <= x <= hi + half):
             self.statusBar().showMessage(
-                f"{x:.6g} is outside the trace, which runs {lo:.6g}–{hi:.6g} on its x axis "
-                f"({self._trace_view.x_axis_label()}).", 8000)
+                f"{shown(x)}{unit} is outside the trace, which runs {shown(lo)}–{shown(hi)}{unit} "
+                f"on its x axis ({self._trace_view.x_axis_label()}).", 8000)
             return False
         idx = self._session.time_to_index(layer.doc_id, layer.channel, x, layer.time_offset_s)
         if idx is not None:
@@ -4725,16 +4917,16 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         tol = 1e-9 * max(width, 1.0)
         if all(abs(a - b) <= tol for a, b in zip(before, after)):
             if after[0] - tol <= x <= after[1] + tol:
-                text = (f"{x:.6g} is already in view, so the view stays as it is; the crosshair "
-                        f"marks it{where}.")
+                text = (f"{shown(x)}{unit} is already in view, so the view stays as it is; the "
+                        f"crosshair marks it{where}.")
             else:
-                text = (f"The crosshair marks {x:.6g}{where}, outside the view, which cannot "
-                        f"pan there at this zoom: View ▸ Reset zoom shows it.")
+                text = (f"The crosshair marks {shown(x)}{unit}{where}, outside the view, which "
+                        f"cannot pan there at this zoom: View ▸ Reset zoom shows it.")
         elif abs(0.5 * (after[0] + after[1]) - x) <= max(tol, 0.5 * half):
-            text = f"Centred the trace on {x:.6g}{where}."
+            text = f"Centred the trace on {shown(x)}{unit}{where}."
         else:
-            text = (f"Moved the trace to {x:.6g}{where}, in view but not centred: the view "
-                    f"stops where the recording does.")
+            text = (f"Moved the trace to {shown(x)}{unit}{where}, in view but not centred: the "
+                    f"view stops where the recording does.")
         self.statusBar().showMessage(text, 6000)
         return True
 
@@ -4816,64 +5008,23 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         they go through the shared gate path with the rest of them rather than being set twice
         from two predicates."""
         det = self._analysis_panel.current_detection()
+        # A level fit belongs to ONE event table: it goes when that table is replaced, and the
+        # one in hand follows the selection. This lives HERE, in the gate that always runs, and
+        # not beside the Event Inspector refresh, which returns early when the inspector has
+        # never been opened.
+        self._sync_level_fit(det)
+        self._sync_table_gates()
+
+    def _sync_table_gates(self) -> None:
+        """Enable or grey every command gated on the event table ON SCREEN.
+
+        Kept apart from :meth:`_sync_export_action`, which calls it: that one also syncs the
+        sub-state level fits, a question for a change of the RESULTS or of the selection. A
+        Table selector or Detector-list switch (:meth:`_on_result_switched`) writes nothing, and
+        a fit parked beside another table must stay parked, so the switch re-derives only the
+        gates."""
+        det = self._analysis_panel.current_detection()
         has_detection = det is not None
-        # A level fit belongs to ONE event table, so it is dropped the moment the
-        # detection under it is replaced. This lives HERE, in the gate that always runs,
-        # and not beside the Event Inspector refresh: that one returns early when the
-        # inspector has never been opened, which left a stale fit alive and exportable
-        # under a different recording's provenance for any user who had not opened the
-        # browser.
-        #
-        # *** STALENESS IS ABOUT THE FIT'S OWN DETECTION, NOT ABOUT WHERE THE USER IS
-        # LOOKING. *** This used to lead with ``det is None``, i.e. "the CURRENT selection
-        # has no detection" — so clicking a raw recording (or a voltage channel) in the
-        # Files panel for one moment permanently discarded a perfectly valid fit, out of
-        # this window's hands AND out of the ResultStore, i.e. out of the next project
-        # save. Selecting somewhere else is not a statement about the levels. The two
-        # conditions left ARE: the recording they were measured on is gone, or the
-        # detection now on screen IS that recording and channel and carries a different
-        # frame (a re-run, a merge, a restored snapshot) — which is exactly the case
-        # `test_a_level_table_retired_by_a_re_detection_is_not_persisted_at_all` pins.
-        fit = self._level_fit
-        # The active table can change because the user selected ANOTHER DETECTOR on the
-        # same channel.  That is navigation, not replacement: ResultStore still owns the
-        # original detector frame and its level fit must remain parked beside it.  A real
-        # re-detection replaces that frame in the store, so identity over all same-target
-        # EventSets distinguishes the two without guessing from the current selection.
-        anchor_still_stored = bool(fit is not None and any(
-            getattr(getattr(result, "payload", None), "df", None)
-            is self._level_fit_frame
-            for result in self._session.results.for_doc(fit.doc_id)
-            if int(getattr(result, "channel", -1)) == int(fit.channel)
-        ))
-        if fit is not None and (
-                not self._session.has_document(fit.doc_id)
-                or not anchor_still_stored):
-            self._invalidate_level_fit()
-        # ...and the mirror of that: ADOPT a level table this window does not yet hold but
-        # the session does. That is how a RESTORED fit reaches the UI. Persisting it (v6)
-        # only put it in the store; without this the user reopened a project, found
-        # "Export sub-state levels…" greyed out, and was told to run the fit again — the
-        # exact cost the persistence exists to avoid, moved one layer up.
-        #
-        # Adoption is safe precisely BECAUSE _invalidate_level_fit now drops the retired
-        # entry from the store: anything still there was fitted on the detection that is
-        # still current, so re-anchoring it to that detection's df is a statement of fact,
-        # not an assumption. It fires only when this window holds nothing (after a restore,
-        # or after switching away and back) — a live fit is already in hand.
-        #
-        # A LIVE fit reaching a surface that dropped its own copy is NOT this branch's job
-        # any more: ``set_events`` nulls the window's levels on every frame change, and
-        # ``_refresh_event_inspector`` / ``_refresh_event_gallery`` now re-push through
-        # :meth:`_levels_for_detection` on every re-feed. Widening the condition here as
-        # well would give that guarantee two owners for no extra coverage.
-        if (self._level_fit is None and det is not None
-                and det.module_id != CONSENSUS_MODULE_ID):
-            stored = self._session.results.get(det.doc_id, det.channel, "fit.levels")
-            if stored is not None and getattr(stored.payload, "empty", True) is False:
-                self._level_fit = stored
-                self._level_fit_frame = getattr(det.payload, "df", None)
-                self._push_level_fit(stored.payload)
         self._act_export_levels.setEnabled(self._level_fit is not None)
         self._act_export_events.setEnabled(has_detection)
         self._act_include_hand_made.setEnabled(
@@ -5000,7 +5151,11 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # On first creation there is no prior state, which is harmless: no source was edited
         # and there is nothing destructive to undo.
         self._checkpoint_everything()
-        self._session.add_result(result)
+        self._reconcile_landing = (result.doc_id, int(result.channel), CONSENSUS_MODULE_ID)
+        try:
+            self._session.add_result(result)
+        finally:
+            self._reconcile_landing = None
         conflict_note = (
             f" {outcome.n_label_conflicts:,} unresolved label conflict(s) need review "
             "before training."
@@ -6738,6 +6893,13 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         for win in (self._event_gallery, self._event_inspector):
             if win is not None:
                 win.set_stale_columns(cols, note)
+        # The Inspector's notes on missing sub-state levels name what a stale table needs
+        # before they can be fitted again, and whether a mask edit can fit them.
+        if self._event_inspector is not None:
+            self._event_inspector.set_level_fit_first_step(
+                self._analysis_panel.level_fit_first_step(
+                    self._analysis_panel.current_detection()))
+            self._event_inspector.set_level_fit_refits(bool(self._level_fit_inputs))
 
     # -- the fitted sub-state levels, on every surface that draws them --------------------------
     def _push_level_fit(self, payload) -> None:
@@ -6748,6 +6910,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         ``set_levels`` frame by design, so there is one call site instead of two that can
         drift — the gallery's copy was simply never installed by anything before this.
         """
+        if self._event_inspector is not None:
+            self._event_inspector.set_level_fit_refits(bool(self._level_fit_inputs))
         for win in (self._event_inspector, self._event_gallery):
             if win is not None:
                 win.set_levels(payload)
@@ -6775,6 +6939,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             return None
         if fit.doc_id != res.doc_id or int(fit.channel) != int(res.channel):
             return None
+        # ...under the calibration it was measured on: its pA values do not sit on another.
+        if tuple(fit.calibration_fingerprint) != tuple(
+                self._session.calibration(res.doc_id, int(res.channel)).fingerprint()):
+            return None
         # ...and on exactly that TABLE. One recording and channel can hold several detectors'
         # tables side by side, and the Table selector now re-feeds the surfaces with whichever
         # is on screen: the fit stays PARKED beside the table it was measured on (the same
@@ -6801,6 +6969,22 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             getattr(getattr(stored, "payload", None), "df", None) is anchor
             for stored in self._session.results.for_doc(fit.doc_id)
             if int(getattr(stored, "channel", -1)) == int(fit.channel))
+
+    def _level_fit_was_made_on(self, doc_id: str, channel: int, frame) -> bool:
+        """Is the stored level fit of this recording and channel a fit of ``frame``'s table?
+
+        False only when the table it was measured on is still stored under another detector:
+        the test by which the Inspector and the gallery leave it off (see
+        :meth:`_level_fit_is_parked_beside_another_table`), here for any recording and channel
+        and whether or not the fit is the one in hand."""
+        fit = self._session.results.get(doc_id, channel, "fit.levels")
+        if fit is self._level_fit:
+            anchor = self._level_fit_frame
+        else:
+            record = self._level_fit_records.get((doc_id, int(channel)))
+            anchor = record[1] if record is not None and record[0] is fit else None
+        return (anchor is None or anchor is frame
+                or not self._level_anchor_holds(doc_id, channel, anchor))
 
     def _refresh_event_inspector(self) -> None:
         """(Re-)feed the open EventInspectorWindow the current detection's shared df, or clear it
@@ -6870,6 +7054,14 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # previous table's state: a table WITH history came back under a disabled Undo, and
         # ⌘Z on a disabled action does nothing, until the Edit menu was next opened.
         self._sync_undo_actions()
+        # ...and every command and button gated on the table on screen (File ▸ Export, Events,
+        # Analysis, the launcher). Left alone, they kept the previous table's state: greyed on a
+        # table with events, or live with no table on screen. Gates only, so that a CUSUM level
+        # fit parked beside another table stays parked (see :meth:`_sync_table_gates`).
+        self._sync_table_gates()
+        self._sync_analysis_surfaces()
+        # The strip counts the table on screen, and a switch fires no ``resultsChanged``.
+        self._refresh_workflow_status()
 
     # -- the shared refusal ledger (one record per detection lineage) ---------------------------
     def _refusal_ledger_for(self, res) -> Any:
@@ -7182,7 +7374,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                 "table, add or merge there, then reconcile again."
             )
         elif report.status == "stale_rate":
-            # The panel composed it (it names the two rates) and refused before anything ran.
+            # The panel composed it (what went stale, and the way forward) and refused before
+            # anything ran.
             msg = report.refusal
         elif report.status == "no_selection":
             msg = ("Select a region on the trace first — turn on the Measure tool and drag, "
@@ -7298,6 +7491,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             QtWidgets.QMessageBox.information(
                 self, "Fit sub-state levels", _RECONCILED_TRACE_ANALYSIS_REFUSAL)
             return
+        stale = self._analysis_panel.level_fit_refusal(res)
+        if stale is not None:
+            self._on_run_refused(stale)
+            return
         events = res.payload
         prov = dict(events.provenance or {})
         accepted = events.accepted.df
@@ -7368,19 +7565,27 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                 and source_signature(dict(res.params or {})) == pending["params"]
             )
         if not valid:
+            # What overtook the fit can be the calibration, and the command refuses a stale table.
+            table = (self._session.results.get(res.doc_id, res.channel, res.module_id)
+                     if self._session.has_document(res.doc_id) else None)
+            first = self._analysis_panel.level_fit_first_step(table)
             self.statusBar().showMessage(
-                "Sub-state fit discarded: its recording, calibration or source event table changed while it ran. Existing analysis is unchanged; run the fit again.", 12000)
+                "Sub-state fit discarded: its recording, calibration or source event table changed "
+                "while it ran. Existing analysis is unchanged; "
+                + (f"{first}, then fit the levels." if first else "run the fit again."), 12000)
             return
         result = outcome.result
+        self._park_level_fit()      # the fit in hand keeps its place before this one takes it
         self._level_fit = result
         self._level_fit_frame = res.payload.df
         self._level_fit_inputs = outcome.inputs
-        self._session.add_result(result)
+        self._session.add_result(result)        # ...which parks it, if another is selected
         # Both curation surfaces, not just the browser: the gallery draws the same levels
         # as bars on its tiles (see _push_level_fit).
         current = self._analysis_panel.current_detection()
-        self._push_level_fit(result.payload if current is res else None)
-        self._act_export_levels.setEnabled(not result.payload.empty)
+        self._push_level_fit(self._levels_for_detection(current))
+        self._act_export_levels.setEnabled(
+            self._level_fit is not None and not self._level_fit.payload.empty)
         # ...and onto the MAIN TRACE, not just the inspector (owner note #18): the panel
         # reads the fit back out of the store and draws the STEP overlay. Explicit call
         # because resultsChanged only redraws for detection modules.
@@ -7705,6 +7910,15 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         return (label.startswith("Curate ")
                 or label in ("Accept all events", "Reject all events"))
 
+    def _sync_close_action(self) -> None:
+        """File ▸ Close recording closes the SELECTED recording, so it is greyed while none is:
+        with nothing open, and after the selected one closed (another may still be drawn, but
+        only a selection names a command's target). Live, it did nothing and said nothing.
+        Greyed too while a project reopens: File stays usable then, and the row's shortcut
+        with it."""
+        self._act_close_recording.setEnabled(
+            self._current_selection is not None and self._restore_locked is None)
+
     def _close_current(self) -> None:
         if self._current_selection is not None:
             self._close_document(self._current_selection[0])
@@ -7801,9 +8015,36 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # to name the events and the curation rather than the button.
         if not self._confirm_close_discarding_events(doomed):
             return
-        for seg_id in doomed[1:]:
-            self._session.close_document(seg_id)
-        self._session.close_document(doc_id)
+        # Read before the close takes the tables with it.
+        discarding = bool(self._describe_close_stake(doomed)[0])
+        # What the panels re-read because a recording closed is not an edit of the form. With
+        # the last one gone the frequency boxes go back to their wide ranges, and a box that
+        # moved marked the emptied session unsaved (sweep 11, S11-77).
+        navigating, self._workspace_navigating = self._workspace_navigating, True
+        try:
+            for seg_id in doomed[1:]:
+                self._session.close_document(seg_id)
+            self._session.close_document(doc_id)
+        finally:
+            self._workspace_navigating = navigating
+        # Remembered until nothing is open, so that it does not matter which recording is
+        # closed last. A setting changed meanwhile forgets it (_on_workspace_changed).
+        self._events_discarded = self._events_discarded or discarding
+        if self._session.documents():
+            return
+        # With its events discarded, an emptied unnamed session holds nothing to save: the
+        # settings left on the form are not unsaved work, and only a change made from here on
+        # is. A recovered session still asks at Quit, where Discard retires its recovery copy.
+        if (self._events_discarded and not self._project_path
+                and self._recovered_candidate is None):
+            self._drop_workspace_artifact(ANALYSIS_PANEL_ARTIFACT_ID)
+            if not self._has_work_to_lose():
+                self._mark_clean()
+                # Its recovery copies hold only what was discarded. Left in place, they are
+                # offered at the next start as work of a session that did not finish cleanly.
+                self._discard_recovery(None)
+        self._events_discarded = False
+        self._update_title()        # a close that asked nothing has repainted it nowhere else
 
     # -- closing a recording that carries detected + curated events -------------------------------
     def _describe_close_stake(self, doc_ids: list[str]) -> tuple[str, bool]:
@@ -7878,12 +8119,18 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
     def _on_document_closed(self, doc_id: str) -> None:
         self._loaded_source_fingerprints.pop(doc_id, None)
+        for key in [k for k in self._level_fit_records if k[0] == doc_id]:
+            del self._level_fit_records[key]        # ...and its baseline track with it
+        for gone in [g for g, record in self._level_fits_set_aside.items()
+                     if record[0].doc_id == doc_id]:
+            del self._level_fits_set_aside[gone]
         # Closing the SHOWN recording would otherwise leave the viewer blank while the File
         # Manager still lists the recordings that are open — the mirror image of the pile-on
         # complaint. Fall back to one of the survivors.
         self._ensure_something_shown()
         if self._current_selection is not None and self._current_selection[0] == doc_id:
             self._current_selection = None
+            self._sync_close_action()
             self._rate_label.setText("")
             self._sync_detection_action()
             self._sync_ml_detection_action()
@@ -7891,6 +8138,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._sync_export_action()
             self._sync_plots_action()
             self._sync_create_segment_action()
+        else:
+            # A recording that was not selected takes its level fit with it, even the one in
+            # hand, and may have held the last detection a command needed (Export density).
+            self._sync_export_action()
         # The trace's keys stop acting on it too: the survivor drawn above is not selected, and
         # only a selection names their target again.
         annotation = self._trace_view.annotation_target()
@@ -8007,7 +8258,15 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._recent.remove(p)
         self._recent.insert(0, p)
         del self._recent[_MAX_RECENT:]
+        self._write_recent("recentFiles", self._recent)
         self._rebuild_recent_menu()
+
+    def _write_recent(self, key: str, paths: list[str]) -> None:
+        """Put a recent list in the settings as soon as it changes: a session that ends in a
+        crash never reaches :meth:`_save_settings` (sweep 11, S11-78)."""
+        s = QtCore.QSettings()
+        s.setValue(key, paths)
+        s.sync()
 
     def _rebuild_recent_menu(self) -> None:
         self._recent_menu.clear()
@@ -8016,7 +8275,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             empty.setEnabled(False)
             return
         for p in self._recent:
-            act = self._recent_menu.addAction(Path(p).name)
+            # A menu takes a single "&" for a mnemonic mark and leaves it out of the label.
+            act = self._recent_menu.addAction(Path(p).name.replace("&", "&&"))
             act.setToolTip(p)
             act.triggered.connect(lambda _checked=False, path=p: self.open_paths([path]))
         self._recent_menu.addSeparator()
@@ -8025,6 +8285,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
     def _clear_recent(self) -> None:
         self._recent = []
+        self._write_recent("recentFiles", self._recent)
         self._rebuild_recent_menu()
 
     @QtCore.Slot(QtCore.Qt.ApplicationState)
@@ -8134,11 +8395,14 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         finally:
             self._project_save_requester = previous
 
+    @_abandons_restore_on_error
+    @_restores_own_work
     def _finalize_restore(self) -> None:
         """Runs once the open queue drains: re-derive segments from their now-open parents,
         restore measurements + view mode, select a document (preferring one with a detection
         so the table + span overlays repopulate), surface any missing-source warning, then
         leave restore mode and announce."""
+        self._unlock_after_restore()   # the loads are over, and what follows is synchronous
         state = self._restore_state
         recovery_restore = bool(self._restore_is_recovery)
         # Re-derive segments (and attach their calibrations/layers/results) BEFORE tearing down
@@ -8229,6 +8493,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._sync_export_action()
         self._sync_plots_action()
         self._sync_saved_subpop_action()
+        # ...and the strip, which the final target's selection drew before the panel recipe was
+        # applied: that can move the Detector box to a detector with no table, without a signal.
+        self._refresh_workflow_status()
         # ...and the standalone windows, which a restore changes more completely than any
         # signal does. The per-signal wiring does NOT cover this: `_clear_session` fires
         # `documentClosed` at the START, when the outgoing project's tables are still the
@@ -8385,6 +8652,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._explicit_saved_revision = max(
                 self._explicit_saved_revision, self._session_revision)
             self.statusBar().showMessage("Project restored.", 6000)
+        if self._restore_edited:        # an edit got in while it loaded: see _mark_dirty
+            self._restore_edited = False
+            self._mark_dirty()
         self.projectRestored.emit()
 
     # -- drag & drop -----------------------------------------------------------------------------
@@ -8680,12 +8950,17 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         event step acts only for the table on screen.
 
         THE STEPS TAKEN are the settings steps of that table's form standing RIGHT BEFORE the
-        run in the journal, and only those: "change settings, run, Ctrl+Z" restores table and
-        form in one press, as it always did, while a setting changed before other work — a
-        curation, a calibration, another table's form, the birth of a table
-        (:data:`_UNDO_BREAK`) — stays a step of its own (§3.6's last bullet). The key is
-        the one the step was pushed for, which is the table the run replaced: a run that
-        lands while the user looks at another recording still takes its own form's steps.
+        run, and only those: "change settings, run, Ctrl+Z" restores table and form in one
+        press, as it always did, while a setting changed before other work — a curation, a
+        calibration, another table's form, the birth of a table (:data:`_UNDO_BREAK`) —
+        stays a step of its own (§3.6's last bullet). The key is the one the step was pushed
+        for, which is the table the run replaced: a run that lands while the user looks at
+        another recording still takes its own form's steps.
+
+        "Before the run" is before its LAUNCH (:meth:`_mark_launch`). The form the run was
+        launched from gives the steps that stood there then, whatever was done while the run
+        worked; and a step the table's form gained while it worked, typed or redone, is newer
+        than the run, so it goes after the press and its Undo comes first.
 
         A RUN IS WHAT THE STEP SAYS IT WAS (``EventHistory.last_step_run``), not its label:
         keyed on the label, a Detect after a Baseline-only edit that the diff named "Resize
@@ -8695,14 +8970,65 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._note_step((_UNDO_EVENTS, key))
         if not run or key is None:
             return
-        entry = (_UNDO_SETTINGS, ("form", *key))
+        scope = ("form", *key)
         journal = self._undo_journal
-        first = len(journal) - 1                  # the event entry just journalled
-        while first > 0 and journal[first - 1] == entry:
-            first -= 1
-        n = len(journal) - 1 - first
-        if n:
-            journal[first:] = [(_UNDO_RUN, entry[1], n)]
+        event = journal.pop()                     # the entry just journalled
+        mark = self._mark_of_landing()
+        steps = self._form_steps_of(journal, scope)
+        newer = {i for i, serial in steps.items() if mark is not None and serial not in mark[1]}
+        if mark is not None and mark[0] == key:
+            joined = {i for i, serial in steps.items() if serial in mark[2]}
+        else:                                     # the form's steps standing right before it
+            joined, i = set(), len(journal) - 1
+            while i >= 0 and journal[i] == (_UNDO_SETTINGS, scope):
+                joined.add(i)
+                i -= 1
+            joined -= newer
+        press = (_UNDO_RUN, scope, len(joined)) if joined else event
+        journal[:] = ([e for i, e in enumerate(journal) if i not in joined and i not in newer]
+                      + [press] + [journal[i] for i in sorted(newer)])
+
+    def _mark_launch(self) -> None:
+        """A run has just started from the form on screen, with everything committed: keep
+        ``(form key, the steps every form holds, the launch form's steps standing right before
+        the launch)``, so that its landing can tell the settings that led to it from those
+        changed while it worked (:meth:`_note_event_step`,
+        :meth:`_place_birth_with_its_own_form`)."""
+        history = self._settings_history
+        held = frozenset(
+            serial for form in history.scopes_with_history() if form[0] == "form"
+            for serial in history.undo_serials(form))
+        scope = self._form_scope()
+        ready: frozenset = frozenset()
+        if scope is not None:
+            journal, n = self._undo_journal, 0
+            while n < len(journal) and journal[-1 - n] == (_UNDO_SETTINGS, scope):
+                n += 1
+            serials = history.undo_serials(scope)
+            ready = frozenset(serials[max(0, len(serials) - n):])
+        self._launch_mark = (None if scope is None else scope[1:], held, ready)
+
+    def _mark_of_landing(self) -> tuple | None:
+        """The mark of the run whose table is landing now (:meth:`_mark_launch`); None for a
+        table that any other door puts in place."""
+        return self._launch_mark if self._analysis_panel.landing_launched_run else None
+
+    def _form_steps_of(self, journal: list, scope: tuple) -> dict[int, int]:
+        """``{position in journal: step number}`` for each entry of one step of form
+        ``scope``. Journal and stack are both newest-last, so they are matched from that end,
+        a run's press counting for the steps it holds (:meth:`_drop_journal_steps`)."""
+        serials = self._settings_history.undo_serials(scope)
+        at = len(serials)
+        found: dict[int, int] = {}
+        for i in range(len(journal) - 1, -1, -1):
+            run = self._run_of(journal[i])
+            if journal[i] == (_UNDO_SETTINGS, scope):
+                at -= 1
+                if at >= 0:
+                    found[i] = serials[at]
+            elif run is not None and run[0] == scope:
+                at -= run[1]
+        return found
 
     def _note_settings_step(self, scope: tuple) -> None:
         """Journal a settings step — and when it is a table APPEARING, take the settings steps
@@ -8714,14 +9040,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         that the table's appearance is a step of its own, the press is whole -- and it must
         fold, or the user would have to press twice for one action.
 
-        THE BREAK IS THE DISCRIMINATOR, and it is consumed. ``_break_behind_form_steps`` drops
-        an :data:`_UNDO_BREAK` exactly when the journal ends in the steps of the form that
-        produced THIS table; a table born off screen or by a batch gets none, because its
-        handed-over steps legitimately belong to its NEXT run (the owner's 13.4 Q6). So: a
-        break behind the form steps means they led to this birth and the press takes them
-        with it, and the break goes with them -- nothing is left for a later run to reach
-        past. With no break the birth is nobody's press but its own, and goes behind the
-        steps that are waiting for the next run rather than in front of them.
+        See :meth:`_place_birth_with_its_own_form` for which steps made the table and where
+        its press goes.
         """
         scope = tuple(scope)
         self._note_step((_UNDO_SETTINGS, scope))
@@ -8730,51 +9050,77 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         key = (scope[1], int(scope[2]), scope[3])
         if self._session.results.get(*key) is None:
             return                              # a DISCARD, which leads to no settings
-        journal = self._undo_journal
-        if len(journal) < 2 or self._break_of(journal[-2]) != key:
-            # The steps standing at the end are not the ones that produced this table (or
-            # there are none): the birth goes behind that table's own, out of everybody's
-            # press (:meth:`_place_birth_with_its_own_form`).
-            self._place_birth_with_its_own_form(key)
-            return
-        form = (_UNDO_SETTINGS, ("form", *key))
-        first = len(journal) - 2                # the break itself
-        while first > 0 and journal[first - 1] == form:
-            first -= 1
-        n = len(journal) - 2 - first
-        if n:
-            journal[first:] = [(_UNDO_RUN, form[1], n)]
+        self._place_birth_with_its_own_form(key)
 
     def _place_birth_with_its_own_form(self, key) -> None:
-        """Move the birth entry of a table nobody is looking at to where that table's own
-        steps are, instead of the newest end of the journal.
+        """Make one press of the birth of table ``key`` (the newest entry) and the steps of its
+        form that made it, and move that press behind the steps it must not split from their
+        run, and no further back.
 
-        A TABLE BORN OFF SCREEN MUST NOT SPLIT A PRESS, and there are two of those. The
-        recording ON SCREEN: an entry of another recording's standing between a form's steps
-        and the run they led to turns "change settings, run, Ctrl+Z" into two presses, which
-        is why the break that guards those steps is dropped only behind them. And the born
-        table's OWN: the steps handed over to it did not produce it (the owner's 13.4 Q6 --
-        they stay its form's draft and belong to its NEXT run), so they must stay contiguous
-        at the newest end of the journal, where that run's fold can reach them.
+        WHICH STEPS MADE THE TABLE. Its form's steps, all of them, wherever they stand, so
+        that none is left under a table that a press took away (a Discard is other work like
+        any other: the next run is a first run again). Not those changed while the run that
+        made the table worked (:meth:`_mark_launch`), which are kept newer than the birth, so
+        Undo takes them first. And not all of them where the table was not run from this form
+        and the form keeps a draft (13.4 Q6), whose steps did not make it: those made since
+        the table was last discarded are kept newer than the birth, and older ones stay where
+        they are, for the table they were made on.
 
-        So the birth goes BEHIND its own form's steps, and at the oldest end when it has
-        none. Either way it is reached by selecting its table, which is what reaches
-        everything else of that table's; what it is never allowed to do is stand in the
-        middle of somebody's press.
+        WHERE THE PRESS GOES. A birth is the newest thing that happened, and the newest step is
+        the first one taken back (:meth:`_note_step`). Its own steps standing right before it
+        are folded where they stand. Otherwise it goes behind the entries that would be split
+        from their run (:meth:`_birth_goes_behind`): A FORM'S STEPS AT THE NEWEST END are
+        waiting for the next run of their table, whose fold takes only the steps standing right
+        before it (:meth:`_note_event_step`), and ANOTHER RECORDING'S entries decide nothing
+        for this one. Behind nothing else: this recording's calibration, curation or another
+        table's run was done BEFORE the birth, so the birth is taken back first; it used to go
+        to the oldest end of the journal, and after Calibration > Apply and a first Detect,
+        Ctrl+Z took back the calibration -- its file with it -- while the table stayed.
+
+        The :data:`_UNDO_BREAK` behind the form steps (:meth:`_break_behind_form_steps`) is
+        spent here: the birth step says what it said.
         """
         journal = self._undo_journal
         if not journal:
             return
-        entry = journal.pop()
-        mine = {("form", *key), ("form", key[0], int(key[1]), None)}
-        at = 0
-        for index, other in enumerate(journal):
-            run = self._run_of(other)
-            scope = run[0] if run is not None else self._settings_scope_of(other)
-            if scope is not None and tuple(scope) in mine:
-                at = index
-                break
-        journal.insert(at, entry)
+        birth = journal.pop()
+        if journal and self._break_of(journal[-1]) == key:
+            journal.pop()
+        scope = ("form", *key)
+        steps = self._form_steps_of(journal, scope)
+        mark = self._mark_of_landing()
+        newer = {i for i, serial in steps.items() if mark is not None and serial not in mark[1]}
+        joined = set(steps) - newer
+        launched_here = mark is not None and mark[0] in (key, (key[0], key[1], None))
+        if not launched_here and tuple(key) in self._analysis_panel.form_drafts():
+            existence = (_UNDO_SETTINGS, _detection_table_scope(key))
+            since = max((i + 1 for i, e in enumerate(journal) if e == existence), default=0)
+            newer, joined = {i for i in steps if i >= since}, set()
+        rest = [e for i, e in enumerate(journal) if i not in joined and i not in newer]
+        at = len(rest)
+        # its own steps standing right before the birth (the newer ones aside) fold in place
+        others = [i for i in range(len(journal)) if i not in newer]
+        if not (joined and others[-len(joined):] == sorted(joined)):
+            while at and self._birth_goes_behind(rest[at - 1], key):
+                at -= 1
+        press = (_UNDO_RUN, scope, len(joined)) if joined else birth
+        # the newer steps go with their press, not past what the press went behind
+        rest[at:at] = [press] + [journal[i] for i in sorted(newer)]
+        journal[:] = rest
+
+    def _birth_goes_behind(self, other, key) -> bool:
+        """May table ``key``'s birth be journalled older than entry ``other``? A form's waiting
+        steps and another recording's entries, yes; an entry of its own recording's other work,
+        or one that belongs to no recording (the saved figures, a library, the hand
+        measurements), no."""
+        run = self._run_of(other)
+        scope = run[0] if run is not None else self._settings_scope_of(other)
+        if scope is not None:
+            if run is None and scope[0] == "form":
+                return True
+            return scope not in _SCOPE_SUBJECTS and scope[1] != key[0]
+        table = self._events_key_of(other) or self._break_of(other)
+        return table is not None and table[0] != key[0]
 
     def _run_table_can(self, key, *, undo: bool) -> bool:
         """Can the TABLE half of a run's press move? Either stack may hold it: the event stack
@@ -9235,8 +9581,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                     self._sync_subpop_window()
                 # A Re-measure says what it was: one with the estimator unchanged moves no
                 # fingerprint, and the diff alone named it a re-run that lost the curation.
+                # A Reconcile does too: the diff named it after whichever rows differed.
                 self._history.checkpoint(
-                    key, label="Re-measure depths" if key == remeasured else None)
+                    key, label="Reconcile detector results" if key == self._reconcile_landing
+                    else "Re-measure depths" if key == remeasured else None)
                 # ...and whether the table EXISTS, which that stack cannot hold: a first run
                 # has no previous events to return to, so its step is the table appearing.
                 # A re-run leaves ``present`` true and pushes nothing here.
@@ -9384,12 +9732,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         the other table waits behind that step as it always did. The label is now reached
         over a table that holds nothing of its own, such as one that came with the project
         or one no detector run made (an imported study table, the Manual table, a reconciled
-        one)."""
+        one).
+
+        The greyed Redo row answers for redo steps: it names another table only when that
+        table holds some, and never a ceiling, which takes undo steps."""
         key = self._undo_key()
-        siblings = dict(self._history.siblings_with_history(key))
         settings = self._settings_history
-        for module_id, n in self._form_siblings(key).items():
-            siblings[module_id] = siblings.get(module_id, 0) + n
         # WHOSE HISTORY THE CEILING TOOK, said in the right name. Summed over every scope
         # `_settings_on_screen` accepts, the sentence blamed "this recording" for the four
         # scopes that belong to no recording at all -- the project's saved figures, your
@@ -9425,6 +9773,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             # committed, instead of staying dead while it waits.
             waiting = verb == "Undo" and target is None and self._form_pause.isActive()
             act.setEnabled(target is not None or waiting)
+            # A greyed row gives the reasons of its OWN stacks: the other tables' steps that this
+            # verb could take, and, for Undo alone, the ceilings (they take undo steps).
+            undo_row = verb == "Undo"
+            siblings = dict(self._history.siblings_with_history(key, redo=not undo_row))
+            for module_id, n in self._form_siblings(key, redo=not undo_row).items():
+                siblings[module_id] = siblings.get(module_id, 0) + n
             if target is not None and label:
                 # A CEILING'S LOSS IS SAID EVEN WHEN THERE IS SOMETHING TO PRESS. The two
                 # branches below say it where nothing is left, which was every time a ceiling
@@ -9446,9 +9800,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                     for mid, n in sorted(siblings.items()))
                 act.setText(
                     f"{verb} — nothing on this table; {where} on this channel")
-            elif self._history.evicted(key) or self._history.depth_dropped(key):
+            elif undo_row and (self._history.evicted(key) or self._history.depth_dropped(key)):
                 act.setText(f"{verb} — {self._dropped_note(key, undo=True, always=True)}")
-            elif settings_dropped or elsewhere:
+            elif undo_row and (settings_dropped or elsewhere):
                 # The same statement for the settings at the one ceiling they have: they HAD
                 # history and the app threw it away. Named for whose they are -- a recording's,
                 # or one of the four that are nobody's recording.
@@ -9522,9 +9876,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             return ""
         return "this table's oldest history was dropped at " + " and ".join(lost)
 
-    def _form_siblings(self, key) -> dict[str, int]:
+    def _form_siblings(self, key, *, redo: bool = False) -> dict[str, int]:
         """``{module_id: n}`` — the other tables of this recording and channel whose SETTINGS
-        hold undo steps, for the detector-switch wording of :meth:`_sync_undo_actions`.
+        hold undo steps (redo steps with ``redo``), for the detector-switch wording of
+        :meth:`_sync_undo_actions`.
 
         Their forms and their own existence both count: since 2026-12-17 the run that made a
         table is a step of that table's (``("detection_table", …)``), and it is one table
@@ -9541,7 +9896,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             if (scope[0] not in ("form", "detection_table") or scope[1] != doc_id
                     or scope[2] != channel or scope[3] in (None, module_id)):
                 continue
-            depth = settings.undo_depth(scope)
+            depth = settings.redo_depth(scope) if redo else settings.undo_depth(scope)
             if depth:
                 out[scope[3]] = out.get(scope[3], 0) + depth
         return out
@@ -9590,6 +9945,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         without the curation that had been undone before a first run was — and in neither
         case can that curation be undone or redone any more."""
         self._forgot_with_table = 0
+        self._levels_dropped_by_step = 0
+        self._levels_gone_by_step = 0
         said = self._take_step_itself(target, verb)
         gone = self._forgot_with_table
         self._forgot_with_table = 0
@@ -9597,6 +9954,16 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             said += (f" The {gone} step{'s' if gone != 1 else ''} taken on that table went "
                      f"with it; the table comes back, "
                      f"{'those steps do' if gone != 1 else 'that step does'} not.")
+        if said and self._levels_dropped_by_step:
+            first = self._analysis_panel.level_fit_first_step(
+                self._analysis_panel.current_detection())
+            said += (f" Sub-state levels dropped for {self._levels_dropped_by_step} event(s) "
+                     "whose span changed — "
+                     + (f"{first}, then fit the levels." if first else
+                        "re-run Analysis ▸ Fit sub-state levels (CUSUM)… to measure them."))
+        if said and self._levels_gone_by_step:
+            said += (f" The sub-state levels of {self._levels_gone_by_step} event(s) no longer "
+                     "in the table went with them.")
         return said
 
     def _take_step_itself(self, target: str | tuple, verb: str) -> str:
@@ -9787,7 +10154,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if not self._session.has_document(doc_id):
             return None
         return _CalibrationState(self._session.calibration(doc_id, ch),
-                                 self._sidecar_moves.get(scope))
+                                 self._sidecar_moves.get(scope),
+                                 self._session.unit_labels(doc_id, ch))
 
     def _write_calibration(self, scope: tuple, state: _CalibrationState) -> None:
         """Into the session alone (``write_sidecar=False``). The file is put back by
@@ -9796,7 +10164,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         lost notes (see :class:`_CalibrationState`). The state written becomes the scope's,
         its sidecar move included, so the next undo or redo here reads the right one."""
         _kind, doc_id, ch = scope
-        self._session.set_calibration(doc_id, ch, state.calibration, write_sidecar=False)
+        self._session.set_calibration(doc_id, ch, state.calibration, write_sidecar=False,
+                                      unit_labels=state.unit_labels)
         self._sidecar_moves[scope] = state.sidecar
 
     @staticmethod
@@ -10058,7 +10427,16 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
                 # it would fall to: the choice is recorded BEFORE the install, because
                 # ``resultsChanged`` is what re-reads it.
                 self._analysis_panel.apply_chosen_table(*key)
-                self._session.add_result(state.table)
+                # ...and its level fit, before the install: the refresh that sets off finds both.
+                self._put_back_level_fit(state.table)
+                # ...and while the form without a table still has a change to undo (one made
+                # while this table was away), this is no first table: that draft stays filed.
+                self._analysis_panel.table_put_back = self._settings_history.can_undo(
+                    ("form", key[0], key[1], None))
+                try:
+                    self._session.add_result(state.table)
+                finally:
+                    self._analysis_panel.table_put_back = False
         elif live is not None:
             self._session.results.drop(*key)
             gone = self._history.forget(key)
@@ -10089,6 +10467,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         One method, called by the command AND by the redo of it, so the two can never come to
         disagree about what a discard means.
         """
+        self._set_aside_level_fit(key)      # before the sync below retires it
         self._analysis_panel.forget_table(*key)
         self._sync_export_action()
         self._refresh_surface_windows()
@@ -10132,10 +10511,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if hand:
             spoken = hand[0] if len(hand) == 1 else ", ".join(hand[:-1]) + " and " + hand[-1]
             held = f"\n\nIt holds work you did by hand: {spoken}."
+        leaving, them = (("1 event leaves", "it") if events == 1
+                         else (f"{events} events leave", "them"))
         return (
             f"Discard the {name} table on this channel?\n\n"
-            f"Its {events} event{'s' if events != 1 else ''} leave the project, and so do "
-            f"the plots, figures and exports that read them."
+            f"Its {leaving} the project, and so do the plots, figures and exports that read "
+            f"{them}."
             f"{held}\n\nEdit \u25b8 Undo puts the table back, with the curation it "
             f"carries. What the undo cannot bring back is this table's own undo history: "
             f"the steps you took inside it go with it."
@@ -10554,10 +10935,11 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         journal[:] = out[::-1]
 
     def _on_form_leaving(self, key) -> None:
-        """``formLeaving``: a table's form is about to leave the screen. Its pending edit
-        becomes a step NOW, while the form still holds it — after the switch the form shows
-        another table, and a Nyquist clamp on arrival must not join the outgoing edit (design
-        §3.9's order: commit the outgoing form, switch, adopt the incoming one)."""
+        """``formLeaving``: a table's form is about to leave the screen, or a landing is about
+        to re-seed it over a change made while the run worked. Its pending edit becomes a step
+        NOW, while the form still holds it — after a switch the form shows another table, and
+        a Nyquist clamp on arrival must not join the outgoing edit (design §3.9's order:
+        commit the outgoing form, switch, adopt the incoming one)."""
         self._end_form_pause()
         if key is not None:
             self._settings_history.checkpoint(("form", *key))
@@ -10568,11 +10950,13 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         step: what the app wrote is no edit of the user's, and left unadopted it would be
         recorded as one by the next checkpoint (design §3.9).
 
-        A RUN LANDING withdraws the Redo it has made empty (S10-LIFE1). Ctrl+Z pressed while
-        the run was in flight took the form back; the landing re-seeds it with the settings
-        the run was launched with, which is where that step's Redo led, so the menu would
-        offer a named Redo that writes nothing — the item `_form_edit_waits` withholds. An
-        event undo or redo installs a run too, but its press keeps the form's branch."""
+        A RUN LANDING withdraws the Redo it has made empty (S10-LIFE1). A table made with the
+        settings an undone step led to (a batch launched from another recording, landing on a
+        form that holds no un-run edit) re-seeds the form with them, so the menu would offer a
+        named Redo that writes nothing — the item `_form_edit_waits` withholds. (A change
+        made while the run was in flight, an Undo among them, keeps the form instead,
+        `AnalysisPanel._typed_while_running`.) An event undo or redo installs a run too, but
+        its press keeps the form's branch."""
         self._push_noise_chain()        # the form on screen is the Noise page's chain
         scope = self._form_scope()
         if scope is None:
@@ -10601,14 +10985,20 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
 
         A table born on screen also leaves an :data:`_UNDO_BREAK` behind the form steps
         before it: its first run is no undo step, so nothing else would stop the NEXT run's
-        press from taking those steps too (:meth:`_break_behind_form_steps`)."""
+        press from taking those steps too (:meth:`_break_behind_form_steps`).
+
+        A table an Undo or a Redo puts back is NO birth: the steps standing under no table were
+        made after its run, on the form there is without it, and they stay there. Handed to the
+        table, the next Undo of the run took the table away and left them under a table that
+        was gone, where no press could reach them."""
         self._push_noise_chain()        # another table's form is the Noise page's chain now
         if new is None:
             self._sync_undo_actions()
             return
         scope = ("form", *new)
         # A re-run of a table that existed is announced too, and is no birth (S10-FORM2).
-        born = self._session.announcing == tuple(new) and self._session.announcing_new
+        born = (self._session.announcing == tuple(new) and self._session.announcing_new
+                and not self._settings_history.is_applying())
         if (born and old is not None and old[2] is None and new[2] is not None
                 and tuple(old[:2]) == tuple(new[:2])):
             self._hand_over_form_steps(new)
@@ -10646,11 +11036,11 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         behind them would stand between THEM and the run they led to.
 
         WHAT THE BREAK MEANS, since a first run became an undo step on 2026-12-17: "these
-        steps produced this table". ``_note_settings_step`` reads it when the birth step
-        arrives a moment later and folds the three into one run's press, consuming the break
-        -- nothing is left for a later run to reach past, which is what the break was for.
-        Where no birth step is recorded (a table no detector run made) it stays in the journal
-        and goes on being that barrier."""
+        steps produced this table". The birth step that arrives a moment later says that
+        itself and folds them into one run's press (:meth:`_place_birth_with_its_own_form`),
+        spending the break -- nothing is left for a later run to reach past, which is what
+        the break was for. Where no birth step is recorded (a table no detector run made) it
+        stays in the journal and goes on being that barrier."""
         tail = self._settings_scope_of(self._undo_journal[-1]) if self._undo_journal else None
         if tail == ("form", *key):
             self._journal_undo((_UNDO_BREAK, tuple(key)))
@@ -10691,7 +11081,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         same events (each window checks that itself) -- and the panel's selected row and
         trace marker with them, re-selected quietly: the windows emit nothing on such a
         re-feed, so nothing else would put the table back on the event being curated."""
-        from ..analysis.curation_view import same_events
+        from ..analysis.curation_view import same_events_after_edit
         from ..analysis.events import EventSet
 
         def frame():
@@ -10708,7 +11098,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._keep_curation_place = False
         after = frame()
         if (selected is not None and panel.selected_event_id() is None
-                and after is not before and same_events(before, after)):
+                and after is not before and same_events_after_edit(before, after)):
             was = panel.blockSignals(True)
             try:
                 panel.select_event(int(selected))
@@ -10719,8 +11109,12 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
     def _mark_dirty(self) -> None:
         """Flag that the session holds unsaved analysis a project save would persist, and
         repaint the title marker. A no-op during a project restore — those mutations are
-        reconstruction, not user edits, and the restore clears the flag once it settles."""
+        reconstruction, not user edits, and the restore clears the flag once it settles.
+        An edit that is not the restore's own is noted instead, and the finished restore
+        leaves the window unsaved with it."""
         if self._restoring:
+            if not self._restore_installing:
+                self._restore_edited = True
             return
         self._session_revision += 1
         self._dirty = True
@@ -10758,7 +11152,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         (detections, calibration, curation, measurements) is work the user cannot get back by
         reopening a file, and is tracked unconditionally.
         """
-        if self._project_path:
+        if self._project_path and not self._restoring:
+            # A restore opens and closes documents itself; that is not the user's edit.
             self._mark_dirty()
 
     def _mark_clean(self) -> None:
@@ -11071,5 +11466,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             if choice == _CLOSE_DISCARD:
                 self._discard_recovery(self._recovered_candidate)
             # _CLOSE_DISCARD, or a save that wrote a file: fall through and close.
+        elif self._dirty and self._recovered_candidate is None:
+            # Nothing was asked because nothing is left to lose. A copy taken while a recording
+            # was still open would be offered at the next start as the work of a crash.
+            self._discard_recovery(None)
         self._teardown()
         super().closeEvent(event)

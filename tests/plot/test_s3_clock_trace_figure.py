@@ -327,13 +327,9 @@ def test_exported_figure_shades_events_on_the_trace(detected, qtbot, tmp_path, m
     # The shipped source data names the origin every band was placed through.
     assert float(d["x_axis_origin_s"].iloc[0]) == pytest.approx(T0_APO)
     assert float(d["x"].min()) >= T0_APO
-    # ...and MEASUREMENT_SCHEMA's t0_s is either the recording's real instrument origin
-    # or an honest NaN. Written this way ON PURPOSE: the shipped caller
-    # (MainWindow._export_figures) does not yet pass `meta=`, so today this is NaN; the
-    # day it does, this assertion gets STRONGER rather than breaking. It never pins the
-    # unknown.
-    t0_col = float(d["t0_s"].iloc[0])
-    assert np.isnan(t0_col) or t0_col == pytest.approx(T0_APO)
+    # ...and MEASUREMENT_SCHEMA's t0_s is the recording's real instrument origin: the
+    # shipped caller (MainWindow._export_figures) passes `meta=` (S11-37).
+    assert float(d["t0_s"].iloc[0]) == pytest.approx(T0_APO)
 
     # ...and the figure the export built puts every band on that same clock. Rebuilt
     # here from the session's own objects — exactly the call `_export_figures` makes.

@@ -192,7 +192,9 @@ def test_the_interval_lands_and_is_the_one_the_synchronous_fit_would_have_given(
     df = _apo()
     sample = df.loc[df["accepted"].astype(bool), "dwell_s"].to_numpy(dtype=np.float64)
     sample = sample[np.isfinite(sample) & (sample > 0)]
-    ref = stats.fit_dwell_peaked(sample, model=model, t_min=APO_TMIN)
+    # The window's limit is half a sample below the one-sample gate (S11-66).
+    ref = stats.fit_dwell_peaked(sample, model=model,
+                                 t_min=APO_TMIN - 0.5 / APO_PROV["fs"])
     assert {k: (repr(a), repr(b)) for k, (a, b) in fit.ci.items()} == \
            {k: (repr(a), repr(b)) for k, (a, b) in ref.ci.items()}, (fit.ci, ref.ci)
     assert {k: repr(v) for k, v in fit.params.items()} == \

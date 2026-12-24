@@ -27,6 +27,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
+from PySide6 import QtWidgets
 from PySide6.QtTest import QTest
 
 from nanoscope.core.document import TraceDocument
@@ -170,12 +171,17 @@ def test_undo_during_a_run_leaves_no_redo_that_does_nothing(window, tmp_path, qt
         _undo(window)                                   # Ctrl+Z while the run is in flight
         assert det.k_in.value() == pytest.approx(k_in)
     qtbot.wait(60)
-    assert det.k_in.value() == pytest.approx(k_in + 1.0), "setup: the landing re-seeded the form"
+    # An Undo during the run is a change made during it, like typing: the run did not take it,
+    # so it stays on the form (S11-13) and the Redo offered still has something to write.
+    assert det.k_in.value() == pytest.approx(k_in)
+    assert det.detect_button.text() == "Detect ●"
 
     undo_text, redo_text = _menu(window)
     assert undo_text == "Undo Re-run detection"
-    assert not redo_text.startswith("Redo Change k_in"), redo_text
-    assert not window._act_redo.isEnabled()
+    assert redo_text == f"Redo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    _redo(window)
+    assert det.k_in.value() == pytest.approx(k_in + 1.0)
+    assert det.detect_button.text() == "Detect"
 
 
 def test_a_redo_the_landing_did_not_reach_stays_offered(window, tmp_path, qtbot):
@@ -194,6 +200,45 @@ def test_a_redo_the_landing_did_not_reach_stays_offered(window, tmp_path, qtbot)
     assert _menu(window)[1] == f"Redo Change k_in {k_in:g} → {k_in + 1:g}"
     _redo(window)
     assert det.k_in.value() == pytest.approx(k_in + 1.0)
+
+
+def _answer_rerun_all(monkeypatch) -> None:
+    """Answer the batch's "Only missing / Re-run all" box with Re-run all."""
+    def _exec(box):
+        box.chosen = next(b for b in box.buttons() if b.text().replace("&", "") == "Re-run all")
+        return QtWidgets.QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", _exec)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "clickedButton", lambda box: box.chosen)
+
+
+def test_a_batch_from_another_recording_leaves_no_redo_that_does_nothing(
+        window, tmp_path, qtbot, monkeypatch):
+    """B's form is run after the undo, so it holds no un-run edit; a batch launched from A with
+    the undone value then re-runs B's table and re-seeds that form with it."""
+    doc_a = _install(window, tmp_path, "a.dat")
+    _run(window, qtbot)
+    doc_b = _install(window, tmp_path, "b.dat")
+    _run(window, qtbot)
+    det = _det(window)
+    k_in = det.k_in.value()
+    det.k_in.setValue(k_in + 1.0)
+    _commit(window)
+    _undo(window)
+    _run(window, qtbot)                                 # B's form is run
+    assert _menu(window)[1] == f"Redo Change k_in {k_in:g} → {k_in + 1:g}"
+
+    window._on_selection(doc_a, 0)
+    det.k_in.setValue(k_in + 1.0)
+    _commit(window)
+    _answer_rerun_all(monkeypatch)
+    with qtbot.waitSignal(window._batch_controller.finished, timeout=30_000):
+        window._batch_detect()
+        window._on_selection(doc_b, 0)                  # B is on screen when its table lands
+    qtbot.wait(60)
+
+    assert det.k_in.value() == pytest.approx(k_in + 1.0), "setup: the landing re-seeded the form"
+    assert not window._act_redo.isEnabled(), window._act_redo.text()
 
 
 def test_drop_redo_reached_drops_down_to_the_state_reached_and_no_further():

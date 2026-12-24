@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping, NamedTuple, Sequence
 
 import numpy as np
@@ -55,7 +55,9 @@ from .baseline import (
     resolve_param_source,
 )
 from .cancel import check_cancelled
-from .detect import detect_events, detect_polarity, forced_polarity_warning
+from .detect import (
+    detect_events, detect_polarity, follow_measured_direction, forced_polarity_warning,
+)
 from .detect_cusum import (
     DEFAULT_CUSUM_H,
     DEFAULT_CUSUM_K,
@@ -132,6 +134,7 @@ __all__ = [
     "DwellFitInputs",
     "DepthFitInputs",
     "dwell_fit_inputs",
+    "inputs_of_saved_fit",
     "depth_fit_inputs",
     "resolve_t_min",
     "depth_floor_from_provenance",
@@ -1892,8 +1895,21 @@ def _recharacterize_highpass_candidates(
         polarity=(None if requested_polarity is None else int(requested_polarity)),
         param_source=baseline_param_source,
     )
-    base = np.asarray(base_result.baseline, dtype=np.float64)
     current = np.asarray(measurement, dtype=np.float64)
+    # Schmitt historically uses k_in for the direction vote below; CUSUM uses the app-wide
+    # 5-sigma polarity threshold.
+    polarity_k = (
+        float(prov.get("k_in", 5.0))
+        if prov.get("detector") == "schmitt_hysteresis"
+        else 5.0
+    )
+    vote = None
+    if requested_polarity is None:  # as a Detect run without the High-pass does (S11-10)
+        base_result, vote = follow_measured_direction(
+            base_result, current, measurement, fs, k=polarity_k, config=baseline_config,
+            param_source=baseline_param_source,
+        )
+    base = np.asarray(base_result.baseline, dtype=np.float64)
     measurement_noise = float(noise_rms(current - base))
     if not np.isfinite(measurement_noise) or measurement_noise <= 0:
         raise ValueError(
@@ -1904,14 +1920,8 @@ def _recharacterize_highpass_candidates(
     # Resolve the detector direction again on the trace whose amplitudes will be
     # reported. A high-pass step response is biphasic; letting its ringing cast the
     # only polarity vote can point localization at the edge lobes rather than at the
-    # events. Schmitt historically uses k_in for this vote; CUSUM uses the app-wide
-    # 5-sigma polarity threshold.
-    polarity_k = (
-        float(prov.get("k_in", 5.0))
-        if prov.get("detector") == "schmitt_hysteresis"
-        else 5.0
-    )
-    measured_polarity, measurement_polarity_evidence = detect_polarity(
+    # events.
+    measured_polarity, measurement_polarity_evidence = vote or detect_polarity(
         current, base, k=polarity_k
     )
     measurement_polarity = (
@@ -2575,19 +2585,67 @@ NO_TMIN_WARNING = (
 )
 
 
+def _whole_samples(gate_s: float, fs: float) -> int:
+    """The shortest whole-sample dwell a gate of ``gate_s`` seconds lets through.
+
+    The smallest ``k >= 1`` with ``k / fs >= gate_s``, by the comparison the Schmitt trigger
+    itself makes.
+    """
+    k = max(1, int(np.ceil(gate_s * fs)))
+    while k > 1 and (k - 1) / fs >= gate_s:
+        k -= 1
+    while k / fs < gate_s:
+        k += 1
+    return k
+
+
+def _half_a_sample_below(samples: float, fs: float) -> float:
+    """The detection limit of a dwell fit where the detector keeps ``samples`` or more.
+
+    A dwell is a whole number of samples, and one of ``samples`` of them stands for true
+    durations on both sides of that. The continuous laws fitted here are therefore cut half a
+    sample below the gate: cut at the gate itself, the exponential time constant of short events
+    reads half a sample low (S11-66).
+    """
+    return (float(samples) - 0.5) / float(fs)
+
+
+def _half_a_sample_above_longest(limit_s: float, fs: float) -> float:
+    """The upper limit of a dwell fit where Max dwell is ``limit_s`` seconds.
+
+    The counterpart of :func:`_half_a_sample_below`. The detector flags a dwell
+    ``> max_dwell_s``, so the longest one it keeps is the largest ``k`` with
+    ``k / fs <= max_dwell_s``, and that many samples stand for true durations up to half a
+    sample longer. Cut at the longest kept dwell itself, with the lower limit half a sample
+    down, the exponential time constant reads high, far too high when Max dwell is about one
+    time constant.
+    """
+    k = int(np.floor(limit_s * fs))
+    if k / fs > limit_s:
+        k -= 1
+    elif (k + 1) / fs <= limit_s:
+        k += 1
+    return (k + 0.5) / float(fs)
+
+
+#: The ``t_min_source`` values whose limit :func:`_half_a_sample_below` places.
+_HALF_SAMPLE_SOURCES = ("min_dwell_samples/fs", "min_dwell_s", "1/fs", "2*filter_rise_s")
+
+
 def resolve_t_min(
     prov: Mapping[str, Any], *, observed_min: float | None = None
 ) -> tuple[float, str, str | None]:
     """The detection floor for a dwell fit: ``(t_min, source, note)``.
 
-    Resolution order, best evidence first:
+    Resolution order, best evidence first. In 1 to 3 the limit stands half a sample below
+    the shortest whole-sample dwell the detector keeps (:func:`_half_a_sample_below`):
 
-    1. ``min_dwell_samples / fs`` when a detector records its sample gate.
-       Legacy CUSUM records use its documented rounded-sample gate. Schmitt's
-       continuous-duration comparison is never rounded here.
-    2. ``provenance['min_dwell_s']`` -- the gate the detector actually applied.
-       ``source='min_dwell_s'``, no note.
-    3. ``1/fs`` -- a dwell cannot be shorter than one sample. ``source='1/fs'``,
+    1. The sample gate, when a detector records ``min_dwell_samples``.
+       Legacy CUSUM records use its documented rounded-sample gate.
+    2. ``provenance['min_dwell_s']`` -- the gate the detector actually applied, as the
+       number of samples Schmitt's continuous-duration comparison lets through.
+       ``source='min_dwell_s'``, no note. Without ``fs`` it is used as it stands.
+    3. One sample -- a dwell cannot be shorter. ``source='1/fs'``,
        with a note: this is a floor, not *the* floor, and under-corrects if the
        detector really did gate at 50 us.
     4. ``observed_min`` (the caller's shortest observed dwell), if given.
@@ -2608,18 +2666,21 @@ def resolve_t_min(
     if (samples is not None and fs and np.isfinite(float(samples))
             and np.isfinite(float(fs)) and float(fs) > 0
             and float(samples) >= 1 and float(samples).is_integer()):
-        t_min = float(samples) / float(fs)
-        note = (f"Detection floor uses the recorded {int(samples)}-sample gate / fs "
-                f"({t_min:.12g} s), rather than the nominal duration setting.")
+        t_min = _half_a_sample_below(samples, fs)
+        note = (f"Detection floor is half a sample below the recorded {int(samples)}-sample "
+                f"gate ({t_min:.12g} s), rather than the nominal duration setting.")
         return t_min, "min_dwell_samples/fs", note
     if md and float(md) > 0:
+        if fs and np.isfinite(float(md)) and np.isfinite(float(fs)) and float(fs) > 0:
+            kept = _whole_samples(float(md), float(fs))
+            return _half_a_sample_below(kept, fs), "min_dwell_s", None
         return float(md), "min_dwell_s", None
     if fs:
-        t_min = 1.0 / float(fs)
+        t_min = _half_a_sample_below(1, fs)
         return t_min, "1/fs", (
-            f"provenance has no 'min_dwell_s'; falling back to one sample period "
-            f"({t_min:g} s) as the detection limit. If the detector gated on a longer "
-            f"min_dwell_s than this, tau is under-corrected."
+            f"provenance has no 'min_dwell_s'; taking one sample as the shortest dwell and "
+            f"the detection limit half a sample below it ({t_min:g} s). If the detector gated "
+            f"on a longer min_dwell_s than this, tau is under-corrected."
         )
     if observed_min is not None and float(observed_min) > 0:
         t_min = float(observed_min)
@@ -2631,7 +2692,7 @@ def resolve_t_min(
 
 
 def _t_min_from_prov(prov: Mapping[str, Any]) -> float:
-    """The detector's real resolution: the shortest dwell it could report.
+    """The detection limit: half a sample below the shortest dwell the detector could report.
 
     Back-compatible thin wrapper over :func:`resolve_t_min` (same order, same
     raise); prefer ``resolve_t_min`` where the *source* and the note matter.
@@ -2724,7 +2785,12 @@ class DwellFitInputs:
         t_min: The detection floor to condition the likelihood on.
         t_min_source: Where ``t_min`` came from -- ``'min_dwell_s'``, ``'1/fs'``,
             ``'observed_min'``, ``'2*filter_rise_s'`` or ``'explicit'``.
-        t_max: Upper truncation point to MODEL, or None.
+        t_max: Upper truncation point to MODEL, or None. Where ``fs`` is known it stands half
+            a sample above the longest dwell ``max_dwell_s`` keeps.
+        gate_s: The shortest dwell the detector keeps, a whole number of samples, when
+            ``t_min`` stands half a sample below it; else None.
+        ceiling_s: The longest dwell the detector keeps, when ``t_max`` stands half a sample
+            above it; else None.
         n_excluded_filter_limited: Events dropped as filter-limited -- their width
             at half their own peak is within ~2x the filter rise time, so their
             depth is attenuated and their (longer) measured dwell is biased. The
@@ -2743,6 +2809,8 @@ class DwellFitInputs:
     n_excluded_filter_limited: int = 0
     n_input: int = 0
     notes: list[str] = field(default_factory=list)
+    gate_s: float | None = None
+    ceiling_s: float | None = None
 
     def meta(self) -> dict[str, Any]:
         """The provenance block to stamp onto a FitResult's ``meta``."""
@@ -2822,7 +2890,9 @@ def _right_truncation(
     Two ways the long tail goes missing, and they are not the same thing:
 
     * The detector was given ``max_dwell_s`` -- a hard, *known* cut, so it can
-      be modelled: the returned ``t_max`` goes straight into the likelihood.
+      be modelled: the returned ``t_max`` goes straight into the likelihood. Where
+      ``fs`` is known it is half a sample above the longest dwell that setting keeps
+      (:func:`_half_a_sample_above_longest`), else the setting itself.
     * The user curated long events out by hand -- the cut point is not knowable
       (the boundary lies somewhere between the longest kept and the shortest
       rejected event), so this only warns. Modelling it at a guessed t_max would
@@ -2831,6 +2901,9 @@ def _right_truncation(
     notes: list[str] = []
     md = prov.get("max_dwell_s")
     if md is not None and float(md) > 0 and np.isfinite(float(md)):
+        fs = prov.get("fs")
+        if fs and np.isfinite(float(fs)) and float(fs) > 0:
+            return _half_a_sample_above_longest(float(md), float(fs)), notes
         return float(md), notes
 
     if "accepted" not in full.columns or "dwell_s" not in full.columns or kept.size == 0:
@@ -2851,6 +2924,15 @@ def _right_truncation(
             f"the fit can correct for."
         )
     return None, notes
+
+
+def resolve_t_max(prov: Mapping[str, Any], dwell: np.ndarray) -> float | None:
+    """The upper limit **Max dwell** puts on a fit of ``dwell`` (:func:`_right_truncation`), or
+    None where none was set, or where the sample holds longer events and so was not cut."""
+    t_max, _notes = _right_truncation(pd.DataFrame(), prov, dwell)
+    if t_max is not None and dwell.size and float(dwell.max()) > t_max * (1 + 1e-9):
+        return None
+    return t_max
 
 
 def dwell_fit_inputs(
@@ -2907,12 +2989,15 @@ def dwell_fit_inputs(
             raised = 2.0 * float(rise)
             if observed_min is not None:
                 raised = min(raised, observed_min)
+            fs = prov.get("fs")
+            if fs and np.isfinite(float(fs)) and float(fs) > 0:
+                raised = _half_a_sample_below(_whole_samples(raised, float(fs)), fs)
         if raised is not None and raised > t_min_used:
             notes.append(
                 f"{n_excluded} filter-limited event(s) excluded from the fit (dwell within 2x "
                 f"the {float(rise):g} s filter rise time: depth attenuated, dwell biased long). "
                 f"The detection floor for this fit is therefore t_min = {raised:g} s, not "
-                f"min_dwell_s = {t_min_used:g} s."
+                f"the detector's {t_min_used:g} s."
             )
             t_min_used, source = float(raised), "2*filter_rise_s"
         else:
@@ -2927,18 +3012,55 @@ def dwell_fit_inputs(
         # (the caller is fitting the un-curated frame). Nothing was truncated, so
         # modelling a cut that did not happen would be its own lie.
         right_notes.append(
-            f"provenance records max_dwell_s = {t_max:g} s, but this sample contains events "
-            f"up to {float(dwell.max()):g} s, so the right limit was NOT applied to it and is "
-            f"not modelled here."
+            f"provenance records max_dwell_s = {float(prov['max_dwell_s']):g} s, but this "
+            f"sample contains events up to {float(dwell.max()):g} s, so the right limit was NOT "
+            f"applied to it and is not modelled here."
         )
         t_max = None
     notes.extend(right_notes)
 
+    gate_s = ceiling_s = None
+    fs = prov.get("fs")
+    if fs and np.isfinite(float(fs)) and float(fs) > 0:
+        half = 0.5 / float(fs)
+        if source in _HALF_SAMPLE_SOURCES:
+            gate_s = float(t_min_used) + half
+        if t_max is not None:
+            ceiling_s = float(t_max) - half
+
     return DwellFitInputs(
         dwell=dwell, t_min=float(t_min_used), t_min_source=source, t_max=t_max,
         use_filter_limited=bool(use_filter_limited),
-        n_excluded_filter_limited=n_excluded, n_input=n_input, notes=notes,
+        n_excluded_filter_limited=n_excluded, n_input=n_input, notes=notes, gate_s=gate_s,
+        ceiling_s=ceiling_s,
     )
+
+
+def inputs_of_saved_fit(
+    inp: DwellFitInputs, meta: Mapping[str, Any], fs: float | None
+) -> DwellFitInputs:
+    """``inp`` as whatever names or marks the limits of a stored dwell fit should read it.
+
+    A stored fit is shown as it was saved, not fitted again, and a file written by another
+    version may hold limits other than the ones the table gives now. The detection limit and
+    its source are therefore taken from the fit's ``meta``; a limit typed into Fit range is no
+    detector limit, and ``inp`` keeps its own there. ``ceiling_s`` stays only when the fit was
+    made with the same upper limit as ``inp``.
+    """
+    changes: dict[str, Any] = {}
+    lo, source = meta.get("t_min"), meta.get("t_min_source")
+    if lo is not None and np.isfinite(float(lo)) and source and source != "explicit":
+        lo, gate = float(lo), None
+        # "half a sample below" is true only of a limit that stands between two samples
+        if (source in _HALF_SAMPLE_SOURCES and fs and float(fs) > 0
+                and abs((lo * float(fs)) % 1.0 - 0.5) < 1e-6):
+            gate = lo + 0.5 / float(fs)
+        changes.update(t_min=lo, t_min_source=str(source), gate_s=gate)
+    hi = meta.get("t_max")
+    if inp.ceiling_s is not None and (
+            hi is None or not np.isclose(float(hi), inp.t_max, rtol=1e-9, atol=0.0)):
+        changes["ceiling_s"] = None
+    return replace(inp, **changes) if changes else inp
 
 
 def depth_fit_inputs(

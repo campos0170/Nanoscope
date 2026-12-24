@@ -240,13 +240,14 @@ def test_tau_is_printed_in_the_unit_the_axis_is_showing(apo700):
     apo700.set_time_unit("ms")
     apo700.set_fit("exponential")
     line = [ln for ln in apo700.details_text().splitlines() if "τ" in ln][0]
-    assert "τ = 19.81 ms" in line, line
+    # 19.81 ms with the limit at the 20 us gate; half a sample (10 us) below it, 19.82 (S11-66).
+    assert "τ = 19.82 ms" in line, line
 
     with pytest.raises(ValueError, match="unknown time unit"):
         apo700.set_time_unit("s")
     line = [ln for ln in apo700.details_text().splitlines() if "τ" in ln][0]
-    assert "τ = 19.81 ms" in line, line
-    assert apo700.fit_result().params["tau_1"] == pytest.approx(0.01981, rel=3e-4)
+    assert "τ = 19.82 ms" in line, line
+    assert apo700.fit_result().params["tau_1"] == pytest.approx(0.01982, rel=3e-4)
 
 
 def test_the_depth_mixture_names_its_column_and_its_unit(apo700):
@@ -536,7 +537,7 @@ def test_the_degenerate_mixture_warning_reaches_the_details_pane(apo700):
     apo700.set_fit("exponential")
     apo700.set_fit_components(2)
     text = apo700.details_text()
-    assert "τ = 19.81, 19.81 ms" in text, text
+    assert "τ = 19.82, 19.82 ms" in text, text     # 10 us above 19.81: see S11-66
     assert "DEGENERATE MIXTURE" in text, text
 
 

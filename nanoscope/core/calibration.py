@@ -28,6 +28,7 @@ __all__ = [
     "sidecar_path",
     "sidecar_effect",
     "notes_lost_by",
+    "sidecar_unreadable",
     "save_sidecar",
     "sidecar_bytes",
     "restore_sidecar",
@@ -508,7 +509,7 @@ def notes_lost_by(data_path: Path, doc_id: str, calib: CalibrationSet,
         existing = json.loads(path.read_text(), parse_constant=_reject_json_constant)
         on_disk = existing["channels"]
     except (OSError, ValueError, KeyError, TypeError):
-        return ()                      # unreadable or absent: there is nothing to lose here
+        return ()      # no note can be named; an unreadable file is :func:`sidecar_unreadable`'s
     if not isinstance(on_disk, dict):
         return ()
     after = _sidecar_payload(doc_id, calib, channels)
@@ -531,6 +532,33 @@ def notes_lost_by(data_path: Path, doc_id: str, calib: CalibrationSet,
             continue                   # the next open writes this very note back
         lost.append((ch, note))
     return tuple(sorted(lost))
+
+
+def sidecar_unreadable(data_path: Path) -> str | None:
+    """Why ``<datafile>.npcal.json`` is there and an open would ignore all of it, or ``None``
+    (no file, or one :func:`load_sidecar` reads).
+
+    These are the refusals :func:`load_sidecar` makes of a whole file: a JSON slip from a
+    hand edit, a later build's version, no ``channels`` object. Nothing of such a file
+    reaches the session, so :func:`notes_lost_by` has nothing to report of it and a write
+    replaces what it holds unseen, which is why the Calibration panel asks before one.
+    """
+    path = sidecar_path(data_path)
+    if not path.exists():
+        return None
+    try:
+        blob = json.loads(path.read_text(), parse_constant=_reject_json_constant)
+    except (OSError, ValueError) as exc:
+        return str(exc)
+    if not isinstance(blob, dict):
+        return "it does not hold a JSON object"
+    version = blob.get("version")
+    if (not isinstance(version, int) or isinstance(version, bool)
+            or not (SIDECAR_MIN_READ_VERSION <= version <= SIDECAR_VERSION)):
+        return f"unsupported version {version!r}"
+    if not isinstance(blob.get("channels"), dict):
+        return "it has no 'channels' object"
+    return None
 
 
 def save_sidecar(data_path: Path, doc_id: str, calib: CalibrationSet,

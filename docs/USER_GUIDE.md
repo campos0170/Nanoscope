@@ -411,7 +411,7 @@ or press Enter on it to request that tool. An unavailable tool explains its requ
 does not open. Availability is checked again when you act. Tools that cannot open yet are shown
 in grey; hover over one to see what it needs. If a tool you choose cannot open, the Explorer
 returns to Analysis home with that tool selected and a banner saying why. The banner goes away
-when you dismiss it, open a page, or the tool becomes available.
+when you dismiss it, open a page or another tool here, or the tool becomes available.
 
 **Browsing, searching and refreshing availability do not construct analytical pages or run
 calculations.** **Refresh availability** on the home page is different from
@@ -596,7 +596,9 @@ a format problem: the app does not tell you what is inside a file it never manag
 
 **Channels.** For a typical ABF the reader finds a dead channel (all-quiet), a voltage channel, and
 a current channel; the **current channel is selected automatically** on open, so detection and
-measurement point at the right signal from the start.
+measurement point at the right signal from the start. A current channel that never leaves zero by more
+than 8 of its own smallest steps (an unused input, or an idealised trace) is passed over when another
+one does: it is not selected, drawn or batch-detected, and you can still tick it or select it by hand.
 
 **Large files.** Recordings up to ~15 M samples/channel (≈300 s at 50 kHz) open and pan smoothly.
 Above that soft ceiling the app warns and offers to **load a sample range** instead of the whole
@@ -623,11 +625,11 @@ figure came out 5.7× wrong on these recordings. The two are:
 
 | Clock | Zero at | Where you see it |
 |---|---|---|
-| **Instrument clock** | the experimental time the acquisition software wrote into the file | the trace's x-axis and its cursor crosshair — labelled *s (instrument clock — this recording starts at t₀ = …)* — and **t₀** in Inspector ▸ File info |
-| **Recording clock** | the **first sample that was loaded** | the event table's `t_start_s (t₀=0)` column, a hand measurement's `t_start`, and any window a panel takes in seconds |
+| **Instrument clock** | the experimental time the acquisition software wrote into the file | the trace's x-axis, labelled *ms · instrument clock* (hover it for this recording's t₀), its cursor crosshair, and **t₀** in Inspector ▸ File info |
+| **Recording clock** | the **first sample that was loaded** | the event table's **Start time (ms) (t₀=0)** column (`t_start_s`, in seconds, in an export), a hand measurement's start time, and any window you type into a panel |
 
-So on the 30 M–31 M window above, the crosshair reads ≈600 s while an event 2 s into the window
-reads `t_start_s = 2`, not 602. A **segment** cut from that window starts its own clock at 0 as
+So on the 30 M–31 M window above, the crosshair reads ≈600000 ms while an event 2 s into the window
+has a start time of 2000 ms, not 602000. A **segment** cut from that window starts its own clock at 0 as
 well, and names its parent time in its label — *samples 300,000–340,000 · t₀=606.1s*. Every control
 that shows or takes a time says which clock it is in; when in doubt, read the label rather than
 assuming, and hand a selection between surfaces by dragging it on the trace rather than by typing
@@ -648,6 +650,7 @@ What turns up there:
 | **A CSV or HDF5 whose loaded timestamps are invalid or change interval** | Every loaded timestamp is checked, including chunk boundaries. An invalid or nonuniform clock leaves the sample rate **unknown**, uses a sample-index axis, and disables seconds-based analysis. Clean selected windows remain usable when their own clock is valid. The quick opening probe is preliminary; it cannot establish that the middle of a file is sound. |
 | **A channel that exists and was refused** | The dataset's name and the reason, so a missing channel is never indistinguishable from a file that never had one. |
 | **A non-UTF-8 text file** | Which encoding was fallen back to and why — Latin-1, or UTF-16, which is what Excel's "Unicode Text" and LabVIEW write by default. A clean fallback is a **Note**; it becomes an **Issue** only when the decode was lossy, i.e. characters in your file did not survive. Either way the interval and span checks above still run on a UTF-16 file, which they did not always. |
+| **A text file whose header states another sample interval than its time column steps by** (a data-logger export with a header block, say) | Both intervals and both rates, and that *the header's rate was used*. It is said when the two differ by more than 0.1 %. |
 | **A load window that outran the file** | What was asked for, where the file actually ends, and the consequence that matters: *if this window came from a saved project, the recording is not the length it was when that project was saved.* |
 | **An HDF5 `/time` longer or shorter than the signal** | How far past (or short of) the last sample the file's own clock runs, and that the samples that exist are what every duration here is computed from. |
 | **A time base that cannot be in seconds** — an HDF5 `/time` or a CSV time column with an undeclared unit, stepping by 100 or 20,000 per sample, which is what an exporter logging **microseconds or nanoseconds** writes | The step it measured, the rate that would imply (`0.01 Hz` — less than one sample per second), and that the unit is declared nowhere in the file, so it is **not guessed**: the sample rate is left *unknown*, the x-axis is in samples and detection is disabled, rather than every duration and dwell time being wrong by a factor of a million in silence. The interval it measured is kept, so the one missing fact — the unit — can be declared under **File info ▸ Sample rate / time unit…** (below); or re-export the time base in seconds. |
@@ -713,6 +716,10 @@ Reset or Undo it reads **Apply** again.
   rig.** Until it is correct, the current axis is in raw units — detection and dwell are unaffected,
   but absolute blockade depths (pA/nA) and conductance are not physically scaled. Edits apply live
   and re-render the trace without a reload.
+- The **units** are a label. Correcting them changes no number, and the tables measured under this
+  gain and offset take the corrected unit. When the gain or offset changes, an existing table keeps
+  its numbers and the unit they had, and the project remembers that unit. A project saved by an older
+  build does not: such a table then says the unit it was detected with.
 - **Treat this channel as** is the other half of the same correction. The units box says what the
   numbers *mean*; this combo says what the channel *is* — leave it at *"as the file declares"*
   unless the header is wrong or silent. It changes no number and reaches no sample (it is not part
@@ -744,7 +751,8 @@ default* both **ask first, naming the file and the note**, and the status line a
 actually happened to it — including the operating system's own reason when a write fails. Clearing
 **one** channel while another keeps the file alive asks the same question at the smaller scale: the
 file stays, that channel's entry does not, and the note is shown in full before it goes. Changing a
-gain carries the note forward and asks nothing.
+gain carries the note forward and asks nothing. A calibration file that cannot be read (a slip from a
+hand edit, or a file written by a later version) is not replaced without a question either.
 
 **Reset to default resets the numbers and nothing else.** It puts back the gain, offset and units
 the channel **opened with** — the app's default for it, detected as above, before any saved
@@ -828,12 +836,13 @@ checked". Likewise the PSD panel now distinguishes *this channel has no noise in
   table's `event_id` column, not a row number and not the Event inspector's position in its filter —
   selects that event and zooms the trace to it, as a click on its row does, even when it is already
   selected. An ID the table does not have moves nothing; the status bar gives the table's ID range.
-  **View ▸ Go to time…** (Ctrl+Shift+J) takes a time **as the trace's x axis reads it** — the
-  instrument clock on a recording (§2), the cut's own clock on a segment — and the prompt quotes the
-  axis label. Type the number as the axis and the crosshair show it. The event table's `t_start_s`
-  counts from the first loaded sample; where the axis differs from it (a t₀ that is not 0, or a
-  layer shifted for alignment) the prompt gives the number to add to a `t_start_s`, and where they
-  agree it says so. The view pans to centre that time without changing the zoom, and the crosshair
+  **View ▸ Go to time…** (Ctrl+Shift+J) takes a time **as the trace's x axis reads it**, in
+  milliseconds — on the instrument clock on a recording (§2), on the cut's own clock on a segment —
+  and the prompt quotes the axis label. Type the number as the axis and the crosshair show it. The
+  event table's **Start time (ms)** (`t_start_s`, which a CSV export holds in seconds) counts from
+  the first loaded sample; where the axis differs from it (a t₀ that is not 0, or a layer shifted for
+  alignment) the prompt gives the number of milliseconds to add to a Start time, and where they agree
+  it says so. The view pans to centre that time without changing the zoom, and the crosshair
   is put on the nearest sample. At the full-trace zoom there is nothing to pan, and the crosshair
   line marks the time; near either end the view stops at the end of the recording, so the time is in
   view but not centred. The status bar says which happened. On a recording with no sample rate the
@@ -907,13 +916,12 @@ analysis. A persistent **Out of date** indicator belongs to the comparison plot;
 recipe does not make an old plot current.
 
 These are the same authoritative controls, moved into the workspace rather than copied.
-Detection, **Measure ‘Processed signal’**, **Export processed trace** and saved projects read the
-same classical chain. Its scope line reads *Used by Schmitt/CUSUM detection, Measure ‘Processed
-signal’, Export processed trace and the Noise page's Processed signal — not by the ML detector
-(ML tab ▸ Model preprocessing).* The **Noise spectrum** page reads the chain only when its
-**Signal** is *Processed (Preprocess chain)*, and leaves Normalize out (§11).
-**ML preprocessing…** opens the model's separate preprocessing in **ML**; the
-classical filters do not process ML model input. The shared event reference still applies to
+Detection, **Export processed trace** and saved projects read the same classical chain. Its scope
+line reads *Used by Schmitt/CUSUM detection, Export processed trace and the Noise page's Processed
+signal — not by the ML detector (ML tab ▸ Model preprocessing).* The **Noise spectrum** page reads
+the chain only when its **Signal** is *Processed (Preprocess chain)*, and leaves Normalize out
+(§11). **ML preprocessing…** opens the model's separate preprocessing in **ML**; the classical
+filters do not process ML model input. The shared event reference still applies to
 ML event characterization, so “separate ML preprocessing” does not mean every reference setting
 is ignored by ML.
 
@@ -946,27 +954,27 @@ it; hover the axis for the full label). The legend sits above each plot, never o
 **Window estimate versus exact.** The window is padded on each side by the chain's longest settling
 or window length, so for the local stages — notch, median, high-pass, running mean,
 Savitzky-Golay and the low-pass — the preview is the same samples as the whole recording,
-conditioned and sliced: the status line reads *Exact for these stages · window 2.00 s, padded
-±1.47 s*. **Baseline drift** and **Normalize** use statistics of the whole recording, so on a
+conditioned and sliced: the status line reads *Exact for these stages · window 2000.00 ms, padded
+±1470.00 ms*. **Baseline drift** and **Normalize** use statistics of the whole recording, so on a
 window they are only an estimate: the status line says *Window estimate — Baseline drift/Normalize
 use whole-recording statistics* and the legend says *processed — window estimate*. The padding is
-capped at 40 s a side, so a very slow high-pass or notch can be an estimate too, and then the
-status line names it (*Window estimate — High-pass settles over 400 s, longer than the ±40 s
-padding*). A view wider than the preview limit is previewed at its centre, and the status line
-says so next (*centre 40.0 s of the 250.1 s view*). **Compute exact** conditions the whole
-recording (seconds on a long file, in the background) and shows its exact samples (*Whole
-recording (exact)*); it runs only when you press it, and an edit of the chain cancels it. While
-it runs the button reads **Computing…** and the status line starts with *Computing exact (whole
-recording)…*; if it fails it starts with *Exact pass failed: …* and the button offers **Retry
-exact** (for that chain only). Right after an edit, until the new preview arrives, the status line
-starts with *Updating…* and already gives the verdict of the chain you now have, and the legend
-calls the curve still on screen *processed — previous chain*. The status line keeps three fixed
-lines, what is happening first, so the plot never moves; hover it for the whole sentence. The
-Phase, Group delay and short Step views are computed at once, so they never wait for an exact
-pass; only the step of a very slow stage does, and its note says so.
+capped at 2,000,000 samples a side (40 s at 50 kHz, 8 s at 250 kHz), so a very slow high-pass or
+notch can be an estimate too, and then the status line names it (*Window estimate — High-pass settles over 400000 ms, longer than the
+±40000 ms padding*). A view wider than the preview limit is previewed at its centre, and the status
+line says so next (*centre 40000.0 ms of the 250100.0 ms view (preview limit)*). **Compute exact**
+conditions the whole recording (seconds on a long file, in the background) and shows its exact
+samples (*Whole recording (exact)*); it runs only when you press it, and an edit of the chain
+cancels it. While it runs the button reads **Computing…** and the status line starts with
+*Computing exact (whole recording)…*; if it fails it starts with *Exact pass failed: …* and the
+button offers **Retry exact** (for that chain only). Right after an edit, until the new preview
+arrives, the status line starts with *Updating…* and already gives the verdict of the chain you now
+have, and the legend calls the curve still on screen *processed — previous chain*. The status line
+keeps three fixed lines, what is happening first, so the plot never moves; hover it for the whole
+sentence. The Phase, Group delay and short Step views are computed at once, so they never wait for
+an exact pass; only the step of a very slow stage does, and its note says so.
 
 **Spectrum** shows Welch spectra of the same window before (grey) and after (blue) the chain on a
-log-log plot, with the frequency resolution above it (*Δf 6.10 Hz (nperseg 8,192) on a 2.00 s
+log-log plot, with the frequency resolution above it (*Δf 6.10 Hz (nperseg 8,192) on a 2000.00 ms
 window*); resolving mains lines needs Δf ≤ 1 Hz, which takes about a 10 s window at 50 kHz. With
 Normalize on, the *after* curve leaves Normalize out (it only rescales) so both curves share one
 unit. Below the plot, a list names the narrow lines in the raw spectrum — at least 10 dB above a
@@ -1085,12 +1093,15 @@ Table selector or the other detector on the form, come back, and the form is as 
 settings you have not run included, with the ⚠ button saying how it differs from the table;
 switching used to re-seed the form from the stored run and throw those edits away. A table you have
 not edited is seeded from its stored run, as before. A run you start from the form — **Detect**,
-**Run ML** or **Re-measure depths** — settles its edits, since the table then is what the form
-says; the stale line's **Re-run** and a batch run replay a stored run instead, and, like an Undo of
-a curation step, leave the edits where they are. A recording's first table keeps them too, unless a
-run made it from them. Settings you changed before it and did not run stay on the form, marked
-edited, over the table a batch run or a hand-made event gave the recording. They are that table's
-first steps in Edit ▸ Undo (§9b), and the next Detect takes them with it. Closing a recording drops its edits; the rest are saved with the project (§11a).
+**Run ML** or **Re-measure depths** — settles its edits, since the table then is what the form says.
+A setting you change, undo or redo while **Detect**, **Run ML**, **Re-measure depths**, **Batch
+detect** or the stale line's **Re-run** is still working was not part of that run: it stays on the
+form when the run lands. The stale line's **Re-run** and a batch run replay a stored run instead,
+and, like an Undo of a curation step, leave the edits where they are. A recording's first table
+keeps them too, unless a run made it from them. Settings you changed before it and did not run stay
+on the form, marked edited, over the table a batch run or a hand-made event gave the recording. They
+are that table's first steps in Edit ▸ Undo (§9b), and the next Detect takes them with it. Closing a
+recording drops its edits; the rest are saved with the project (§11a).
 
 The Inspector's **Preprocess** card provides a compact summary and opens the workspace at
 **Filters & drift**, **Event reference**, or **Background comparison**. The expanded workspace
@@ -1119,7 +1130,7 @@ Notes:
   rows reproducible, labels them candidate-only, and tells you to re-run; it does not silently
   reinterpret them as measurements from the new branch.
 - A narrow low-frequency notch can require a very long end-settling pad. The Notch response note
-  reports the exact seconds and samples per side before you run. NanoScope refuses a pad above its
+  reports the pad in milliseconds and in samples per side before you run. NanoScope refuses a pad above its
   2,000,000-sample safety limit rather than attempting a surprise allocation; remove or raise the
   lowest-frequency notch line, or reduce Q.
 - Rise-time measurement is likewise refused above a 2,000,000-sample impulse probe. This protects
@@ -1224,7 +1235,7 @@ stored result records not only which windows measured it but **whether anyone ev
 recording.** A recording too short for the windows you asked for does *not* change it — the source
 is still whoever chose the windows, and the never-measured advisory still fires when nobody did —
 but a second line appears in amber underneath: *The detection on screen actually ran at rough
-0.08 s / base 0.016 s, not the 0.5 s / 0.1 s above — CLAMPED to this recording's length…* (the
+80 ms / base 16 ms, not the 500 ms / 100 ms above — CLAMPED to this recording's length…* (the
 short-segment case below; the clamp is recorded beside the source, as `baseline_fallback`, never in
 place of it). A project written by an older build can still carry that build's stamp for a clamped
 run, which reads *restored from an older analysis whose estimator fell back on this trace (legacy
@@ -1247,7 +1258,7 @@ sitting greyed and unexplained.
 they came from, and the *ACCEPTED OVER* mark — in every mode, and never an open-pore reference you
 supplied. Under such a reference (**Known open-pore current** or **Selected open-pore intervals**;
 see [Recording-specific open-pore references](OPEN_PORE_REFERENCE.md)) the estimator measures
-nothing, so **Estimate window settings** and **Use proposed windows** step aside and a caption beside **Reset automatic windows** quotes the windows it would reset: *Automatic estimator (not in use): 0.5 s / 0.1 s*.
+nothing, so **Estimate window settings** and **Use proposed windows** step aside and a caption beside **Reset automatic windows** quotes the windows it would reset: *Automatic estimator (not in use): 500 ms / 100 ms*.
 Pressing it there does not mark the table on screen stale, because those windows did not measure
 its depths. **Use automatic reference**, beside the mode combo, is the other reset: it puts the recording
 back on **Automatic (existing estimator)** — the chosen mode, the open-pore current, the intervals
@@ -1405,10 +1416,16 @@ the `k_out` crossings; σ is the **MAD** noise estimate. **CUSUM** accumulates o
 sample by sample and reports an estimated changepoint when that evidence crosses `h`. Both operate
 over the whole current channel and return the same event-table schema.
 
-Polarity (blockade vs enhancement) is **measured from the data**, not assumed. In an Auto run with
-high-pass enabled, the no-high-pass characterization branch owns the physical polarity decision. If
-the high-pass branch votes for the opposite direction because its step response rings, NanoScope
-discards that first candidate pass and repeats localization once with the physical direction.
+Polarity (blockade vs enhancement) is **measured from the data**, not assumed. The baseline needs a
+first guess at the direction, before any event is found; where the detector then measures the other
+direction, the baseline is built once more, as a run with that **Override** builds it. On a recording
+digitised so coarsely that more than half of its samples sit on one value, both can be wrong together:
+where the baseline leaves that value, the run stops and asks. For a pore that is open most of the
+time, enable **Low-pass** on the **Preprocess** tab. For one that is blocked most of the time, set the
+**Override**, and enable **Low-pass** too only if the run then finds no noise to measure. In an Auto run
+with high-pass enabled, the no-high-pass characterization branch owns the physical polarity decision. If
+the high-pass branch votes for the opposite direction because its step response rings, NanoScope discards
+that first candidate pass and repeats localization once with the physical direction.
 
 That `baseline` is the open-pore estimator from **§5a**, so it affects where events *begin and end*,
 not only how deep they are — which is why §5a comes before this section. With high-pass on, the
@@ -1589,7 +1606,8 @@ detection, so you do not have to re-tune thresholds and lose the genuinely short
 - **Merge with next** in the event inspector does the same for one event and its successor.
 
 Merged events are **re-characterized** over the new span, not concatenated, so depth, dwell, ECD and
-SNR are real measurements of the whole passage. A merge is reversed by **Edit ▸ Undo (Ctrl+Z)**,
+SNR are real measurements of the whole passage. A table whose gain, offset or sample rate has changed
+since it was measured therefore takes no merge (§9a). A merge is reversed by **Edit ▸ Undo (Ctrl+Z)**,
 which restores the exact table including your curation — **never** by re-running detection, which
 replaces the whole table and takes every accept/reject with it.
 
@@ -1812,8 +1830,8 @@ When it finishes the window shows, from the top:
    was not reached, the settings in the form already meet it, or the sensitive end of the ladder
    already meets it (Schmitt: the lowest **Start**; CUSUM: the lowest **Threshold (h)** at the
    suggested **Drift (k)**); the recording is shorter than the limit needs (with the rate that
-   could still be there when no false event is seen), or the limit needs more than the minutes
-   measured;
+   could still be there when no false event is seen), the time left out beside deep events leaves
+   fewer minutes counted than the limit needs, or the limit needs more than the minutes measured;
    the **Merge gap** was raised, and, when the larger gap would join 2 % or more of the recording's
    own events, how many; the noise level differs between stretches of the recording; long events
    still split (for Schmitt a low-pass or a larger **Merge gap** would reduce it, for CUSUM a
@@ -1890,12 +1908,13 @@ counts the form as edited, **k_out** stays under **k_in**, and the whole write i
 **Edit ▸ Undo**, *"Undo Use suggested settings"*, which takes every value back at once. It does
 **not** run Detect, change a stored table or move a figure, and it does not touch the Preprocess
 chain. The button is enabled only when something changed. The window then says *"These values are in
-the form now. Nothing was detected: press Detect to run them."* **Copy summary** puts the
-measurement's own plain-text summary on the clipboard: the detector, the two inputs, the noise
-level and the seed, a headline, the settings now and suggested, the false events, the planted-event
-table and the notes, with numbers to three significant digits; a result that is out of date is
-copied under a first line that says so. **Close** closes the window. Nothing is written to your
-recording or its sidecar.
+the form now. Nothing was detected: press Detect to run them."* Once **Detect** has run them and the
+table on screen matches the form, it says *"These values are in the form and the table on screen was
+detected with them."* instead. **Copy summary** puts the measurement's own plain-text summary on the
+clipboard: the detector, the two inputs, the noise level and the seed, a headline, the settings now
+and suggested, the false events, the planted-event table and the notes, with numbers to three
+significant digits; a result that is out of date is copied under a first line that says so.
+**Close** closes the window. Nothing is written to your recording or its sidecar.
 
 **Out of date.** A result is for the settings it was measured with. If the form, the Preprocess
 chain, the baseline settings, the recording or its calibration change while a result is on screen,
@@ -1922,7 +1941,9 @@ window does not open; at **Measure** it is in the status bar and in the window:
 - a **Shortest event to keep** that is not below the form's maximum dwell.
 
 Two of these are asked at **Measure** only: a **Batch detect** already running (the button still
-opens the window) and **Shortest event to keep**.
+opens the window) and **Shortest event to keep**. One more reason shows only while it measures, and a
+box and the window say so: every sample lies within 2 ms of one of the recording's deepest events, so
+no noise is left to count false events on.
 
 The same recording, form and inputs give the same answer.
 
@@ -2207,12 +2228,15 @@ different things:
 
 Drag either circular edge handle to resize the mask, or its shaded body to move it; both update live.
 
-**What an add is refused for**, each with a sentence that names the way forward: no sample rate
+**What an add is refused for**, each with a sentence that says why and, where there is one, names
+the way forward: no sample rate
 declared (an event needs a dwell time; declare one in File info), a channel that is not a current
-channel, a table on another clock or calibration than its recording (*Rebuild the Manual table*, or
-re-run the detector), a span outside the stretch the detector searched (add it to Manual, or re-run
-over the whole recording), a span that overlaps an event the table already has (select that event to
-curate it, so nothing is counted twice), and a Reconciled table.
+channel, a table on another clock or calibration than its recording, or a Manual table whose open-pore
+estimator was changed (*Rebuild the Manual table*, or re-run the detector), a span outside the stretch
+the detector searched (add it to Manual, or re-run over the whole recording), a span that overlaps an
+event the table already has (select that event to curate it, so nothing is counted twice), a new
+Manual table on a recording with no measurable noise (a flat trace, or most of those digitised more
+coarsely than their noise), and a Reconciled table.
 
 **Moving along the recording.** **G** / **Shift+G** (or **Scan ▶** / **Shift+→**) move by 90% of the
 view; the 10% overlap keeps boundary events visible. A horizontal two-finger swipe, or a horizontal
@@ -2255,6 +2279,11 @@ noise level, the calibration, and the sample rate. Change the calibration or dec
 sample rate afterwards and the table is **marked stale, never rescaled**, exactly as a detection is;
 **Rebuild** on the amber line re-measures every Manual event under the live basis and keeps your
 accept / reject decisions.
+
+**Which way a Manual table's events run** is measured on the whole recording when its first events are
+filed; the **Polarity** setting of the Detection form is not used. Two checks are made. Where they
+disagree, the events you marked decide, from the current on both sides of them. The table keeps its
+direction until it is emptied or rebuilt.
 
 **Old measurements.** Earlier versions saved measurements to a separate list. If a project holds
 any, the Manual tab shows them as **Old measurements (N)**: you can still go to one, remove one and
@@ -2379,7 +2408,7 @@ Both the inspector and the gallery offer the same tools for working through a de
 
 | Key | Event inspector | Event gallery |
 |---|---|---|
-| ← / → | Previous / next event of the filter | Native: move the focused tile on the page. After a decision takes the focused tile out of the Show subset, nothing is selected and the first ← / → selects the tile beside it |
+| ← / → | Previous / next event of the filter | Native: move the focused tile on the page. After a decision takes the focused tile out of the Show subset, nothing is selected and the first ← / → selects the tile beside it. When the Event inspector moves on to an event of this page, its tile is selected |
 | A / R / Space | Accept / reject / toggle the event on screen (moves on with Advance) | Same on every selected tile (moves on only for one tile with Advance) |
 | 1–9, custom label keys | Label the event on screen (moves on with Advance) | Label every selected tile (moves on only for one tile with Advance) |
 | T | Show the event in the main trace | — |
@@ -2473,7 +2502,8 @@ were stored.
 
 - **Events ▸ Compare baseline estimators…** measures, on *this* recording, what a re-measure
   would change: old vs new `depth_pA` per event against the y = x line, the ratio distribution, and
-  how many events have a stamped baseline that moves more than 10 pA. On a recording without the
+  how many events have a stamped baseline that moves by more than 10 (in the channel's own unit, so
+  10 pA on a recording in pA). On a recording without the
   pathology this shows ~1.0× everywhere. Opening it changes nothing.
 - **Re-measure depths** (on that line, or from inside that report) rewrites the amplitude columns
   against the configured estimator. It does **not** re-detect: every event span keeps its
@@ -2485,10 +2515,13 @@ were stored.
   **Re-measure depths** refuses such a table, on the status bar: *Nothing was re-measured. Re-run
   first — the calibration changed since this table was detected.* It used to measure under the new
   calibration and keep the table's old calibration stamp, so the depths had moved while the line
-  went on calling them stale. When the offered action cannot run (for example the channel is
-  overridden to voltage), the button is greyed and the line goes on *· Re-run unavailable: …* (on
-  a narrow panel it gives up the verdict first, never the start of the reason); the whole reason
-  is in **Details**.
+  went on calling them stale. **Fit sub-state levels** refuses such a table the same way: *No levels
+  were fitted. Re-run first — the calibration changed since this table was detected.* A merge, an
+  added or copied event and a moved edge are refused too: their rows would be measured at the new
+  gain and stored beside rows at the old one. Accepting and rejecting go on working. When the
+  offered action cannot run (for example the channel is overridden to voltage), the button is greyed
+  and the line goes on *· Re-run unavailable: …* (on a narrow panel it gives up the verdict first,
+  never the start of the reason); the whole reason is in **Details**.
 
 Optional selected amplitudes are not silently reinterpreted under the new baseline: affected
 values become stale and must be reapplied. If an amplitude choice is edited while re-measurement
@@ -2564,8 +2597,7 @@ configurations are not poolable either; carry the configuration with the number,
 
 ---
 
-<!-- The section's old anchor, from when it covered the event table alone: other documents
-     (MANUAL_ZN_WORKFLOW.md) still link to it. -->
+<!-- The section's old anchor, from when it covered the event table alone: other documents (MANUAL_ZN_WORKFLOW.md) still link to it. -->
 <a id="9b-undoing-a-change-to-the-event-table"></a>
 
 ## 9b. Undoing a change
@@ -2597,8 +2629,8 @@ screen (see below). It covers every edit that changes what the next number will 
   detection is a step**, so "I ran Schmitt and changed my mind" is one Ctrl/⌘Z (*"Undo Schmitt
   detection"*) — and it is a run like any other, so if you changed settings and then ran, that one
   press takes the detection AND those settings back together (*"Undo Schmitt detection and 1 setting
-  change"*, as §3.6 above describes for a re-run). **Events ▸ Discard this detection table…**
-  throws a table away on purpose
+  change"*, as *Undoing a run takes back the settings that led to it*, below, describes for a
+  re-run). **Events ▸ Discard this detection table…** throws a table away on purpose
   (*"Undo Discard the Schmitt table"*). Discarding asks first, names what the table holds — its
   event count and the work you did by hand — and says what comes back: the table itself, with its
   curation. What does not come back is that table's own undo history: the steps you took inside it
@@ -2631,7 +2663,9 @@ screen (see below). It covers every edit that changes what the next number will 
   is recorded inside the pause — a curation click, a calibration Apply — so the edit is always the
   older step and Ctrl+Z takes the newer one first. Settings changed before a recording and channel
   have any table belong to the first table they get, wherever that table is made: on screen, or by
-  a batch run or a Detect that lands while you look at another recording.
+  a batch run or a Detect that lands while you look at another recording. If you change a setting
+  while that first run is undone, Redo brings the table back without it, and Undo offers it again
+  once the table is gone.
   - When they produced it (a Detect, or a batch launched from that same form with nothing changed
     since, ML and open-pore reference included), its next run does not take them with it.
   - When they did not, they stay on the form, and its next run does.
@@ -2692,7 +2726,10 @@ rule.
 one Ctrl+Z restores both the previous table and the settings it was made with; the menu says so —
 *"Undo Re-run detection and 2 setting changes"* (*"… and 1 setting change"*). Redo replays the
 settings, then the run. Only the setting changes made on that table **just before** the run join
-it: one separated from the run by other work — a curation click, say — stays a step of its own. A
+it: one separated from the run by other work — a curation click, say — stays a step of its own, and
+one made while the run was working is newer than the run, so Undo takes it back first. A
+table's **first** run is the exception: the settings that made it go with it even when other work,
+such as a calibration, came in between, and that other work is taken back by its own press. A
 **Re-measure depths** takes the settings before it along in the same way (*"Undo Re-measure depths
 and 2 setting changes"*).
 
@@ -2702,8 +2739,8 @@ curation click leaves that click's **Redo** in place, and a curation click leave
 calibration's **Redo** alone. While an edit of a form is still waiting to become a step, that
 form's **Redo** is not offered, because the edit ends it.
 
-**The same Undo from every window.** ⌘Z and ⇧⌘Z run Edit ▸ Undo and Redo from the Signal
-Conditioning window, where the chain is edited, as they do from the Event inspector and the Event
+**The same Undo from every window.** ⌘Z and ⇧⌘Z run Edit ▸ Undo and Redo from the Preprocess
+workspace, where the chain is edited, as they do from the Event inspector and the Event
 gallery; the gallery has a **Redo** button beside its **Undo**, and each says in its tooltip which
 step it would take. A text field, spin box or editable list you have typed in keeps ⌘Z for its own
 typing, in every window. A field you only clicked or tabbed into, a value stepped with a spin box's
@@ -3021,7 +3058,9 @@ Three behaviors help organize the comparison; none establishes scientific compar
   escape model — monotonic linear-time density, with no interior mode), **gamma (peaked)** and **inverse-gaussian (first
   passage)** (densities *with* a mode, for a dwell histogram that peaks away from zero),
   **exponential + gamma (bimodal)**, and **gaussian-mixture**. The four dwell families are all
-  truncated at the detector's `min_dwell_s`; compare BIC only over the same fitted observations and range.
+  truncated half a sample below the shortest dwell the detector keeps and, with **Max dwell** on, half
+  a sample above the longest, because a dwell is a whole number of samples; compare BIC only over the
+  same fitted observations and range.
   A peak in log-spaced-bin counts alone does not rule out an exponential. Choosing a family is a **proposal**: press
   **Apply fit** beside the combo to draw it (the button carries a ● until you do). It used to fit and
   draw the moment you picked, so walking the list merely to read the options ran five maximisations,
@@ -3112,7 +3151,7 @@ tool. Clustering runs on the **first ticked** source.
 
 - **Time unit** — fixed **ms** presentation for declared time columns (`dwell_s`,
   `rise_s`, `fall_s`, `t_start_s`, `t_end_s`). Current inputs/readouts use ms; the data, and every
-  fit computed on it, stay in seconds, so the dwell fit keeps the detector's own `min_dwell_s`.
+  fit computed on it, stay in seconds, so the unit does not move the dwell fit's limits.
   Every parameter the window prints — τ, the mixture's μ, their confidence intervals, the
   truncation notes — is shown in the unit the axis is showing; a parameter that is not a time (a
   gamma's dimensionless shape `k`, a depth in pA) is shown in its own. The **Fit range** boxes are
@@ -4102,15 +4141,15 @@ log-log toggle, the Welch settings and the choice of recording keep them.
 
 - **Raw (calibrated)**, the default: the calibrated trace, with no filter chain. Its curves,
   numbers, exports and saved project content are the same as before this choice existed.
-- **Processed (Preprocess chain)**: the trace after the Detection panel's Preprocess chain (§5)
-  as it is set now, low-pass included. It is the chain detection, **Measure ‘Processed signal’**
-  and **Export processed trace** use, applied the way they apply it: over the whole recording,
-  with the *Start*/*End* window cut out afterwards, so the window holds no filter start-up.
+- **Processed (Preprocess chain)**: the trace after the Detect tab's Preprocess chain (§5)
+  as it is set now, low-pass included. It is the chain detection and **Export processed trace**
+  use, applied the way they apply it: over the whole recording, with the *Start*/*End* window cut
+  out afterwards, so the window holds no filter start-up.
   **Normalize** is the one stage this page leaves out (below). One chain, the form as it stands
   when you update, is applied to the primary and to every **Compare with** recording.
 
 The control's tooltip says the same: *Raw: the calibrated trace.* and *Processed: the trace after
-the Detection panel's Preprocess chain as it is set now, applied to every compared recording.
+the Detect tab's Preprocess chain as it is set now, applied to every compared recording.
 Normalize is left out.*
 
 The choice is a compute setting. Changing it makes the page pending (the **Update plot** tooltip
@@ -4136,7 +4175,7 @@ example *PSD — A.dat (processed: Low-pass Bessel 8 · 2 kHz)*; a chain longer 
 is counted instead (*(processed: 3 stages)*). The ending is kept behind a title you typed: *Pore
 7* is drawn, and exported, as *Pore 7 (processed: Low-pass Bessel 8 · 2 kHz)*. A title you hid
 stays hidden, and the PSD view's picture then carries no marker. **Noise details** opens with
-*Signal: processed — Low-pass Bessel 8 · 2 kHz* and *The Detection panel's Preprocess chain,
+*Signal: processed — Low-pass Bessel 8 · 2 kHz* and *The Detect tab's Preprocess chain,
 applied to every curve.* The FFT, spectrogram and histogram captions carry the same *Signal:
 processed — …* line. **Export data (CSV)…** adds the columns `signal_basis`, `signal_chain` and
 `signal_chain_params`; the last holds the chain's parameters as they were used (Normalize
@@ -4259,7 +4298,8 @@ allocated. The message gives the requested size and asks you to analyse a shorte
 ## 11a. Reopening a project
 
 A project stores **references**, not signal: each recording's path plus the sample range you
-loaded, and everything you cannot cheaply recreate (calibrations, the acquisition-bandwidth and
+loaded, and everything you cannot cheaply recreate (calibrations, with the unit each channel had
+under its earlier gains, the acquisition-bandwidth and
 sample-rate / time-unit declarations made in File info, layer view state and stable recording
 colours, curated event tables, the form settings you changed for a table and have not run yet,
 manual measurements, segments). Reopening it reopens those files from disk. Undo
@@ -4298,6 +4338,15 @@ size, and keeps the final comparison and replacement inside one cross-process lo
 answer approves only the exact revision shown: if a third writer saves while the question is open,
 NanoScope asks again. The same protection catches two first-time saves that choose the same new
 project name.
+
+**While a project reopens, the window waits for it.** Its recordings are read one after another, and
+until the last one is in, NanoScope takes no edits, no saves and no further recordings. The status
+bar says which recording it is reading, with **Cancel** beside it; **Help**, **Open Project…**,
+**Open Recent Project** and **Quit** stay available. If an error stops the work saved for one
+recording from being put back, that recording is left closed, the others still reopen, and the
+banner names it with the reason; everything saved for it stays in the project. If the reopening
+itself fails, the banner says so: what is on screen may then be only part of the project, **Save**
+asks for a new name, and the project file stays as it was.
 
 **If you cancel a restore, it says what it did not load.** Pressing *Cancel* while a project is
 reopening stops the recording in flight *and* the ones still queued behind it — so a restore you
@@ -4379,11 +4428,13 @@ Choose:
 
 If a checkpoint cannot be read by this build (it was damaged, or a newer NanoScope wrote it), the
 launch says so (*N recovery copies could not be read by this build*), with **Show in Finder**. Those
-files are kept; open them with the newer build. Discard at the close question (or before Open/New)
-after a recovery also moves the checkpoints to Discarded for 7 days. If a recording of a recovered
-or reopened project is missing, or is found but cannot be read, the banner says its event tables
-were kept, with their row counts, and that they will be saved with the project; put the file back
-at the same path (or, for a project, beside the project file: §11a) and reopen to see them.
+files are kept; open them with the newer build. Discard at the close question (or before **Open
+Project…**) after a recovery also moves the checkpoints to Discarded for 7 days. So does **Close and
+discard the events** on the last recording, if the analysis was never saved or recovered and no
+figure page was opened. If a recording of a recovered or reopened project is missing, or is found
+but cannot be read, the banner says its event tables were kept, with their row counts, and that they
+will be saved with the project; put the file back at the same path (or, for a project, beside the
+project file: §11a) and reopen to see them.
 
 NanoScope retains two complete generations. If the newest file was interrupted or damaged, the app
 validates it and offers the preceding good generation instead. A successful project save removes
@@ -4553,8 +4604,8 @@ bundle's frozen native geometry.
   downstream: `units`, `cal_gain` and `cal_offset` (the calibration each row was measured under — a
   table may legitimately mix pA and nA rows from different recordings, and these are what tell them
   apart) and `t0_s` (the instrument-clock origin of that row's recording, so `t_start_s + t0_s` is
-  the instant the trace axis showed). For a segment, `t0_s` is the **parent** recording's origin,
-  not the 0 the app rebased the segment's own axis to. `NaN` in any of them means *unknown* — a row
+  the instant the trace axis showed). For a segment, `t0_s` is where the segment starts on the **parent**
+  recording's clock, not the 0 the app rebased the segment's own axis to. `NaN` in any of them means *unknown* — a row
   saved before the column existed, or a recording with no time base — and never 0. An older list,
   restored from a project written before a column existed, is coerced onto the current header on the
   way out rather than exported short.
@@ -4566,8 +4617,14 @@ bundle's frozen native geometry.
   include untouched rows), and **All raw candidates** (including automatic detector rejects).
   A Reconciled export carries its membership/matching provenance too, and unresolved `|` label
   conflicts raise a warning whose default is Cancel.
-- **File ▸ Export ▸ Export sub-state levels…** — the fitted sub-state levels, one row per event level,
-  plus a provenance sidecar naming the CUSUM parameters. Enabled once a level fit has been run.
+- **File ▸ Export ▸ Export sub-state levels…** — the levels found by **Analysis ▸ Fit sub-state
+  levels**, one row per level of each accepted event, plus a provenance sidecar naming the CUSUM
+  parameters. When the selected current channel has a detection, it writes that channel's levels and is
+  greyed until they have been fitted. Selecting a current channel that has no detection leaves the
+  command as it was, so it can still write another channel's levels; the status bar names the recording
+  it wrote. Events rejected after the fit are left out, and the status bar says how many. The export
+  marks its levels stale, on the status bar and in the sidecar, when they or the detection they were
+  fitted on were measured under another gain or offset than the channel has now.
 - **File ▸ Export ▸ Export density figure…** — every open recording's detected events as 2-D KDE contours
   (dwell vs amplitude) with marginal densities: the comparison figure for several molecules or
   several voltages on one pair of axes. Amplitude can be depth in pA or fractional blockade ΔI/I₀,

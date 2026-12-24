@@ -88,6 +88,7 @@ from . import subpop_gmm as SG
 from .cancel import CancelFlag, OperationCancelled, check_cancelled
 from .event_shape import event_ensemble
 from .events import EventSet, analysed_span
+from .scoring import _json_safe
 
 __all__ = [
     "SubpopConfig",
@@ -2032,6 +2033,21 @@ def _waveform_text(rep: SubpopReport) -> list[str]:
 _INDEXED_TABLES = frozenset({"cv_grid", "crosstab"})
 
 
+def _report_stem(path: str | Path) -> Path:
+    """The base name a report's files share: ``path`` without the ending of one of them.
+
+    ONLY the endings the export writes are stripped. A base name may hold dots of its own
+    ("Zn 0.5mM", "run 2026.12.23") and ``Path.with_suffix`` takes the last of them for an
+    extension: it cut such a name there, so that two names alike up to their dot shared
+    every file (``scoring.table_export_path`` is the same rule for the table exports).
+    """
+    p = Path(path)
+    for ending in (".meta.json", ".txt", ".csv"):
+        if p.name.lower().endswith(ending) and len(p.name) > len(ending):
+            return p.with_name(p.name[:-len(ending)])
+    return p
+
+
 def report_paths(path: str | Path, names: Sequence[str] = ()) -> tuple[Path, ...]:
     """Every file :func:`write_report` will write for ``path``, in write order.
 
@@ -2040,11 +2056,9 @@ def report_paths(path: str | Path, names: Sequence[str] = ()) -> tuple[Path, ...
     are always written. Callers that can name the tables should, so the
     confirmation covers what will actually be overwritten.
     """
-    p = Path(path)
-    stem = p.with_suffix("") if p.suffix else p
-    out = [stem.with_suffix(".txt"), stem.with_suffix(".meta.json")]
-    out += [stem.parent / f"{stem.name}_{n}.csv" for n in names]
-    return tuple(out)
+    stem = _report_stem(path)
+    endings = [".txt", ".meta.json", *(f"_{n}.csv" for n in names)]
+    return tuple(stem.with_name(f"{stem.name}{ending}") for ending in endings)
 
 
 def write_report(
@@ -2067,7 +2081,7 @@ def write_report(
 
     Args:
         rep: The report.
-        path: Base path. The suffix is replaced -- this writes several files.
+        path: Base path (:func:`_report_stem`) -- this writes several files.
         notes: Optional sink for the staging layer's identity notes (a symlinked
             target, a case-folding filesystem). Passed straight through.
 
@@ -2075,12 +2089,9 @@ def write_report(
         ``name -> path`` for everything written (``"text"``, ``"meta"``, and one
         entry per table).
     """
-    p = Path(path)
-    stem = p.with_suffix("") if p.suffix else p
-
     written: dict[str, Path] = {}
-    text_path = stem.with_suffix(".txt")
-    meta_path = stem.with_suffix(".meta.json")
+    tables = rep.tables()
+    text_path, meta_path, *table_paths = report_paths(path, tuple(tables))
     meta = dict(rep.meta)
     meta["warnings"] = list(rep.warnings)
     # THE SIDECAR IS THE THIRD PLACE THE CLAIM ESCAPES, after the window header
@@ -2114,15 +2125,13 @@ def write_report(
             "n_pcs": sep.n_pcs,
             "per_subpop": {str(c): list(v) for c, v in sorted(sep.per_subpop.items())},
         }
-    tables = rep.tables()
 
     with staged_write_set(notes=notes) as group:
         group.stage(text_path).write_text(rep.text(), encoding="utf-8")
         group.stage(meta_path).write_text(
-            json.dumps(meta, indent=2, default=str), encoding="utf-8"
+            json.dumps(_json_safe(meta), indent=2, allow_nan=False), encoding="utf-8"
         )
-        for name, table in tables.items():
-            out = stem.parent / f"{stem.name}_{name}.csv"
+        for (name, table), out in zip(tables.items(), table_paths, strict=True):
             # The index is written only where it CARRIES something: the feature name
             # on a loading table, the PC count on the CV grid, the subpopulation on
             # the crosstab. Everywhere else it is a RangeIndex, and an unnamed

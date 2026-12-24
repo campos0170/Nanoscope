@@ -255,7 +255,7 @@ provenance is fixed at creation and reused by every add, mask drag
 |---|---|
 | signal | the raw calibrated channel: no chain keys, so `detection_signal` returns raw (`modules.py:845-878`), which is what the gallery draws |
 | `fs`, `units` | the live rate and channel units |
-| `polarity`, `polarity_source` | `measured_polarity` over the whole channel (`baseline.py:4903`) |
+| `polarity`, `polarity_source` | two votes over the whole channel, `measured_polarity` and `detect.detect_polarity`; where they differ, the marked spans decide (`marked_polarity` in `manual_events.py`) |
 | baseline block | the confirmed Detection-form `BaselineConfig.to_provenance(fs)` and its `baseline_fingerprint` (`baseline.py:1348-1371`), also on the `AnalysisResult` with the live `calibration_fingerprint` |
 | `noise_rms_pA` | `noise_rms(trace − characterisation_baseline)` over the whole recording |
 | `detected_at` | creation timestamp, the lineage token the refusal ledger reads (`main_window.py:7986`) |

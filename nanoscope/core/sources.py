@@ -168,11 +168,10 @@ DETECTION_MODULE_IDS: tuple[str, ...] = (
 #: anchoring the unsuffixed form to it keeps those keys resolving after this change.
 DEFAULT_DETECTION_MODULE_ID: str = "detect.schmitt"
 
-#: Short human name per detector, for a legend entry and a source row. THE one place
-#: this project spells them for a plot; ``gui/main_window_subpop.py`` still keeps a private
-#: copy (``_DETECTOR_DISPLAY_NAMES``) for its report-window sentence, and should import this
-#: instead. Both call the model detector "ML", the word on every button (Keras is the
-#: library the model file is made with, and stays the word for that file).
+#: Short human name per detector, for a legend entry, a source row and the Subpopulations
+#: report. THE one place this project spells them for a plot. The model detector is "ML", the
+#: word on every button (Keras is the library the model file is made with, and stays the word
+#: for that file).
 DETECTOR_NAMES: Mapping[str, str] = MappingProxyType({
     "detect.schmitt": "Schmitt",
     "detect.cusum": "CUSUM",
@@ -446,6 +445,7 @@ def gains_comparable(
     fingerprints: Sequence,
     *,
     alternatives: Sequence[str] = GAIN_SAFE_ALTERNATIVES,
+    measured_earlier: bool = False,
 ) -> tuple[bool, str]:
     """Can absolute currents be compared across these calibrations? ``(ok, why)``.
 
@@ -468,6 +468,10 @@ def gains_comparable(
             with ``frac_depth`` removed: dI/I0 divides by the baseline, so a
             baseline disagreement makes it exactly as incomparable as the depth,
             and recommending it would walk the user off one cliff onto another.
+        measured_earlier: ``fingerprints`` are what the numbers were measured
+            under, and the gain or offset of one of those recordings has been
+            changed since. The sentence then speaks of the measurement, not of
+            what the recordings are set to now.
     """
     if len(fingerprints) < 2:
         return True, ""
@@ -475,14 +479,20 @@ def gains_comparable(
     if len(fps) == 1 and _is_calibrated(next(iter(fps))):
         return True, ""
     if len(fps) > 1:
+        lead = ("These numbers were measured under DIFFERENT current calibrations"
+                if measured_earlier else
+                "These recordings do NOT share a current calibration")
         return False, (
-            "These recordings do NOT share a current calibration, so absolute-current "
+            f"{lead}, so absolute-current "
             "quantities (depth_pA, amplitude, ecd_pA_s, noise magnitude, …) are in "
             "different units here and must not be compared across them."
             + _advice(alternatives)
         )
+    lead = ("The gain these numbers were measured under is uncalibrated"
+            if measured_earlier else
+            "The current gain is UNCALIBRATED for these recordings")
     return False, (
-        "The current gain is UNCALIBRATED for these recordings, so absolute pA is not "
+        f"{lead}, so absolute pA is not "
         "comparable across them (each pore's raw scale is its own)."
         + _advice(alternatives)
     )
@@ -1091,6 +1101,7 @@ def pool_comparability(
     merge_remedy: str = "Merge (or un-merge) them all the same way, then Refresh.",
     reading: str = "before reading this trend",
     alternatives: str = "capture rate, median dwell",
+    gain_measured_earlier: bool = False,
 ) -> PoolVerdict:
     """Judge whether these pooled things were measured comparably. The ONE decision.
 
@@ -1165,6 +1176,8 @@ def pool_comparability(
             own re-gather control to name).
         reading: The phrase completing "…under ONE baseline window … <reading>".
         alternatives: Baseline-free quantities this surface can offer instead.
+        gain_measured_earlier: A gain or offset has been changed since one of these
+            items was measured (see :func:`gains_comparable`).
 
     Returns:
         A :class:`PoolVerdict` whose ``warnings`` is empty iff the pool is comparable.
@@ -1247,7 +1260,8 @@ def pool_comparability(
         alts = [name for name, baseline_free in gain_alternatives.items()
                 if verdict.baselines_agree or baseline_free]
         ok, why = gains_comparable(
-            [p.calibration_fingerprint for p in gain_items], alternatives=alts)
+            [p.calibration_fingerprint for p in gain_items], alternatives=alts,
+            measured_earlier=gain_measured_earlier)
         if not ok:
             # "across recordings" is literal, not ``noun``: this sentence is about
             # the AMPLIFIERS that produced the numbers, and a Plots "source" is one
@@ -1303,6 +1317,7 @@ def source_comparability(
     columns: Sequence[str],
     *,
     frames: Sequence[Any] | None = None,
+    gain_measured_earlier: bool = False,
 ) -> SourceVerdict:
     """May these Plots sources be pooled for these columns? The ONE verdict.
 
@@ -1326,6 +1341,8 @@ def source_comparability(
         sources: The sources actually being drawn (already filtered to the ticked
             ones by the caller).
         columns: The event columns on the axes.
+        gain_measured_earlier: A source carries the gain its table was measured
+            under, and the recording's gain or offset has been changed since.
 
     Returns:
         A :class:`SourceVerdict`. Never refuses and never hides a source: an
@@ -1365,6 +1382,7 @@ def source_comparability(
         merge_remedy="Merge (or un-merge) them all the same way, then re-open Plots.",
         reading="before pooling these",
         alternatives=_PLOTS_ALTERNATIVES,
+        gain_measured_earlier=gain_measured_earlier,
     )
 
     amplitude_warnings = (amplitude_comparability(

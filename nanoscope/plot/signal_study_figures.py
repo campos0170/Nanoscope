@@ -8,6 +8,7 @@ import pandas as pd
 from .incubation_figures import _figure, _save, _pore_caveat
 from ..analysis.study_signal import source_indices
 from ..analysis.cancel import check_cancelled
+from ..analysis.scoring import _json_safe
 from .quantity_axes import time_axis, log_time_axis
 
 COLORS={'spike':'#147D92','plateau':'#CA7627','shallow_long':'#9B9B9B'}
@@ -129,7 +130,7 @@ def recording_figures(a,nulls,folder,*,cancel=None,study_metadata=None):
     for ax in (axes[0,0],axes[0,1],axes[1,0]):
         time_axis(ax, 'bottom', 'original_time_s', clock_basis='recording', label='Original source time (ms)')
     fig.suptitle(f'{tag}: within-recording changes; exposure {a.duration_s * 1000:.5f} ms'); save(fig,'time_dependence',ev)
-    write_staged(folder/f'signal_{tag}_methods.json', Path.write_text, json.dumps(a.provenance,indent=2,default=str))
+    write_staged(folder/f'signal_{tag}_methods.json', Path.write_text, json.dumps(_json_safe(a.provenance),indent=2,allow_nan=False))
     return paths
 
 

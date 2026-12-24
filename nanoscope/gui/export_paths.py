@@ -63,23 +63,33 @@ def existing_of(paths: Iterable[Path]) -> list[Path]:
     return out
 
 
+class _Replaced(list):
+    """The files a save is about to replace, and whether the export writes others beside the
+    name the user chose."""
+
+    writes_others = True
+
+
 def confirm_overwrite(parent: QtWidgets.QWidget | None, title: str,
                       existing: Sequence[Path]) -> bool:
     """Ask before replacing ``existing``. True to proceed.
 
     Names every file, because "3 files will be replaced" is not something a user can
-    check. Module-level (not a method) so a test can substitute it without a live modal.
+    check. It says the export writes more than the chosen name only for a list from
+    :func:`ask_export_path` that marks it so: a caller that chose a folder chose no name.
+    Module-level (not a method) so a test can substitute it without a live modal.
     """
     if not existing:
         return True
     names = "\n".join(f"  {p.name}" for p in existing)
+    others = ("This export writes more than the name you chose. "
+              if getattr(existing, "writes_others", False) else "")
     box = QtWidgets.QMessageBox(parent)
     box.setIcon(QtWidgets.QMessageBox.Warning)
     box.setWindowTitle(title)
     box.setText(f"{len(existing)} existing file(s) will be replaced.")
     box.setInformativeText(
-        f"This export writes more than the name you chose. Already in "
-        f"{existing[0].parent}:\n\n{names}\n\nReplace them?")
+        f"{others}Already in {existing[0].parent}:\n\n{names}\n\nReplace them?")
     replace = box.addButton("Replace", QtWidgets.QMessageBox.DestructiveRole)
     cancel = box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
     # Name the buttons, never index them. ``buttons()`` returns LAYOUT order, not insertion
@@ -126,7 +136,9 @@ def ask_export_path(
         return None
     path = Path(chosen)
     targets = [Path(p) for p in (outputs(path) if outputs is not None else (path,))]
-    if not confirm_overwrite(parent, title, existing_of(targets)):
+    replaced = _Replaced(existing_of(targets))
+    replaced.writes_others = len(set(targets)) > 1
+    if not confirm_overwrite(parent, title, replaced):
         return None
     return path
 

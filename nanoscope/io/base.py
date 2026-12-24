@@ -358,10 +358,16 @@ def undeclared_low_rate_issue(*, source: str, dt: float, hz: float,
             f"converted by a guess. {where}Inspector ▸ File info ▸ Sample rate / time unit….")
 
 
-def declared_time_unit_note(*, source: str, unit: str, hz: float) -> str:
-    """The one sentence for "the column header named its unit, and it was read that way"."""
+def declared_time_unit_note(*, source: str, unit: str, hz: float,
+                            declare: str = "the unit") -> str:
+    """The one sentence for "the column header named its unit, and it was read that way".
+
+    ``declare`` is what the File info dialog lets the reader of this sentence declare: the
+    unit, or the sample rate where the file's header states a rate (no unit can be declared
+    over that one).
+    """
     return (f"{source} declares {unit} in its header and was read as such: {hz:,.6g} Hz. If "
-            f"the header is wrong, declare the unit under Inspector ▸ File info ▸ Sample rate / "
+            f"the header is wrong, declare {declare} under Inspector ▸ File info ▸ Sample rate / "
             f"time unit….")
 
 

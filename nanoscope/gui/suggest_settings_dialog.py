@@ -65,6 +65,9 @@ OUT_OF_DATE_TEXT = ("Out of date — measure again. The form, the Preprocess cha
                     "recording changed after this was measured.")
 TAKEN_TEXT = ("These values are in the form now. Nothing was detected: press Detect to run "
               "them.")
+#: Once a Detect has run them, the table on screen was made with the form as it stands.
+TAKEN_DETECTED_TEXT = ("These values are in the form and the table on screen was detected "
+                       "with them.")
 MEASURING_TEXT = "Measuring…"
 USE_TIP = ("Writes the suggested values into the Detection form, as if you had typed them. "
            "Nothing is detected: press Detect to run them. Edit ▸ Undo takes them back.")
@@ -337,6 +340,9 @@ class SuggestSettingsDialog(QtWidgets.QDialog):
         self._suggestion: SettingsSuggestion | None = None
         self._out_of_date = False
         self._taken = False
+        #: Whether the table on screen was made with the form as it stands (the owner's
+        #: verdict, `set_detected`): what a window whose values were taken says.
+        self._detected = False
         #: A sentence the owner asked the window to say (a refusal, a stop, a failure), until
         #: the next measurement or result replaces it.
         self._say = ""
@@ -560,9 +566,17 @@ class SuggestSettingsDialog(QtWidgets.QDialog):
         if self._state != RESULT:
             return
         self._taken, self._out_of_date = True, False
+        self._detected = False
         self._say = ""
         self.status_label.setText("")
         self._sync()
+
+    def set_detected(self, detected: bool) -> None:
+        """Whether the table on screen was detected with what the form holds (the Detect
+        button's own test): once it was, the taken window no longer says to press Detect."""
+        if bool(detected) != self._detected:
+            self._detected = bool(detected)
+            self._sync()
 
     def mark_current(self) -> None:
         """The form is back to what the result was measured for (an Undo of the values, or an
@@ -756,7 +770,7 @@ class SuggestSettingsDialog(QtWidgets.QDialog):
         if has and self._out_of_date:
             parts.append(OUT_OF_DATE_TEXT)
         elif has and self._taken:
-            parts.append(TAKEN_TEXT)
+            parts.append(TAKEN_DETECTED_TEXT if self._detected else TAKEN_TEXT)
         elif self._mismatch():
             parts.append(self._mismatch())
         self.notice_label.setText("\n".join(parts))

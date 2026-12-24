@@ -229,7 +229,7 @@ def test_fit_dwell_infers_t_min_from_eventset():
     es = EventSet(df, {"min_dwell_s": t_min, "fs": FS, "analyzed_duration_s": 1.0})
 
     res = fit_dwell(es, doc_id="d", channel=0)
-    assert res.params["t_min"] == t_min
+    assert res.params["t_min"] == pytest.approx(t_min - 0.5 / FS)   # half a sample below it
     assert isinstance(res.payload, FitResult)
 
 

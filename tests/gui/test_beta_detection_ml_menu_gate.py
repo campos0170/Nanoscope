@@ -16,6 +16,7 @@ from __future__ import annotations
 
 # --- Qt bootstrap MUST precede any Qt import. --------------------------------------------------
 import os
+import zipfile
 
 import nanoscope  # noqa: F401  -> runs bootstrap.py, fixes the plugin path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -110,7 +111,8 @@ def test_load_ml_model_action_enabled_and_delegates_with_tensorflow(
     assert "TensorFlow" not in window._act_load_ml_model.toolTip()
 
     model = tmp_path / "student.keras"
-    model.write_bytes(b"\x00not-a-real-model")
+    with zipfile.ZipFile(model, "w") as archive:       # a stand-in, but a .keras archive:
+        archive.writestr("config.json", "{}")          # other files are refused when picked
     monkeypatch.setattr(
         QtWidgets.QFileDialog, "getOpenFileName",
         staticmethod(lambda *a, **k: (str(model), "Keras model (*.keras)")))

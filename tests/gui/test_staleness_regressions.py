@@ -1379,8 +1379,11 @@ def test_a_re_detection_that_finds_the_same_events_under_another_floor_is_taken_
     by_refresh = _after_a_re_detection_at_another_floor(qtbot, tmp_path, "refresh")
     assert by_update == by_refresh
     (limit_before, tau_before), (limit_after, tau_after) = by_update["before"], by_update["after"]
-    assert limit_before == "detection limit t_min = 2e-05 s (from min_dwell_s)"
-    assert limit_after == "detection limit t_min = 0.0003 s (from min_dwell_s)"
+    # each limit stands half a sample (at 100 kHz) below its detection's gate (S11-66)
+    assert limit_before == ("detection limit t_min = 1.5e-05 s (from min_dwell_s), half a sample "
+                            "below the shortest dwell kept (2e-05 s)")
+    assert limit_after == ("detection limit t_min = 0.000295 s (from min_dwell_s), half a sample "
+                           "below the shortest dwell kept (0.0003 s)")
     assert tau_after != tau_before, "the fit is still the superseded detection's"
     assert by_update["status"] == "current" and by_update["chip"] == "CURRENT"
 

@@ -227,8 +227,9 @@ tags identify tested development baselines and do not promise a stable file or A
   template or recipe without it leaves the page's choice as it is. Project format unchanged
   (v13); a v13 build from before this choice opens such a project and shows the saved spectrum
   without the *processed* label. After a project is reopened, a Noise figure (raw or processed)
-  takes only the view that was on screen from the file; the other views are computed again by
-  the next Update plot that shows them. The chain runs when Update plot is pressed, with
+  takes only the view that was on screen from the file; the other views, and an FFT with the
+  **flattop** window, are computed again by the next Update plot that shows them. The chain runs
+  when Update plot is pressed, with
   *Applying the Preprocess chain to …* on the status line for long recordings, and is not run
   again by an Update that changes only the view, the display, the time span or the Welch
   settings. The Preprocess scope line now names the Noise page's Processed signal. ML
@@ -252,6 +253,274 @@ tags identify tested development baselines and do not promise a stable file or A
   export with saved project results.
 
 ### Fixed
+
+- **A bug sweep of the whole application (2026-12-23).** Each correction below has a regression test
+  that fails on the code before it (`tests/**/test_s11*`). The ones that can change a number come
+  first; the rest are grouped by where you meet them.
+
+  *Numbers and results that change*
+
+  - A new **Manual** table takes the same up or down direction as a detection run on **auto (measure)**;
+    where the app's two checks of the direction disagree, the events marked first decide, from the current
+    on both sides of them. Long hand-made events (about 15 ms and more) could be stored with a negative
+    depth, ΔI/I₀ and SNR, accepted and with no warning. Where both checks read a recording backwards, as a
+    detection run on **auto (measure)** then does too, they still can. A table already saved that way
+    keeps its values until it is rebuilt.
+  - The **gamma** and **inverse-Gaussian** dwell fits refuse a table that holds events shorter than the
+    detection limit (hand-made ones, for example) or longer than the stated upper limit, as the
+    exponential fit does, instead of returning shifted parameters.
+  - The dwell fits place the detection limit half a sample below the shortest dwell the detector keeps
+    and, with **Max dwell** on, the upper limit half a sample above the longest, because dwell times are
+    whole samples. Without **Max dwell**, a single time constant moves by at most half a sample period:
+    up by half where **Min dwell** is a whole number of samples, where it read low. With **Max dwell**
+    close to the time constant it moves further: in a test with both at 200 µs (50 kHz) the exponential
+    fit went from 177 to 219 µs, where the sample counts give 217 µs. The gamma, inverse-Gaussian and
+    exponential + gamma fits and the model comparison use the same limits. A saved fit keeps its values,
+    and its figure keeps naming the limit it was fitted with, until it is fitted again, which changing
+    the number of bins also does.
+  - With **Max dwell** on and no saved fit, the dwell figure of **Generate Report figures** is fitted with
+    that limit, as **Fits** and **Distributions** are. With **Max dwell** at one time constant it printed
+    0.41 ms for a true 1 ms.
+  - With **Polarity** on **auto (measure)**, the baseline is built again when the detector measures
+    another direction than the first guess, which was seen on recordings whose events mostly last 16 ms or
+    longer. Depths there read a few percent too shallow and now match a run with the direction set by
+    hand. The baseline drawn on the trace follows; over a **Manual**, **ML** or **Reconciled** table it
+    takes that table's direction. Tables already made keep their values until the next detection or
+    **Re-measure depths**.
+  - The fit verdict allows for dwell times being whole samples, so it no longer rejects a correct fit only
+    because many events share one duration. In tables of thousands of events with time constants of about
+    ten samples or fewer it still can.
+  - On the **Noise** page's FFT with the **flattop** window, a tone on one of the lowest points reads its
+    true amplitude and is the tallest point; a point beside it could read more than twice as high. The two
+    lowest points also change on other traces. The other windows are unchanged. A figure saved in a
+    project reopens with the numbers it was saved with; **Update plot** computes it again.
+  - With **Polarity** on **auto (measure)**, a recording digitised so coarsely that more than half of its
+    samples sit on one value could be read upside down, with the open-pore stretches between the
+    blockades listed as events. Where the baseline leaves that value, **Detect** now stops and says that
+    it cannot measure the direction, also on some recordings it read correctly before, such as a pore
+    clogged most of the time. The message names the way on: **Low-pass** on the **Preprocess** tab for a
+    pore that is open most of the time, the **Override** for one that is blocked. Most recordings
+    digitised this coarsely were already refused for having no measurable noise; that message names the
+    Low-pass too, unless **High-pass** is on. The baseline drawn on the trace is that of the trace before
+    preprocessing, so on **auto (measure)** it needs the Override there, unless a **Manual**, **ML** or
+    **Reconciled** table gives the direction. An **ML** run goes on where it can measure the noise, and
+    warns that its direction is in doubt. A new **Manual** table takes the direction there from the event
+    marked or, on most, is refused for having no measurable noise; a blockade could be stored, accepted,
+    with a depth of 0 pA.
+  - After a gain or offset edit, a table takes no merged, added, moved or copied event until you detect
+    again (a **Manual** table: until you rebuild it), and the status bar says so. Such a row was measured
+    at the new gain and stored beside rows at the old one (in a **Manual** table, only a merged or moved
+    one). Accepting and rejecting still work.
+  - **Suggest settings** divides its false-event count by the time it actually counted, leaving out what
+    lies within 2 ms of deep events. On recordings with many events it shows fewer minutes and higher
+    rates, and can suggest stricter settings. When that leaves fewer minutes than the false-event limit
+    needs, a note says how many were counted, how many were left out and how high the rate could still be;
+    when it leaves none, it stops and says so.
+  - **Noise spectrum of the measured region** analyses exactly the measured samples, also after
+    **Update plot** and after a project is saved and reopened.
+  - The **Detector score** no longer counts an event you added by hand and then rejected as one the
+    detector missed.
+  - A channel that holds a few exact levels for more than about ten samples at a time (a voltage
+    staircase, a polarity flip, a noise-free current) is no longer marked dead when a recording is
+    opened, unless the file stores integer counts and the channel stays within 8 of them of zero. A
+    current channel that stays within 8 of its own smallest steps of zero (an unused input; an idealised
+    trace often does too) is not selected, drawn or batch-detected when the recording has another
+    current channel that does not.
+
+  *Sub-state levels*
+
+  - Detecting again with the same detector discards a recording's old levels even when another recording
+    was fitted after it. The trace draws levels only over the table they were fitted on, and not when they
+    were measured at a different gain.
+  - **Export sub-state levels** writes the levels of the selected recording and names it; it wrote the
+    last fitted recording's. Events rejected since the fit are left out and counted. It is greyed when the
+    selected recording has a detection and no level fit; selecting a recording with no detection leaves
+    the command as it was.
+  - Undo and Redo of an edit to the events keep the levels on hand, including those of events the step
+    only renumbers. Events whose span the step changes lose theirs, levels of events it removes go with
+    them, and the status bar gives both counts. Merging, adding or deleting an event still discards all
+    levels.
+  - Undo of **Discard this detection table** brings the table's sub-state levels back with it, and Redo
+    takes both away again.
+  - **Fit sub-state levels** refuses a table left behind by a gain, offset or sample-rate change or
+    measured with an earlier version's baseline method, and a **Manual** table whose open-pore estimator
+    was changed, and says why. It ran without a word and could find too few levels.
+  - Closing a recording with fitted levels while the **Event inspector** is open, or has been, no longer
+    leaves the export commands and **Fit sub-state levels** live with no recording selected.
+
+  *Exports*
+
+  - **Export density figure** keeps every recording when two would have the same legend label, and tells
+    them apart by the whole name, the folder or a number. One of the two was left out without a word.
+  - **Generate Report figures**, **Export density figure**, the **Subpopulations** report, a figure's
+    **Export ▾ ▸ Bundle…** and a saved figure's **Figure…**, **Bundle…** and **Data…** keep a dot in the
+    name you type (*Zn 0.5mM*, a version number, a date). So do the exports of events, training data,
+    sub-state levels, the processed trace, the **Distributions** plot data and the baseline correction,
+    which add `.csv` to a name that does not end in it (training also keeps `.parquet`); any `.meta.json`
+    takes the same name. Two names alike up to the dot went to the same files, or shared one `.meta.json`.
+  - **Export events**, **Export events for training** and **Export sub-state levels** say on the status
+    line when the table was measured under an earlier calibration, and their `.meta.json` files record the
+    gain and offset the values were measured under. Levels in an older project that were fitted after a
+    gain change without a new detection are marked too.
+  - The provenance files beside exported events, training sets, sub-state levels, processed traces and the
+    **Subpopulations** report, a signal study's methods file and an exported curve fit are now valid JSON:
+    an infinite or missing number is written the way a project writes it, not as the bare word `Infinity`.
+  - With hand-made events left out of exports, **Export events for training** counts and writes only the
+    other events and says how many were left out.
+  - **Export event statistics** on a segment writes in `t0_s` where the segment starts on the recording's
+    own clock instead of 0, and **Cancel** in its *Which events?* box no longer says there are no events.
+  - **Export processed trace** gives every row its own time, so a late selection of a long, fast recording
+    can be opened again. **Export current recipe…** in the baseline correction workspace does the same.
+  - The report's trace figure names the clock of its time axis, its source CSV gives `t0_s`, and a
+    recording with no declared unit is labelled *units unknown*, not pA.
+  - The **Noise spectrum** CSV leaves `time_domain_rms` empty when it was not measured, instead of 0.0.
+  - **Export plot data** on **Distributions** names the unit of the recordings drawn, not of ones ticked
+    or unticked since.
+  - **Export selected figures** no longer says it writes more than the name you chose; it lists the files
+    it will replace.
+
+  *Units on screen*
+
+  - The **Events** table headers and the **Distributions** column lists, fits (an applied curve fit
+    included) and range labels name current values in the recording's own unit (nA; if none is declared,
+    *units unknown* or no unit) instead of always pA, also in a reopened figure, where a fit saved by an
+    earlier version said pA, and after the unit is set or corrected in **Calibration** and **Update plot**
+    is pressed. Once its recording is closed or cannot be found, a figure keeps the unit it had when it
+    was last open, also when the project is opened again.
+    The messages after **Re-measure depths** and **Compare baseline estimators** and the comparison report
+    name the recording's unit too.
+  - **Event waveforms** and **Distributions** no longer print pA for a recording that declares no unit;
+    their data exports leave the unit empty, and say nA for an nA recording.
+  - After a gain or offset edit, the **Event inspector**, **Event gallery**, **Event waveforms** (also a
+    saved figure when it is reopened) and the **Summary** tab name an existing table's depths in the unit
+    they were measured in, instead of printing the old numbers with the new unit. A unit you declared or
+    corrected after the detection stays with them, through Undo and Redo, and is saved with the project.
+  - The caution about calibrations on **Distributions** goes by the gain and offset each table was
+    measured under, not by what has been set since.
+  - The **Events** table, hand-made and Reconciled tables included, no longer marks its own bookkeeping
+    columns (Note, Origin, the sample indexes, the consensus columns and the rest) as *units unknown*; nor
+    does a study's review table for its settings and flags.
+
+  *The Detect tab*
+
+  - A **Min dwell** or **Merge gap** you typed that equals the other detector's default is no longer put
+    back to the default when you look at that detector and return.
+  - A setting you change, undo or redo while a detection, **Re-measure depths** or **Batch detect** is
+    running stays on the form when the run lands (**Detect ●** where it differs). Undo takes a change or a
+    redo back first, and then the run with the settings it was started with.
+  - **Ctrl/⌘+D**, **Detect ▸ Run detection** and **Detect ▸ Batch detect** use the number you have just
+    typed, as the button does.
+  - After **Detect** has run the suggested values, the **Suggest settings** window says so instead of
+    telling you to press Detect.
+  - An unfinished `.keras` file, or one that is no Keras archive, is refused when you choose it and named
+    as such on loading.
+  - The warning on a detection made with unmeasured windows gives the way to the button it asks for.
+  - **Tab** runs down the Detect tab from the top.
+
+  *Projects*
+
+  - While a project is still reopening its recordings, NanoScope takes no edits, no saves and no further
+    recordings. A save in that moment could overwrite the project with only the recordings loaded so far,
+    and an edit could be lost on Quit without a question.
+  - The status bar says which recording a project is reopening and offers **Cancel** the whole time.
+  - An unexpected error while a project or a recovery copy reopens no longer leaves the window locked: the
+    banner names what failed, the other recordings still reopen where possible, and the saved work is
+    kept.
+  - **Save Project** after opening **Distributions** clears the unsaved mark. A never-saved window in
+    which no figure page was opened is no longer marked unsaved once it is emptied with *Close and discard
+    the events*, whichever recording was closed last, also when settings had been changed on the form.
+  - Reopening a project that holds no detection table no longer warns that a saved analysis result is not
+    available. The banner about a missing recording no longer adds that a *source … is not open*, and
+    gives the right reason for a segment cut from it.
+  - **Save Project As** over an existing project asks once, without saying the file appeared after you
+    chose the name.
+  - **Open Recent** and **Open Recent Project** keep their entries when NanoScope crashes or is
+    force-quit, and show names with *&* in full.
+
+  *Undo*
+
+  - After **Calibration ▸ Apply** and a first detection, Undo takes back the detection first and leaves
+    the calibration and its file in place. It took back the calibration and left the table.
+  - Undo of a first detection takes back every setting changed for it on that recording, also one changed
+    before a calibration, before work on another recording or before a **Discard**. Such a setting could
+    need a second press, or be left where no Undo reached it.
+  - A setting changed while a first detection was undone can still be undone after you redo and then undo
+    that detection.
+  - The greyed **Redo** row gives its own reason instead of repeating the Undo row's.
+  - Running **Reconcile detector results** again is listed as *Undo Reconcile detector results*.
+  - The question before discarding a table with one event speaks of one event.
+
+  *Opening files and calibration*
+
+  - A CSV or TXT file whose rows end with the delimiter opens with every sample and without an extra empty
+    channel, whether or not its header line ends with it too. Without a header line it lost its first
+    sample before, so a calibration or event table an earlier version saved on such a file is not applied,
+    and a message says so: apply and detect again.
+  - A tab- or semicolon-separated trace with decimal commas is refused with that reason, a CSV from
+    **Export events** is called an event table, and text in a signal column is named with its row.
+  - An **Xviewer** file whose time column steps evenly at another interval than its header states opens at
+    the header's rate, and **Issues** says so when the two differ by more than 0.1 %. It also opens with
+    an empty line in or above its header block, and says under **Issues** when it holds fewer or more rows
+    than it declares. Its **File info** note and the **Sample rate / time unit** dialog no longer
+    contradict each other.
+  - **Apply to N matching…** names each recording whose calibration could not be saved next to its data,
+    skips and names one whose saved note or unreadable calibration file it would replace, and is greyed
+    whenever **Apply** is. **Apply** asks before it replaces a calibration file it cannot read.
+
+  *Event inspector and gallery*
+
+  - Undo and Redo of a mask edit that moved an event's start leave the inspector, the gallery and the
+    Results row on that event, as they already did for its end.
+  - With the gallery on **Unreviewed**, it selects the unreviewed event the inspector moves to, so A, R
+    and Space act on it.
+  - The gallery's ◀ and ▶ tooltips name PgUp and PgDn, not the arrow keys, which do not turn the page, and
+    its **Label** box points to **Events ▸ Event labels…**.
+  - **Tab** and **Shift+Tab** leave the **Events** table instead of stepping through its cells; **j**, **k**
+    and the arrow keys still move inside it.
+
+  *Figures, Noise and Preprocess*
+
+  - Opening **Distributions** on a recording that already has a detection says to choose the data and
+    update the plot, not that there is no data yet.
+  - The banner about a figure that could not be updated goes away when that figure next updates, and a
+    *cannot open yet* message goes away when another tool is opened from **Analysis home**. **Open Figure
+    Library** with nothing saved says how to save a figure.
+  - **Export ▾ ▸ Bundle…** suggests the figure's name instead of an internal code; a titled figure that
+    has lost its table says *Title reset: the figure has no data.*; an older **Distributions** figure says
+    ML instead of Keras, and the **Subpopulations** report and **Curve fit** call tables and quantities by
+    the names on screen.
+  - The exponential + gamma fit no longer tells you to request a bootstrap that nothing in the app can
+    request.
+  - **Curve fit** can apply a fit for a detection that found no upward events; **Apply to figure** failed
+    there.
+  - The **Noise** page, the **Preprocess** workspace and its Notch note write long times in plain figures
+    (12,000 ms, not 1.2e+04 ms), and the note on a truncated step response states the span drawn.
+
+  *Copy as Python*
+
+  - The script runs after a sample rate or time unit was declared in **File info**; it stopped with
+    *expected … Hz*. For a segment it says where the first sample is on the instrument clock instead of
+    calling the segment's own axis the instrument clock.
+
+  *Menus, names and the guide*
+
+  - **View ▸ Go to time** takes milliseconds, the numbers the axis and the crosshair show.
+  - After switching tables with the Table selector or the Detector list, the commands that work on the
+    table (all but **Export sub-state levels**) and the workflow strip's counts follow the one on screen.
+    When that leaves no table on screen, the strip leaves **Detect** unticked, locks **Curate** and the
+    guided first analysis's review step, and says what to do.
+  - **File ▸ Close recording** and the Recordings panel's **Close** are greyed while no recording is
+    selected; with nothing open, the strip's **Preprocess**, the calibration chip and the guided first
+    analysis say to open and select one.
+  - The status line *Running …* goes when the run ends. It, the progress bar, **Cancel** and the refusal
+    messages name the work in plain words (Schmitt, Suggesting settings, …) instead of an internal id.
+  - Messages that named places the app does not have (the Detection panel, the File manager) name the
+    Detect tab, the ML tab and the Recordings panel, and none offers a Measure *Processed signal* choice
+    any more.
+  - The tooltips of **Export sub-state levels** and **Compare baseline estimators** say what the commands
+    do now.
+  - Corrected in the guided first analysis, the open-pore notes, the user guide and the README: times in
+    seconds, old control names, a wrong section number and the project format (v13).
 
 - **Redo gives back the table that Undo took away.** Since a first detection became a step of
   Edit ▸ Undo, taking one back and redoing it could return the wrong table: Detect, reject an

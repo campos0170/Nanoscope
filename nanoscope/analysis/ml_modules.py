@@ -70,7 +70,7 @@ from ..core.types import ChannelKind
 from . import ml_detect
 from .baseline import characterisation_baseline
 from .characterize import characterize
-from .detect import detect_polarity
+from .detect import detect_polarity, follow_measured_direction, leaves_the_commonest_value
 from .events import (
     EventSet,
     clipped_boundary_warning,
@@ -495,21 +495,32 @@ class MLDetect:
         base_result = characterisation_baseline(
             np.asarray(ch.data), fs, config=base_cfg, polarity=None, param_source=base_source,
         )
-        base_full = base_result.baseline
         cur = full[i0:i1]
+        # The door's guess at the direction can be wrong on long events (S11-10): as the
+        # threshold detectors do, judge it by the vote on the analysed span's residual.
+        base_result, vote = follow_measured_direction(
+            base_result, cur, np.asarray(ch.data), fs, k=_POLARITY_K, config=base_cfg,
+            param_source=base_source, span=slice(i0, i1), ask=None,
+        )
+        base_full = base_result.baseline
         base = base_full[i0:i1]
         # The SNR denominator is the same kind of statistic and had the same
         # dependence; the Schmitt path measures it over its whole trace, so this one
         # does too. It is also what a later merge / mask-resize of an ML row reads
         # back out of provenance as its own noise scale.
         noise = float(noise_rms(full - base_full))
-        measured_polarity, evidence = detect_polarity(cur, base, k=_POLARITY_K)
+        measured_polarity, evidence = vote or detect_polarity(cur, base, k=_POLARITY_K)
         polarity = measured_polarity
         polarity_warning = None
         if evidence.get("verdict") == "undetermined":
             polarity_warning = (
                 "polarity is undetermined (no coherent excursions above threshold); "
                 f"proceeding with polarity={polarity:+d}."
+            )
+        elif leaves_the_commonest_value(base_result, cur, slice(i0, i1)):
+            polarity_warning = (
+                f"polarity={polarity:+d} is in doubt: more than half of the samples sit on one "
+                "value, and the baseline leaves that value. Check the depths against the trace."
             )
 
         recording = ctx.meta.path.name

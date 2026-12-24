@@ -45,6 +45,10 @@ from nanoscope.gui.plots_panel import PlotsWindow
 #: A detector window narrower than the range the tests type, on BOTH sides.
 DET_MIN_S = 2.0e-4
 DET_MAX_S = 5.0e-3
+#: The detection limit of a dwell fit on this detection: half a sample below its gate (S11-66).
+LIMIT_S = DET_MIN_S - 0.5 / 50_000.0
+#: ...and its upper limit: half a sample above the longest dwell Max dwell keeps.
+CEILING_S = DET_MAX_S + 0.5 / 50_000.0
 
 
 # ================================================================================================
@@ -110,8 +114,8 @@ def test_fit_range_prints_the_intersection_not_the_typed_pair(qapp, qtbot, fit):
     # line is copied into a methods section beside those numbers.
     assert shown_lo/1000 == pytest.approx(float(result.meta["t_min"]), rel=0, abs=1e-12)
     assert shown_hi/1000 == pytest.approx(float(result.meta["t_max"]), rel=0, abs=1e-12)
-    assert shown_lo == pytest.approx(DET_MIN_S*1000, rel=1e-9)
-    assert shown_hi == pytest.approx(DET_MAX_S*1000, rel=1e-9)
+    assert shown_lo == pytest.approx(LIMIT_S*1000, rel=1e-9)
+    assert shown_hi == pytest.approx(CEILING_S*1000, rel=1e-9)
 
 
 def test_the_pane_never_states_two_truncations_for_one_fit(qapp, qtbot):
@@ -182,7 +186,7 @@ def test_the_detectors_floor_is_still_named_when_it_is_the_one_that_survived(qap
     """The provenance stamp is corrected only where it would be false."""
     w = _window(qtbot, lo="1e-6")
     result = w.fit_result()
-    assert float(result.meta["t_min"]) == pytest.approx(DET_MIN_S, rel=1e-12)
+    assert float(result.meta["t_min"]) == pytest.approx(LIMIT_S, rel=1e-12)
     assert result.meta["t_min_source"] == "min_dwell_s"
 
 
@@ -196,6 +200,6 @@ def test_no_fit_range_leaves_the_provenance_stamp_bitforbit(qapp, qtbot):
     """The untyped case must be exactly what it always was."""
     w = _window(qtbot)
     result = w.fit_result()
-    assert float(result.meta["t_min"]) == pytest.approx(DET_MIN_S, rel=1e-12)
+    assert float(result.meta["t_min"]) == pytest.approx(LIMIT_S, rel=1e-12)
     assert result.meta["t_min_source"] == "min_dwell_s"
     assert "FIT RANGE" not in w.details_text()

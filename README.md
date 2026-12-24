@@ -50,13 +50,13 @@ automatically (see `nanoscope/bootstrap.py`); no manual `QT_*` environment varia
 | **Measure** | Cursor-based manual event measurement and insertion of detector misses, with a selectable amplitude method + rich statistics |
 | **Label** | Review positives and negatives, apply structured `key=value` labels, curate in bulk, and export CSV/Parquet training regions with provenance |
 | **Inspect** | An event browser: step through events, see each waveform, accept/reject to curate |
-| **Explore** | One Analysis Explorer for histograms, scatter, event waveforms, noise, I-V, voltage series, subpopulations, fits, clustering, and PCA; plot points link back to events |
+| **Explore** | One Analysis Explorer for histograms, scatter, event waveforms, noise, I-V, voltage dependence, subpopulations, fits, clustering, and PCA; plot points link back to events |
 | **Export** | Events & measurements to CSV; live plot data to CSV; publication and live figures to PNG/PDF/SVG |
 
 See **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** for a full walkthrough and
 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for the design and module map.
 
-The current private-beta project format v11 preserves the core session and the analytical
+The current private-beta project format v13 preserves the core session and the analytical
 workspace: recording references, calibration/view state, curated detections, measurements, fits,
 labels, colours, plot recipes, PCA/clustering, subpopulation reports, PSD, density, I-V,
 voltage-dependence, and fingerprinted ML-model references. Raw recordings and model bytes remain

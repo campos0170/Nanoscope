@@ -44,6 +44,7 @@ from ..core.types import (
     RecordingMeta,
     SampleRange,
     detect_dead,
+    detect_quiet,
     kind_for_units,
     normalise_units,
 )
@@ -99,6 +100,42 @@ def _finite_or_zero(value) -> float:
     except (TypeError, ValueError):
         return 0.0
     return out if np.isfinite(out) else 0.0
+
+
+def _stored_value(channel, position: int) -> int | None:
+    """Sample ``position`` of ``channel`` as the file stores it, unscaled, where that is one
+    integer; else None."""
+    raw = channel.read_data(position, 1, scaled=False)
+    if isinstance(raw, dict):           # DAQmx: one array for each scaler
+        if len(raw) != 1:
+            return None
+        (raw,) = raw.values()
+    return int(raw[0]) if np.issubdtype(raw.dtype, np.integer) else None
+
+
+def _digitiser_step(channel, loaded: np.ndarray, start: int) -> float | None:
+    """The size of one stored count of ``channel`` in the unit it is read in, or None.
+
+    Known where the file stores integers (a DAQ write of raw data, with or without scaling
+    properties): the step is what one count comes out as once nptdms has scaled it. It is read off
+    the lowest and the highest sample of ``loaded`` (which begins at sample ``start`` of the
+    channel), so it does not matter how late in the recording the values first vary. A
+    converter's own step can be several stored counts (see `detect_dead`). None for a channel
+    stored as floats, whose step the file does not state, and where the loaded samples hold one
+    value.
+    """
+    try:
+        if loaded.size == 0 or _stored_value(channel, start) is None:
+            return None                 # floats: not worth a pass over the samples
+        ends = (start + int(np.argmin(loaded)), start + int(np.argmax(loaded)))
+        low, high = (_stored_value(channel, position) for position in ends)
+        if low == high:
+            return None
+        below, above = (float(channel.read_data(position, 1)[0]) for position in ends)
+        step = abs(above - below) / abs(high - low)
+    except Exception:   # a hint about a channel that has already been read, never a refusal
+        return None
+    return step if np.isfinite(step) and step > 0 else None
 
 
 def _declared_t0(offsets: list[tuple[str, float]], issues: list[str]) -> float:
@@ -523,9 +560,10 @@ class TdmsReader(BaseReader):
         # not, so it is captured on the same terms: nothing the decoder says about the user's
         # file may end its life in a log handler.
         audits: list[DowncastAudit | None] = [None] * n_ch
+        steps: list[float | None] = [None] * n_ch
         with decoder_messages("nptdms") as decoder_said:
             self._read_into(arrays, scan, start, stop, n, total, done, progress, cancel,
-                            audits=audits)
+                            audits=audits, steps=steps)
         audit_issues = [msg for a in audits if a is not None for msg in (a.issue(),) if msg]
         if decoder_said or audit_issues:
             report = ReaderReport(notes=scan.notes, issues=scan.issues)
@@ -537,7 +575,7 @@ class TdmsReader(BaseReader):
 
         channels: list[ChannelInfo] = []
         for i, plan in enumerate(scan.plans):
-            is_dead, reason = detect_dead(arrays[i])
+            is_dead, reason = detect_dead(arrays[i], known_step=steps[i])
             audit = audits[i]
             if (is_dead and reason is not None and reason.startswith("constant 0.0")
                     and audit is not None and audit.dead_reason() is not None):
@@ -549,6 +587,7 @@ class TdmsReader(BaseReader):
             channels.append(ChannelInfo(
                 index=i, name=plan.name, raw_units=plan.raw_units, kind=plan.kind,
                 is_dead=is_dead, dead_reason=reason,
+                is_quiet=not is_dead and detect_quiet(arrays[i], known_step=steps[i]),
             ))
 
         if progress is not None:
@@ -561,7 +600,8 @@ class TdmsReader(BaseReader):
     def _read_into(self, arrays: list[np.ndarray], scan: _Scan, start: int, stop: int, n: int,
                    total: int, done: int, progress: ProgressFn | None,
                    cancel: CancelFn | None,
-                   audits: list[DowncastAudit | None] | None = None) -> None:
+                   audits: list[DowncastAudit | None] | None = None,
+                   steps: list[float | None] | None = None) -> None:
         try:
             tf = TdmsFile.open(str(self.path))
         except Exception as exc:
@@ -605,6 +645,8 @@ class TdmsReader(BaseReader):
                         progress(done / total, f"Loading {plan.name}")
                 if audits is not None:
                     audits[ci] = audit
+                if steps is not None:
+                    steps[ci] = _digitiser_step(channel, dst, start)
         except ReaderError:
             raise
         except (ValueError, TypeError, OSError) as exc:

@@ -516,8 +516,8 @@ def test_a_stage_settling_past_the_pad_is_an_estimate_named_on_two_fixed_lines(
     _idle(qtbot, ws)
     assert ws.preview_state() == "window"
     text = ws.time_status.text()
-    assert text.startswith("Window estimate — High-pass settles over 2e+03 ms, longer than the "
-                           "±2e+02 ms padding"), text
+    assert text.startswith("Window estimate — High-pass settles over 2000 ms, longer than the "
+                           "±200 ms padding"), text
     assert "whole-recording statistics" not in text
     assert ws.exact_button.isEnabled() and ws.exact_button.toolTip().startswith("Condition")
     shown = QtWidgets.QLabel.text(ws.time_status)        # what is painted, after eliding

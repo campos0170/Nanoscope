@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .time_controls import SecondsSpinBox
@@ -10,7 +11,7 @@ from ..core.document import Document
 from ..core.layer import ViewMode
 from ..core.segment import SegmentDocument
 from ..core.session import Session
-from ..core.types import ChannelKind, Provenance
+from ..core.types import DEAD_PROBE_SAMPLES, ChannelKind, Provenance, quiet_last
 
 __all__ = ["FileDock"]
 
@@ -35,18 +36,31 @@ _DOC_TIP = ("Click to show this recording — the others stay open and listed.\n
             "Right-click ▸ “Add to view” (or tick a channel) to draw it alongside for comparison.")
 
 
+def _moves(x: np.ndarray) -> bool:
+    """False for samples that hold one value throughout, looked at as `detect_quiet` looks."""
+    s = x[::max(1, len(x) // DEAD_PROBE_SAMPLES)]
+    return bool(np.any(s != s[:1]))
+
+
 def _default_channel(doc: Document) -> int:
     """The channel to select when a document (not a specific channel) is chosen. Prefer the first
     live CURRENT channel — it is what you analyse and calibrate, and it lets detection run out of the
-    box — then any live channel, falling back to the first channel only if every channel is dead."""
+    box — taking a quiet one only if there is no other live current channel; then the first live
+    channel, falling back to the first channel only if every channel is dead. A quiet one gives way
+    there too (a file whose column names give no kind has nothing else), but only to a channel that
+    is not quiet and does not just hold one value."""
     channels = doc.meta.channels
-    for info in channels:
+    for info in quiet_last(channels):
         if info.kind is ChannelKind.CURRENT and not info.is_dead:
             return info.index
-    for info in channels:
-        if not info.is_dead:
-            return info.index
-    return channels[0].index
+    live = [info for info in channels if not info.is_dead]
+    if not live:
+        return channels[0].index
+    if live[0].is_quiet:
+        for info in live[1:]:
+            if not info.is_quiet and _moves(doc.raw(info.index)):
+                return info.index
+    return live[0].index
 
 
 class _HintLabel(QtWidgets.QLabel):
@@ -231,6 +245,7 @@ class FileDock(QtWidgets.QDockWidget):
         header.setSectionResizeMode(_COL_DT, QtWidgets.QHeaderView.ResizeToContents)
         self._tree.itemChanged.connect(self._on_item_changed)
         self._tree.itemSelectionChanged.connect(self._on_selection_changed)
+        self._tree.itemSelectionChanged.connect(self._sync_close_button)
         self._tree.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._show_context_menu)
         outer.addWidget(self._tree, 1)
@@ -370,6 +385,7 @@ class FileDock(QtWidgets.QDockWidget):
             self._updating = False
 
         self._sync_layers()
+        self._sync_close_button()     # a rebuild leaves no row selected
 
     @staticmethod
     def _group_label(gv: float | None) -> str:
@@ -659,6 +675,13 @@ class FileDock(QtWidgets.QDockWidget):
             # stack when Qt gets round to it.
             menu.setParent(None)
             menu.deleteLater()
+
+    def _sync_close_button(self) -> None:
+        """The toolbar's Close acts on the selected row's recording: greyed when none is
+        selected, rather than a live button that does nothing."""
+        items = self._tree.selectedItems()
+        payload = items[0].data(_COL_NAME, _ROLE) if items else None
+        self._btn_close.setEnabled(bool(payload) and payload[0] != "group")
 
     def _close_selected(self) -> None:
         """Announce the intent to close the selected recording. The dock does NOT call

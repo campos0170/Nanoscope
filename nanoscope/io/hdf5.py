@@ -16,6 +16,7 @@ from ..core.types import (
     RecordingMeta,
     SampleRange,
     detect_dead,
+    detect_quiet,
 )
 from .base import (
     MIN_PLAUSIBLE_RATE_HZ,
@@ -630,7 +631,11 @@ class Hdf5Reader(BaseReader):
                 # detect_dead per channel (needs sampled data; probe never sets it)
                 channels: list[ChannelInfo] = []
                 for i, sig in enumerate(signals):
-                    is_dead, reason = detect_dead(arrays[i])
+                    # An integer dataset is raw ADC counts read as they stand: one stored count
+                    # is 1. The converter's own step can be several of them, which detect_dead
+                    # reads off the values.
+                    lsb = 1.0 if sig.is_integer else None
+                    is_dead, reason = detect_dead(arrays[i], known_step=lsb)
                     audit = audits[i]
                     if (is_dead and reason is not None and reason.startswith("constant 0.0")
                             and audit is not None and audit.dead_reason() is not None):
@@ -640,9 +645,10 @@ class Hdf5Reader(BaseReader):
                         # sample in the file has — the File Info hint and the Issues box must
                         # not tell two stories about one channel.
                         reason = audit.dead_reason()
-                    channels.append(ChannelInfo(index=i, name=sig.name, raw_units="",
-                                                kind=_NAME_KIND[sig.name],
-                                                is_dead=is_dead, dead_reason=reason))
+                    channels.append(ChannelInfo(
+                        index=i, name=sig.name, raw_units="", kind=_NAME_KIND[sig.name],
+                        is_dead=is_dead, dead_reason=reason,
+                        is_quiet=not is_dead and detect_quiet(arrays[i], known_step=lsb)))
 
                 meta = self._build_meta(
                     n_samples=n, sample_rate_hz=sample_rate_hz,

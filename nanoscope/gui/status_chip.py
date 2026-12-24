@@ -15,8 +15,9 @@ state is always on screen:
   the owner's -1000 mV ABF); the chip may not certify what the File info panel is
   reporting as ruined;
 * NO_CHANNEL   — neutral/dim, ``No current channel``; when the user's own "Treat this
-  channel as" override is why there is no current channel, the tooltip is the workflow
-  strip's CALIBRATE reason verbatim, so the chip and the strip never disagree about why.
+  channel as" override is why there is no current channel, or no recording is open or selected,
+  the tooltip is the workflow strip's CALIBRATE reason verbatim, so the chip and the strip never
+  disagree about why.
 
 Clicking it emits :attr:`clicked`; ``main_window`` maps that to revealing the Calibration
 panel (this widget never reaches for another panel — it imports only Qt and the pure

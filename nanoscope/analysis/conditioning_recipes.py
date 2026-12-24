@@ -211,9 +211,8 @@ _LINEAR_STAGES = frozenset({"notch", "highpass", "rmean", "savgol", "lowpass"})
 
 #: Where this chain applies, said on the card, in the window and on the stage list.
 SCOPE_SENTENCE = (
-    "Used by Schmitt/CUSUM detection, Measure ‘Processed signal’, Export processed trace "
-    "and the Noise page's Processed signal — not by the ML detector (ML tab ▸ Model "
-    "preprocessing).")
+    "Used by Schmitt/CUSUM detection, Export processed trace and the Noise page's "
+    "Processed signal — not by the ML detector (ML tab ▸ Model preprocessing).")
 
 #: The protocol combo's no-protocol entry.
 MANUAL_PROTOCOL = "— manual —"
@@ -1351,7 +1350,9 @@ def python_script(params: Mapping[str, Any], *, path: str | None, channel_index:
                   loaded_range: tuple[int, int] | None = None,
                   segment: tuple[int, int] | None = None, t0_s: float = 0.0,
                   window: tuple[int, int] | None = None, app_version: str = "",
-                  polarity: int | None = None, path_note: str = "") -> str:
+                  polarity: int | None = None, path_note: str = "",
+                  fs_declared: bool = False, file_fs: float | None = None,
+                  rebased_origin_s: float | None = None) -> str:
     """A standalone script that rebuilds the processed trace NanoScope shows.
 
     It reads the recording with the app's own reader (``open_document``), applies the
@@ -1359,6 +1360,13 @@ def python_script(params: Mapping[str, Any], *, path: str | None, channel_index:
     WHOLE channel with :func:`~nanoscope.analysis.conditioning.conditioned_trace` and only
     then slices the window. ``segment`` is a derived segment's ``[i0, i1)`` in its parent
     (a segment is conditioned on its own samples, so it is cut BEFORE conditioning).
+
+    ``fs_declared`` says ``fs`` comes from a sample rate or time unit the user declared in
+    File info, so the file does not say it: the script computes with ``fs`` and only checks
+    that the file still reads as ``file_fs`` (None: it states no rate, or the recording is
+    not known). ``rebased_origin_s`` is where a derived segment's first sample sits on the
+    instrument clock: its own axis starts at 0, and the script says so instead of calling
+    that axis the instrument clock.
     """
     chain = complete_recipe(params)
     if polarity is not None and chain.get("detrend_enabled"):
@@ -1387,14 +1395,27 @@ def python_script(params: Mapping[str, Any], *, path: str | None, channel_index:
     else:
         lines.append(f"PATH = {str(path)!r}")
     lr = "None" if loaded_range is None else f"SampleRange({int(loaded_range[0])}, {int(loaded_range[1])})"
+    if rebased_origin_s is None:
+        t0_note = "instrument-clock time of the first loaded sample"
+        t_note = "seconds, instrument clock (the trace's x axis)"
+    else:
+        # A derived segment's axis starts at 0; a layer nudge (Δt) moves it.
+        own_axis = ("this segment's own axis starts at 0" if float(t0_s) == 0.0 else
+                    "this segment's own axis, drawn shifted for alignment")
+        t0_note = (f"{own_axis}; its first sample is at {float(rebased_origin_s):.10g} s "
+                   f"on the instrument clock")
+        t_note = "seconds on the segment's own axis (the trace's x axis)"
     lines += [
         f"LOADED_RANGE = {lr}  # the part of the file NanoScope loaded (None = whole file)",
         f"CHANNEL = {int(channel_index)}  # {channel_name or 'channel'} ({units or 'units unknown'})",
         f"GAIN = {float(cal_gain)!r}  # Calibration panel: calibrated = raw * gain + offset",
         f"OFFSET = {float(cal_offset)!r}",
-        f"FS = {None if fs is None else float(fs)!r}  # Hz",
-        f"T0_S = {float(t0_s)!r}  # instrument-clock time of the first loaded sample",
+        f"FS = {None if fs is None else float(fs)!r}  "
+        + ("# Hz, declared in File info" if fs_declared else "# Hz"),
     ]
+    if fs_declared and file_fs is not None:
+        lines.append(f"FILE_FS = {float(file_fs)!r}  # Hz, what the file itself reads as")
+    lines.append(f"T0_S = {float(t0_s)!r}  # {t0_note}")
     if segment is not None:
         lines.append(f"SEGMENT = ({int(segment[0])}, {int(segment[1])})  "
                      f"# this derived segment's samples in its parent")
@@ -1411,9 +1432,23 @@ def python_script(params: Mapping[str, Any], *, path: str | None, channel_index:
     lines += [
         "if (GAIN, OFFSET) != (1.0, 0.0):",
         "    raw = raw * np.float32(GAIN) + np.float32(OFFSET)",
-        "fs = doc.meta.sample_rate_hz",
-        "if FS is not None and fs != FS:",
-        "    raise SystemExit(f'expected {FS} Hz, the file says {fs} Hz')",
+    ]
+    if not fs_declared:
+        lines += [
+            "fs = doc.meta.sample_rate_hz",
+            "if FS is not None and fs != FS:",
+            "    raise SystemExit(f'expected {FS} Hz, the file says {fs} Hz')",
+        ]
+    else:
+        # A declared rate is not in the file, so comparing FS with the file always stops.
+        if file_fs is not None:
+            lines += [
+                "if doc.meta.sample_rate_hz != FILE_FS:",
+                "    raise SystemExit(f'expected the file to read as {FILE_FS} Hz, '",
+                "                     f'it says {doc.meta.sample_rate_hz} Hz')",
+            ]
+        lines.append("fs = FS  # the declared rate, which NanoScope computes with")
+    lines += [
         "",
         "# Condition the WHOLE channel, then slice: stages such as the baseline estimator",
         "# and normalize use whole-recording statistics, so a slice conditioned on its own",
@@ -1429,7 +1464,7 @@ def python_script(params: Mapping[str, Any], *, path: str | None, channel_index:
     start, stop = (0, None) if window is None else (int(window[0]), int(window[1]))
     lines += [
         "",
-        "t = T0_S + np.arange(raw.size) / fs  # seconds, instrument clock (the trace's x axis)",
+        f"t = T0_S + np.arange(raw.size) / fs  # {t_note}",
         f"START, STOP = {start}, {stop if stop is not None else 'raw.size'}  "
         f"# the Preprocess workspace's view, in samples",
         "t_view, processed_view = t[START:STOP], processed[START:STOP]",

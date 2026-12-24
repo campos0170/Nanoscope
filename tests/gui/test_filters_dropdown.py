@@ -338,14 +338,16 @@ def test_highpass_active_summary_shows_both_execution_paths(qtbot):
     assert "notch" in summary and "low-pass" in summary
 
 
-def test_highpass_preview_names_detector_rows_and_manual_processed_signal(qtbot):
-    """The orange branch is not universally the quantitative branch: classical
-    detector rows omit high-pass, while manual Processed-signal measurement does not."""
+def test_highpass_preview_names_detector_rows_and_hand_made_events(qtbot):
+    """The orange branch is not universally the quantitative branch: classical detector rows omit
+    high-pass, and an event added by hand is measured on its table's own signal. The tooltip names no
+    Measure "Processed signal" choice, which is not on screen."""
     panel = DetectionPanel()
     qtbot.addWidget(panel)
     tip = panel.filter_preview.toolTip()
     assert "classical detector event-table amplitudes" in tip
-    assert "Manual measurement" in tip and "including high-pass" in tip
+    assert "An event added by hand is measured on its table's own signal" in tip
+    assert "Processed signal" not in tip
 
 
 def test_whole_chain_preview_is_pinned_and_errors_stay_with_execution_summary(qtbot):

@@ -125,12 +125,16 @@ class PlotsFigureAdapter(FigureViewAdapter):
             page._stale, page._stale_reason = gate["stale"], gate["reason"]
             page._stale_reasons = list(gate["reasons"])
             page._figure_sources = dict(zip(render["drawn_source_keys"], render["drawn_sources"]))
-            page._presentation_sources = tuple(tuple(row) for row in render["presentation_sources"])
-            page._presentation_provenance = list(render["provenance"])
+            page._presentation_sources = tuple(
+                (key, _current_name(getattr(page._sources.get(key), "module_id", None), label), segment)
+                for key, label, segment in render["presentation_sources"])
+            # Only the model table's caption line starts with its retired name.
+            page._presentation_provenance = [_current_name("detect.keras", line)
+                                             for line in render["provenance"]]
             page._presentation_provenance_by_source = list(render["provenance_by_source"])
             page._restyle_committed_decorations()
             page._apply_series_styles()
-            page._set_details(render["details"])
+            page._set_details(page.details_with_curve_fit(render["details"]))
             page._sync_fit_apply_buttons()
             page._sync_run_state()
             page.adopt_restored_state()
@@ -366,10 +370,22 @@ def _render_text_in_display_units(page, render, tables, applied):
                 "KDE overlay restored from its saved sampled coordinates; no estimator was run.")
         return {**render, "details": details,
                 "readouts": [[key, asdict(value)] for key, value in page._presentation_readouts]}
+    if applied.plot_type != SCATTER:
+        return render
     previous_axes = (render.get("applied_config") or {}).get("axes", {})
-    if applied.plot_type == SCATTER and previous_axes.get("time_unit", "ms") != "ms":
-        return _scatter_readouts_in_display_units(render, tables, applied)
-    return render
+    if previous_axes.get("time_unit", "ms") != "ms":
+        render = _scatter_readouts_in_display_units(render, tables, applied)
+    # The saved numbers with the unit each recording has now, as on the axes.
+    details, readouts = render["details"], []
+    for key, value in render["readouts"]:
+        saved = value["parts"].get("equation", "")
+        named = page._equation_as_named_now(saved, applied.scatter.x, applied.scatter.y,
+                                            page._sources.get(key)) if saved else saved
+        if named != saved:
+            value = {**value, "parts": {**value["parts"], "equation": named}}
+            details = details.replace(saved, named)
+        readouts.append([key, value])
+    return {**render, "readouts": readouts, "details": details}
 
 
 def _legacy_series_of_render(render, tables):
@@ -657,6 +673,18 @@ _SOURCE_FIELDS = ("key", "label", "doc_key", "provenance", "colour", "doc_id", "
                   "module_id", "kind", "is_segment", "display_name", "calibration_fingerprint",
                   "current", "warnings")
 _SOURCE_BYTES = 256 * 1024 * 1024
+#: Detector names this app no longer uses, by module id: a frozen input saved by an older
+#: build still carries one at the front of its generated label ("Keras · pore_a.csv").
+_RETIRED_DETECTOR_NAMES = {"detect.keras": "Keras"}
+
+
+def _current_name(module_id, label):
+    """``label`` with a retired detector name at its front replaced by the current one."""
+    from ..core.sources import detector_name
+    retired = _RETIRED_DETECTOR_NAMES.get(module_id)
+    if retired and label.startswith(retired + " · "):
+        return detector_name(module_id) + label[len(retired):]
+    return label
 
 
 def _capture_sources(page, artifact):
@@ -676,7 +704,8 @@ def _capture_sources(page, artifact):
         metadata = {field: getattr(source, field) for field in _SOURCE_FIELDS}
         snapshots.append({"key": key, "table": table,
                           "metadata": _encode(metadata, resources, f"phase2.source_meta.{len(snapshots)}"),
-                          "recipe": _plot_source_recipe(page, source)})
+                          "recipe": _plot_source_recipe(page, source),
+                          "units": page._units_of_source(source)})
     if set(resources.tables) & set(artifact.tables) or set(resources.blobs) & set(artifact.blobs):
         raise FigureValidationError("Frozen input resource names collide")
     return snapshots, resources.tables, resources.blobs
@@ -718,8 +747,11 @@ def _install_sources(page, render, artifact):
         if metadata["kind"] != "manual":
             doc_id, channel, _warning = _resolve_source(page, recipe)
             metadata["doc_id"], metadata["channel"] = doc_id, channel
+        metadata["label"] = _current_name(metadata["module_id"], metadata["label"])
         source = PlotSource(df=table.copy(deep=True), **metadata)
         sources[source.key] = source
+        if isinstance(row.get("units"), str):       # older versions did not save it
+            page._named_units[source.key] = (source, row["units"])
         recipes[source.key] = dict(recipe)
         signature = canonical_json(recipe)
         if signature in identities:

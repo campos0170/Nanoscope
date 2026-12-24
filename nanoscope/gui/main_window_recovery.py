@@ -128,9 +128,18 @@ class _RecoveryMixin:
         self._checkpoint_everything()
         if not self._visible_project_dirty():
             return None
+        from ..core.analysis_workspace import ANALYSIS_PANEL_ARTIFACT_ID
         from ..core.recovery import clone_project_state
 
+        # Gathering files the Analysis panel's settings in the live workspace, and with
+        # nothing else in it that entry alone counts as work to lose: an emptied unnamed
+        # session kept its unsaved mark once a recovery copy had been written. A copy that
+        # added the entry takes it out again; the snapshot has its own (sweep 11, S11-77).
+        workspace = self._analytical_workspace
+        had_settings = self._workspace_has_artifact(ANALYSIS_PANEL_ARTIFACT_ID)
         state = clone_project_state(self._gather_project_state())
+        if not had_settings:
+            self._analytical_workspace = workspace
         return _RecoverySnapshot(
             revision=int(self._session_revision),
             state=state,

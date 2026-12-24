@@ -110,8 +110,11 @@ class _Owner(QtWidgets.QWidget):
         self.entries = []
         self._figure_project_epoch = 1
         self._analysis_panel = SimpleNamespace(current_detection=lambda: result)
+        # ``document``: the trace figure names the clock of its axis from the recording's meta
+        # (S11-37); this stand-in has none to give.
         self._session = SimpleNamespace(has_document=lambda _: True,
-                                        calibrated=lambda *_: channel, x_axis=lambda _: axis)
+                                        calibrated=lambda *_: channel, x_axis=lambda _: axis,
+                                        document=lambda _: SimpleNamespace(meta=None))
         self._figure_library = SimpleNamespace(refresh=lambda _identity: None)
 
     def _refuse_stale_export(self, _result):

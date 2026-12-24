@@ -37,11 +37,12 @@ Units: dwell times in seconds, depths as dimensionless dI/I0 (``frac_depth``).
 from __future__ import annotations
 
 import math
+import re
 import threading
 import warnings
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -625,6 +626,31 @@ class FitResult:
         """
         units = self.meta.get("param_units") or {}
         return str(units.get(param, ""))
+
+    def named_in(self, unit: str) -> "FitResult":
+        """This fit with the unit of its parameters CALLED ``unit``; no number changes.
+
+        A saved fit carries the unit it was stamped with, and the recording's own can have been
+        declared or corrected since (builds up to 52.38.33 stamped pA on every current). Every
+        parameter that had a unit takes the new name; where none had one, every parameter does
+        but the pure numbers, a weight (``w...``) and the gamma shape ``k``. In the notes the
+        name changes only in the fitters' own sentences, those that quote a parameter or a
+        limit: a detection's note about another recording's 100 pA stays as it is.
+        """
+        units = dict(self.meta.get("param_units") or {})
+        was = next((str(u) for u in units.values() if u), "")
+        if not units or was == unit:
+            return self
+        named = {p: unit if (u if was else p != "k" and not p.startswith("w")) else ""
+                 for p, u in units.items()}
+        notes = list(self.meta.get("warnings") or ())
+        if was:
+            quoted = re.compile(rf"(?<=[\d\]]) {re.escape(was)}(?!\w)")
+            notes = [quoted.sub(f" {unit}" if unit else "", note)
+                     if re.search(r"\b(?:mu_\d+|tau_\d+|t_min|t_max)\s*=|\bDOUBLE truncation,", str(note))
+                     else note
+                     for note in notes]
+        return replace(self, meta={**self.meta, "param_units": named, "warnings": notes})
 
     def summary(self) -> str:
         """A readable table of estimates and 95% bootstrap CIs."""
@@ -2239,7 +2265,8 @@ def fit_dwell_peaked(
             with the variate).
 
     Raises:
-        ValueError: on a non-positive / too-small sample, or an unknown ``model``.
+        ValueError: on a non-positive / too-small sample, an unknown ``model``, or any
+            value below ``t_min`` or above ``t_max`` (see :func:`fit_dwell_exponential`).
         RuntimeError: when the maximised likelihood is not finite -- an unusable fit
             that used to be returned with ``BIC = inf`` and drawn anyway (Low-19).
     """
@@ -2261,6 +2288,33 @@ def fit_dwell_peaked(
             f"need >= 20 positive dwell times to fit, got {t.size}")
     lo = float(t_min) if t_min else 0.0
     hi = float(t_max) if (t_max is not None and np.isfinite(t_max)) else None
+    # A value outside [lo, hi] has zero probability under the truncated law: refuse, as the
+    # exponential and exp+gamma fits do (the likelihood below would only shift k, theta, mu).
+    unit_sfx = f" {unit}" if unit else ""
+    if hi is not None and float(t.max()) > hi * (1 + 1e-9):
+        n_over = int((t > hi * (1 + 1e-9)).sum())
+        raise ValueError(
+            (f"{n_over} event(s) are longer than the stated "
+             f"upper limit t_max={hi:g} s (max dwell = {t.max():g} s). Either t_max is "
+             f"wrong or those events were never truncated away. "
+             if quantity is None else
+             f"{n_over} {quantity} value(s) are above the stated "
+             f"upper limit t_max={hi:g}{unit_sfx} (max {quantity} = "
+             f"{t.max():g}{unit_sfx}). Either t_max is wrong or those values were "
+             f"never truncated away. ")
+            + "Refusing to fit: the right-truncation correction would be nonsense.")
+    if t.min() < lo * (1 - 1e-9):
+        n_under = int((t < lo * (1 - 1e-9)).sum())
+        raise ValueError(
+            (f"{n_under} event(s) are shorter than the stated "
+             f"detection limit t_min={lo:g} s (min dwell = {t.min():g} s). Either t_min "
+             f"is wrong or the detector is emitting events below its own resolution. "
+             if quantity is None else
+             f"{n_under} {quantity} value(s) are below the stated "
+             f"lower limit t_min={lo:g}{unit_sfx} (min {quantity} = "
+             f"{t.min():g}{unit_sfx}). Either t_min is wrong or values below the stated "
+             f"floor were reported anyway. ")
+            + "Refusing to fit: the truncation correction would be nonsense.")
     mean, var = float(t.mean()), float(t.var(ddof=1)) or float(t.mean()) ** 2
 
     # Both families are returned as LOG densities: see _truncated_nll on why summing
@@ -2981,7 +3035,8 @@ def fit_dwell_exp_gamma(
                 "note": None if len(rows) >= 20 else
                     "bootstrap failed to produce enough converged replicates; CIs unavailable"}
     if n_boot == 0 and ci_wanted():
-        notes.append("no bootstrap CIs requested for this costly family; request a background bootstrap to estimate uncertainty.")
+        notes.append("no bootstrap CIs requested for this costly family, so no uncertainty "
+                     "interval is computed for it.")
 
     if k <= 1.05:
         notes.append(
@@ -3121,6 +3176,24 @@ def r2_dof_caveat(n: int, n_params: int, *, model: str = "line",
             f"not identified.")
 
 
+def _tie_grid_step(xs: np.ndarray) -> float:
+    """The step ``h`` of a sample that holds ties on a regular grid, else 0.0.
+
+    A detector reports a dwell as a whole number of samples (``lengths / fs``), so a table
+    of short events is full of equal values spaced whole sample periods apart.
+    """
+    values = np.unique(xs)
+    if values.size == xs.size or values.size < 2:
+        return 0.0                                      # no ties: a continuous sample
+    gaps = np.diff(values)
+    gaps = gaps[gaps > 1e-9 * np.abs(values).max()]     # rounding noise is not a step
+    if not gaps.size:
+        return 0.0
+    step = float(gaps.min())
+    multiple = gaps / step
+    return step if np.allclose(multiple, np.rint(multiple), rtol=0.0, atol=1e-6) else 0.0
+
+
 def goodness_of_fit(fit: FitResult, sample) -> dict[str, Any]:
     """Full observable-support CDF discrepancy, with a descriptive threshold.
 
@@ -3128,6 +3201,12 @@ def goodness_of_fit(fit: FitResult, sample) -> dict[str, Any]:
     reference threshold is retained for continuity, but it is not a calibrated
     significance test after fitting parameters, selecting a model, or dependent
     sampling. No p-value or probability of model correctness is claimed.
+
+    Dwell families only: a tied sample on a regular grid (whole-sample dwell times) is
+    compared over each value's own sample bin, because a continuous curve can never come
+    closer than half the largest tie. The bin is ``[v - h/2, v + h/2)`` where the fit's
+    ``t_min`` stands half a step below the sample values (the detection limit, placed half a
+    sample below the gate), else ``[v, v + h)``. Other samples are compared as before.
     """
     x = np.asarray(sample, dtype=np.float64).ravel()
     x = x[np.isfinite(x)]
@@ -3168,8 +3247,19 @@ def goodness_of_fit(fit: FitResult, sample) -> dict[str, Any]:
     if not np.all(np.isfinite(f)):
         raise ValueError("reference CDF is not finite")
     f = np.clip(f, 0., 1.)
+    # The share at or below a value is read against the model at the UPPER edge of the
+    # value's sample bin (see _tie_grid_step); the share below it, at the lower edge.
+    lower = upper = f
+    if family in FIT_FAMILIES and family != "gauss-mixture":
+        step = _tie_grid_step(xs)
+        if step:
+            steps = (xs[0] - float(fit.meta.get("t_min") or 0.0)) / step
+            below = step / 2 if abs(steps % 1.0 - 0.5) < 1e-6 else 0.0
+            if below:
+                lower = np.clip(np.asarray(cdf(xs - below), dtype=float), 0., 1.)
+            upper = np.clip(np.asarray(cdf(xs - below + step), dtype=float), 0., 1.)
     i = np.arange(1, n + 1, dtype=float)
-    ks = float(max(np.max(i / n - f), np.max(f - (i - 1) / n)))
+    ks = float(max(np.max(i / n - upper), np.max(lower - (i - 1) / n)))
     crit = _KS_CRIT_001 / math.sqrt(n)
     ok = bool(ks <= crit)
     note = (f"KS D = {ks:.4f}; descriptive reference threshold {crit:.4f} (n = {n}). "

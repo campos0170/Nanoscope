@@ -409,8 +409,10 @@ def test_the_time_prompt_quotes_the_axis_clock(window, monkeypatch):
     (label, lo, hi, decimals), = asked
     assert window._trace_view.x_axis_label() in label
     assert "instrument clock" in label and "t_start_s" in label
-    assert (lo, hi) == pytest.approx(window._trace_view.full_x_extent())
-    assert decimals == 6
+    # S11-79: the box is in the ms the axis reads, not in the seconds the data are stored in.
+    x0, x1 = window._trace_view.full_x_extent()
+    assert (lo, hi) == pytest.approx((x0 * 1000.0, x1 * 1000.0))
+    assert decimals == 3
 
 
 def test_the_time_prompt_says_the_table_reads_alike_on_a_zero_t0(window, monkeypatch):
@@ -435,7 +437,7 @@ def test_the_time_prompt_gives_an_alignment_shift_to_add(window, monkeypatch):
                         lambda label, *_a: asked.append(label) or None)
     window._act_go_to_time.trigger()
     (label,) = asked
-    assert "add 0.25 s" in label, label
+    assert "add 250 ms" in label, label
 
 
 def test_the_time_prompt_on_a_segment_says_its_own_clock_reads_alike(window, monkeypatch):
@@ -531,7 +533,7 @@ def test_go_to_time_takes_the_axis_clock_on_a_recording_whose_t0_is_not_zero(
                                 (label, lo, hi, decimals)) or None)
         win._act_go_to_time.trigger()
         (label, lo, hi, decimals), = asked
-        assert "add 100 s" in label and (lo, hi) == pytest.approx((100.0, 101.99998)), asked
+        assert "add 100000 ms" in label and (lo, hi) == pytest.approx((100000.0, 101999.98)), asked
         win._trace_view.zoom_x_to(100.1, 100.2)
         settle()
         assert win._go_to_time(100.9)

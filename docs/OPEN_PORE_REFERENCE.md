@@ -51,7 +51,7 @@ counts and measurements; editing an event level is a separate curation action.
    the recipe; selecting a different recording/channel does not copy it there.
    A reference entered into the form but not used for detection is only a draft.
 
-Interval times are seconds from the start of the currently loaded recording,
+Interval times are milliseconds from the start of the currently loaded recording,
 independent of displayed clock offsets or trace alignment. Start is included and
 end excluded. Intervals must be ordered, non-overlapping and within the recording.
 Each needs at least five samples; that is a numerical minimum, **not evidence of

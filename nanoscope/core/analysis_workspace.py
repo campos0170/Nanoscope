@@ -2094,6 +2094,11 @@ def _restore_psd(window: Any, artifact: WorkspaceArtifact) -> RestoreReport:
         # result.  `_refresh_view` then performs drawing only for it; none of
         # fft_magnitude/spectrogram_psd/all_points_histogram is called.
         #
+        # Except a flat-top FFT, which is not seeded, so that the next Update computes it
+        # (the restore itself still draws the saved arrays).  The two lowest points of one
+        # can have been read another way by an earlier build, and a saved figure does not
+        # say which way made its arrays.
+        #
         # Only that view. It was drawn by the Update that computed the saved curves, so it
         # is a view of the same signal, chain and span. The other two saved results are
         # whatever each view last computed, possibly under another Signal choice, another
@@ -2111,8 +2116,11 @@ def _restore_psd(window: Any, artifact: WorkspaceArtifact) -> RestoreReport:
             for name, result in ((VIEW_FFT, window._fft),
                                  (VIEW_SPECTROGRAM, window._spec),
                                  (VIEW_ALLPOINTS, window._hist)):
-                if result is not None and name == view_name:
-                    window._view_cache[name] = (window._view_signature(name, record, span), result)
+                if result is None or name != view_name:
+                    continue
+                if name == VIEW_FFT and getattr(result, "window", "") == "flattop":
+                    continue
+                window._view_cache[name] = (window._view_signature(name, record, span), result)
         render = getattr(window, "_render_workspace_snapshot", None)
         if callable(render):
             render()
@@ -2165,6 +2173,9 @@ def _capture_event_plots(window: Any) -> WorkspaceArtifact:
     payload = {
         "source": source,
         "units": str(getattr(window, "_units", "") or ""),
+        # The unit of the drawn table's stored depths, which a gain edit after detection
+        # leaves apart from the trace's unit above.
+        "table_units": _call_or_none(window, "_table_units"),
         "accepted_event_count": (None if accepted_count is None else int(accepted_count)),
         "config": {
             "view": str(window.current_view()),
@@ -2321,6 +2332,10 @@ def _restore_event_plots(window: Any, artifact: WorkspaceArtifact) -> RestoreRep
             amplitude_warnings, (tuple, list)) else ()
         window._amplitude_snapshot_units = str(artifact.payload.get("amplitude_snapshot_units", ""))
         window._units = str(artifact.payload.get("units", getattr(window, "_units", "")))
+        if hasattr(window, "_stored_units"):
+            # None for a project saved without it: the picture then asks the stored table.
+            table_units = artifact.payload.get("table_units")
+            window._stored_units = None if table_units is None else str(table_units)
         accepted_count = artifact.payload.get("accepted_event_count")
         if accepted_count is not None:
             window._nanoscope_workspace_accepted_event_count = int(accepted_count)
@@ -2801,7 +2816,10 @@ def restore_analysis_panel(panel: Any, artifact: WorkspaceArtifact) -> RestoreRe
                         if callable(set_active):
                             set_active(saved_module)
                         live_result = wanted
-                    else:
+                    elif (source.get("result_fingerprint")
+                            or source.get("event_frame_fingerprint")):
+                        # Only a table that was there when the project was saved can be missed.
+                        # With none, the module is just the detector the panel was showing.
                         warnings.append(
                             f"saved analysis result {saved_module!r} is not available on the restored source")
                 saved_rows = source.get("event_frame_fingerprint")

@@ -54,10 +54,11 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from ..analysis.events import EventSet, REVIEW_COL, REVIEW_DONE, REVIEW_NONE, review_of
-from ..core.sources import DETECTION_MODULE_IDS
+from ..core.sources import DETECTION_MODULE_IDS, detector_name
 from ..core.types import ChannelKind
 
 if TYPE_CHECKING:  # typing only — keeps this module free of a runtime Qt import
+    from ..core.analysis import AnalysisResult
     from ..core.session import Session
 
 __all__ = [
@@ -67,6 +68,7 @@ __all__ = [
     "StageStatus",
     "PipelineStatus",
     "PIPELINE_ORDER",
+    "NoTableShown",
     "compute_status",
 ]
 
@@ -270,6 +272,11 @@ DECLARE_THE_CURRENT = ('Set “Treat this channel as: current” on the Calibrat
                        'which channel it is.')
 
 
+#: The locked sentence for "no recording to speak of" (nothing open, or nothing selected): the
+#: stages and the chip say it instead of one about "this recording".
+_OPEN_A_RECORDING = "Open and select a recording first."
+
+
 def _can_declare_a_current(session: "Session", doc_id: str | None) -> bool:
     """Whether :data:`DECLARE_THE_CURRENT` is advice this recording can act on.
 
@@ -359,6 +366,37 @@ def _detection_eventset(session: "Session", doc_id: str, channel: int) -> EventS
     return None
 
 
+@dataclass(frozen=True)
+class NoTableShown:
+    """``compute_status``'s ``shown`` when the Results panel is on ``(doc_id, channel)`` and has no
+    table there: the detector it names, ``module_id``, has none stored. Unlike ``shown=None``, which
+    says nothing about the screen."""
+
+    doc_id: str
+    channel: int
+    module_id: str
+
+
+def _shown_eventset(shown: "AnalysisResult | None", doc_id: str, channel: int) -> EventSet | None:
+    """The table on screen (``shown``), if it is a detection of ``(doc_id, channel)``, else
+    ``None``. An empty Manual table counts, with its 0 events: it is the table on screen."""
+    if shown is None or shown.doc_id != doc_id or shown.channel != channel:
+        return None
+    events = shown.payload
+    return events if isinstance(events, EventSet) else None
+
+
+def _table_to_choose(session: "Session", doc_id: str, channel: int) -> str:
+    """The detector name of the table the Table selector can show for a detector that has none, or
+    ``""``: the first stored one, an empty Manual table aside."""
+    for mid in DETECTION_MODULE_IDS:
+        res = session.results.get(doc_id, channel, mid)
+        if (res is not None and isinstance(res.payload, EventSet)
+                and (mid != "detect.manual" or len(res.payload.df))):
+            return detector_name(mid)
+    return ""
+
+
 def _accepted_count(events: EventSet) -> int:
     """Candidates included by the existing analysis mask, not a human-review count."""
     return int(events.df["accepted"].sum())
@@ -383,7 +421,8 @@ def _review_progress(events: EventSet) -> tuple[int, int, int, int]:
     return reviewed, unreviewed, unknown, conflicts
 
 
-def compute_status(session: "Session", doc_id: str | None, channel: int | None) -> PipelineStatus:
+def compute_status(session: "Session", doc_id: str | None, channel: int | None, *,
+                   shown: "AnalysisResult | NoTableShown | None" = None) -> PipelineStatus:
     """Derive the full :class:`PipelineStatus` for the ACTIVE target ``(doc_id, channel)``.
 
     Robust to every degenerate input: ``doc_id`` ``None`` or not open, a recording with no
@@ -392,6 +431,13 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
     sentence, so the "you are here" lands on the remedy). OPEN is derived from the number of open
     recordings (not from the target), so the strip reports "a recording is open" even before a
     selection lands; every later stage is about the target recording's current channel.
+
+    ``shown`` is the result whose table the Results panel has on screen, or a
+    :class:`NoTableShown` when the panel is on this channel and has none; ``None`` says nothing
+    about the screen. A detection table of that channel is what Detect and Curate count -- it is
+    the table their chips open. With no table on screen Detect is not done and Curate is locked,
+    saying which table is missing and how to get one. Otherwise (nothing said, or the screen is
+    on another recording or channel) they count the channel's first stored table.
 
     ``current_stage`` is the earliest AVAILABLE, not-done stage in
     ``Open → Calibrate → Detect → Curate → Analyze`` (the optional FILTER is skipped). It is
@@ -428,10 +474,11 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
             # generic tooltip in `status_chip` carries that remedy unconditionally and a
             # static map cannot know that every channel here is dead. Without this the chip
             # would send a user to a combo the strip has just, correctly, not mentioned.
-            # `has_doc and` because with NOTHING open this branch is reached too, and
-            # "no current channel on this recording" would name a recording there is none of.
-            issue=(_no_current_reason("calibrate", no_current_note, can_declare)
-                   if no_current_note or (has_doc and not can_declare) else ""),
+            # With NOTHING open (or selected) the generic tooltip is not exact either: it
+            # speaks of "this recording" and its channels, so the chip says what the stages do.
+            issue=(_OPEN_A_RECORDING if not has_doc else
+                   _no_current_reason("calibrate", no_current_note, can_declare)
+                   if no_current_note or not can_declare else ""),
         )
     elif _is_user_calibrated(session, doc_id, cur_info):
         # A user-set gain that RUINED the channel is reported as damage, never as
@@ -469,7 +516,21 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
         )
 
     # -- detection + curation state -----------------------------------------------------------
-    events = _detection_eventset(session, doc_id, cur_ch) if (has_doc and cur_ch is not None) else None
+    events = None
+    missing = ""       # the detector the Results panel names while it has no table for it here
+    no_table = ""      # ...the sentence for that, when another table can be chosen instead
+    if has_doc and cur_ch is not None:
+        if isinstance(shown, NoTableShown) and (shown.doc_id, shown.channel) == (doc_id, cur_ch):
+            missing = detector_name(shown.module_id)
+            choose = _table_to_choose(session, doc_id, cur_ch)
+            way = "press Run ML detection" if shown.module_id == "detect.keras" else "press Detect"
+            if choose:
+                no_table = (f"No {missing} table on this channel yet: {way}, or choose the "
+                            f"{choose} table in the Table selector.")
+        else:
+            events = _shown_eventset(shown, doc_id, cur_ch)
+            if events is None:
+                events = _detection_eventset(session, doc_id, cur_ch)
     has_detection = events is not None
     accepted = _accepted_count(events) if events is not None else 0
     total = len(events.df) if events is not None else 0
@@ -507,7 +568,7 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
         )
     else:
         reason = (_no_current_reason("calibrate", no_current_note, can_declare)
-                  if has_doc else "Open and select a recording first.")
+                  if has_doc else _OPEN_A_RECORDING)
         raw[Stage.CALIBRATE] = StageStatus(
             stage=Stage.CALIBRATE, label=_STAGE_LABELS[Stage.CALIBRATE],
             done=False, available=False, reason=reason)
@@ -518,7 +579,8 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
         reason=("Optional: pre-filter the current signal (low-pass, notch, detrend, "
                 "baseline) before detection. Opens the Preprocess workspace."
                 if has_current else
-                _no_current_reason("filter", no_current_note, can_declare)),
+                _no_current_reason("filter", no_current_note, can_declare) if has_doc
+                else _OPEN_A_RECORDING),
     )
 
     if has_current:
@@ -527,11 +589,12 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
             done=has_detection, available=True,
             reason=(f"Detection result available: {total} candidate row(s), {accepted} accepted by the analysis mask. "
                     "Acceptance is not evidence of human review." if has_detection else
+                    no_table or
                     "Detect candidate events on the current channel with Schmitt, CUSUM or a compatible ML model."),
         )
     else:
         reason = (_no_current_reason("detect on", no_current_note, can_declare)
-                  if has_doc else "Open and select a recording first.")
+                  if has_doc else _OPEN_A_RECORDING)
         raw[Stage.DETECT] = StageStatus(
             stage=Stage.DETECT, label=_STAGE_LABELS[Stage.DETECT],
             done=False, available=False, reason=reason)
@@ -555,12 +618,23 @@ def compute_status(session: "Session", doc_id: str | None, channel: int | None) 
             reason=review_reason,
         )
     else:
+        manual = session.results.get(doc_id, cur_ch, "detect.manual") if has_detection else None
+        if manual is not None and manual.payload is events:
+            other = _table_to_choose(session, doc_id, cur_ch)
+            why = ("The Manual table has no events yet: bracket an event on the trace and press "
+                   "Ctrl+M")
+            why += f", or choose the {other} table in the Table selector." if other else "."
+        elif has_detection:
+            why = ("The detection contains no candidates to review. Check the trace and detector "
+                   "settings, or open Analyze for recording-level quality checks.")
+        elif no_table:
+            why = no_table
+        else:
+            why = ((f"No {missing} table on this channel yet. " if missing else "")
+                   + "Detect candidates first, then review them in the Event inspector.")
         raw[Stage.CURATE] = StageStatus(
             stage=Stage.CURATE, label=_STAGE_LABELS[Stage.CURATE],
-            done=False, available=False,
-            reason=("The detection contains no candidates to review. Check the trace and detector settings, "
-                    "or open Analyze for recording-level quality checks." if has_detection else
-                    "Detect candidates first, then review them in the Event inspector."))
+            done=False, available=False, reason=why)
     raw[Stage.ANALYZE] = StageStatus(
         stage=Stage.ANALYZE, label=_STAGE_LABELS[Stage.ANALYZE],
         done=False, available=True,

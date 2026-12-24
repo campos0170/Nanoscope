@@ -111,7 +111,7 @@ from .numeric_text import parse_strict_number
 from .time_controls import SecondsSpinBox
 
 from ..core import clock
-from ..core.quantity_display import quantity_for, column_entry, to_display
+from ..core.quantity_display import quantity_for, column_entry, to_display, with_recording_unit
 from ..core.sources import detector_name
 from ..analysis import events as events_mod
 from ..analysis import baseline as baseline_mod
@@ -1650,8 +1650,8 @@ class DetectionPanel(QWidget):
             "Show the full candidate-localization chain as the orange trace. When "
             "high-pass is enabled, the orange trace includes it; classical detector "
             "event-table amplitudes are measured on the equivalent chain without "
-            "high-pass. Manual measurement of ‘Processed signal’ follows the orange "
-            "trace, including high-pass.")
+            "high-pass. An event added by hand is measured on its table's own signal, "
+            "not necessarily on this orange trace.")
         self.filter_preview.setEnabled(False)   # only meaningful once a preprocessing stage is on
 
         # When the chain raises, the preview curve simply disappeared and the checkbox
@@ -2339,6 +2339,21 @@ class DetectionPanel(QWidget):
             _box.valueChanged.connect(
                 lambda value, key=_key: self._remember_frequency(key, value))
 
+        # -- whose value the two shared knobs hold -------------------------
+        #: ``{knob: value}`` the app put there, in `params` units (seconds; None for a merge
+        #: gap that is off), starting with these defaults. The detector combo's re-seed moves a
+        #: knob only while it still holds its recorded value, so a value the user typed stays
+        #: even when it equals the other detector's default. None: not known (a draft a project
+        #: put back), and the value alone decides. `AnalysisPanel._form_defaulted` is this
+        #: record; `knobs_before_move` is it as the last combo move found it.
+        self.app_knobs: dict[str, float | None] | None = {
+            key: self._knob_value(key) for key in self._shared_knobs()}
+        self.knobs_before_move: dict[str, float | None] | None = dict(self.app_knobs)
+        self._writing_knobs = False
+        # Connected before `_emit_params`, so the record is right when anything hears the edit.
+        self.min_dwell_s.valueChanged.connect(lambda _v: self._note_knob_edit("min_dwell_s"))
+        self.merge_gap_ms.valueChanged.connect(lambda _v: self._note_knob_edit("merge_gap_s"))
+
         # -- detector selection --------------------------------------------
         self.detector_combo.currentIndexChanged.connect(self._on_detector_changed)
         self.detector_combo.currentIndexChanged.connect(self._emit_params)
@@ -2688,7 +2703,13 @@ class DetectionPanel(QWidget):
         self.baseline_reference_button.clicked.connect(self.show_open_pore_baseline)
         row.addWidget(self.baseline_reference_button)
         # Pinned: a bare row would floor the Inspector (INVARIANT in MainWindow._build_docks).
-        self.layout().insertWidget(0, PinnedActions(bar))
+        top = PinnedActions(bar)
+        self.layout().insertWidget(0, top)
+        # Drawn first but built last: give the row its place in the Tab chain, ahead of the
+        # sub-tabs (setTabOrder moves the second widget, so they stay where they are).
+        QWidget.setTabOrder(self.mode_tabs.previousInFocusChain(), top)
+        QWidget.setTabOrder(top, self.control_level_selector)
+        QWidget.setTabOrder(self.control_level_selector, self.baseline_reference_button)
         self.essential_settings_summary = _FixedLinesNote(3)
         self.essential_settings_summary.setAccessibleName("Essential view retained settings")
         self.essential_settings_summary.setStyleSheet("color:#8b9199;")
@@ -2697,6 +2718,7 @@ class DetectionPanel(QWidget):
         self.advanced_tools_button.setToolTip("Reveal threshold sweep, null control, recovery studies, settings suggestion, ML and response design.")
         self.advanced_tools_button.clicked.connect(lambda: self.set_control_level("advanced", persist=True))
         self.page_actions[self._detection_page].layout().addWidget(self.advanced_tools_button)
+        QWidget.setTabOrder(self.suggest_button, self.advanced_tools_button)    # where drawn
         self.control_level_selector.currentIndexChanged.connect(
             lambda: self.set_control_level(str(self.control_level_selector.currentData())))
         self.control_level_selector.activated.connect(
@@ -4616,6 +4638,11 @@ class DetectionPanel(QWidget):
             "Keras model (*.keras);;All files (*)")
         if not path:
             return
+        # A file that cannot be a model (a cut-off download) is refused at pick time too.
+        problem = ml_detect.model_file_problem(path)
+        if problem:
+            QMessageBox.information(self, "Not a Keras model", problem)
+            return
         # Refuse a teacher HERE, at pick time. The authoritative check lives in
         # load_keras_model, but that runs off-thread at RUN time -- so without this the
         # user picks a teacher, watches it accepted into the label, chooses a range,
@@ -4985,6 +5012,27 @@ class DetectionPanel(QWidget):
         if idx >= 0:
             self.detector_combo.setCurrentIndex(idx)
 
+    # -- the two shared knobs ----------------------------------------------
+    def _shared_knobs(self) -> tuple[str, ...]:
+        """The keys both detectors use and default differently (`_DETECTOR_DEFAULTS`)."""
+        return tuple(sorted({key for d in self._DETECTOR_DEFAULTS.values() for key in d}))
+
+    def _knob_value(self, key: str) -> float | None:
+        """Shared knob ``key`` as `params` spells it."""
+        if key == "merge_gap_s":
+            gap = float(self.merge_gap_ms.value()) * 1e-3
+            return gap if gap > 0 else None
+        return float(self.min_dwell_s.value())
+
+    def _note_knob_edit(self, key: str) -> None:
+        """A shared knob changed by hand, not by the app's writes: it is the user's now,
+        except that typing the shown detector's default back is as good as untouched."""
+        if self._writing_knobs:
+            return
+        if self.app_knobs is None:     # not known until now: the other knob goes by value
+            self.app_knobs = {k: self._knob_value(k) for k in self._shared_knobs()}
+        self.app_knobs[key] = self._DETECTOR_DEFAULTS.get(self.detector_choice(), {}).get(key)
+
     def _on_detector_changed(self, *_a) -> None:
         """Raise the selected detector's threshold page and re-seed the shared knobs.
 
@@ -4994,23 +5042,37 @@ class DetectionPanel(QWidget):
         used 0.50 ms and 1.00 ms). Leaving the Schmitt numbers in place when the user
         switches would run the owner's algorithm at settings his calibration never saw,
         and silently. So the CURRENT value is compared against the OTHER detector's
-        default and replaced only when it still IS that default -- a number the user
-        moved is theirs and is never overwritten.
+        default and replaced only when it still IS that default AND the app put it there
+        (`app_knobs`) -- a number the user typed is theirs and is never overwritten, not
+        even one that equals the other detector's default.
         """
         module_id = self.detector_choice()
         pages = [m for _l, m in self._DETECTORS]
         self.detector_stack.setCurrentIndex(pages.index(module_id))
 
         mine = self._DETECTOR_DEFAULTS.get(module_id, {})
-        for other_id, theirs in self._DETECTOR_DEFAULTS.items():
-            if other_id == module_id:
-                continue
-            if "min_dwell_s" in mine and _near(
-                    self.min_dwell_s.value(), theirs.get("min_dwell_s")):
-                self.min_dwell_s.setValue(float(mine["min_dwell_s"]))
-            if "merge_gap_s" in mine and _near(
-                    self.merge_gap_ms.value(), theirs.get("merge_gap_s", 0.0) * 1e3):
-                self.merge_gap_ms.setValue(float(mine["merge_gap_s"]) * 1e3)
+        record = self.app_knobs
+        self.knobs_before_move = None if record is None else dict(record)
+        was_writing, self._writing_knobs = self._writing_knobs, True
+        try:
+            for other_id, theirs in self._DETECTOR_DEFAULTS.items():
+                if other_id == module_id:
+                    continue
+                for key in mine:
+                    now = float(self._knob_value(key) or 0.0)
+                    if record is not None and (
+                            key not in record or not _near(now, float(record[key] or 0.0))):
+                        continue        # not the app's: the user typed it
+                    if not _near(now, theirs.get(key)):
+                        continue
+                    if key == "merge_gap_s":
+                        self.merge_gap_ms.setValue(float(mine[key]) * 1e3)
+                    else:
+                        self.min_dwell_s.setValue(float(mine[key]))
+                    if record is not None:
+                        record[key] = self._knob_value(key)
+        finally:
+            self._writing_knobs = was_writing
 
         self._refresh_detector_note()
         # The sweep and the recovery map are Schmitt-only; the run gate is re-pushed
@@ -5716,14 +5778,19 @@ class DetectionPanel(QWidget):
             self.cusum_rejoin.setChecked(bool(params["cusum_rejoin"]))
         elif whole:
             self.cusum_rejoin.setChecked(bool(CUSUM_EDGE_DEFAULTS["cusum_rejoin"]))
-        _apply("min_dwell_s", self.min_dwell_s.setValue, float)
-        # 0 IS the off state for these two spins, which is exactly what None means upstream.
-        _apply("max_dwell_s", self.max_dwell_s.setValue, lambda v: float(v or 0.0))
-        # ``merge_gap_s`` is stored in SECONDS (see params()) and displayed in MILLISECONDS,
-        # so it needs the s -> ms leg that ``max_dwell_s`` does not. This scaling is what
-        # keeps files written before the widget changed unit reading correctly: a stored
-        # 0.015 s is 15 ms on the form, never 0.015 ms.
-        _apply("merge_gap_s", self.merge_gap_ms.setValue, lambda v: float(v or 0.0) * 1e3)
+        # The two shared knobs are written for the app here (a seed, a restore), not typed.
+        was_writing, self._writing_knobs = self._writing_knobs, True
+        try:
+            _apply("min_dwell_s", self.min_dwell_s.setValue, float)
+            # 0 IS the off state for these two spins, which is exactly what None means upstream.
+            _apply("max_dwell_s", self.max_dwell_s.setValue, lambda v: float(v or 0.0))
+            # ``merge_gap_s`` is stored in SECONDS (see params()) and displayed in MILLISECONDS,
+            # so it needs the s -> ms leg that ``max_dwell_s`` does not. This scaling is what
+            # keeps files written before the widget changed unit reading correctly: a stored
+            # 0.015 s is 15 ms on the form, never 0.015 ms.
+            _apply("merge_gap_s", self.merge_gap_ms.setValue, lambda v: float(v or 0.0) * 1e3)
+        finally:
+            self._writing_knobs = was_writing
 
         # -- polarity ------------------------------------------------------
         if "polarity" in params:
@@ -6793,7 +6860,7 @@ class DetectionPanel(QWidget):
                 harmonics=int(kwargs["harmonics"]), freqs=explicit)
             settle_samples = int(np.ceil(settle_s * fs))
             cost = (
-                f" Required settling pad: {settle_s * 1000:.3g} ms "
+                f" Required settling pad: {clock.ms_text(settle_s * 1000, brief=True)} ms "
                 f"({settle_samples:,} samples per side)."
             )
             if settle_samples > filters.MAX_NOTCH_PAD_SAMPLES:
@@ -8417,7 +8484,10 @@ class _EventTableModel(QAbstractTableModel):
             {c: pd.Series(dtype=d) for c, (d, _, _) in SCHEMA.items()}
         )
         self._columns = list(self._df.columns)
-        self._quantities = {key: quantity_for(key, schema=SCHEMA) for key in self._columns}
+        #: The unit the currents in this table are in: the recording's, "" when it declares
+        #: none, None until somebody says (the headers then keep the unit the names spell).
+        self._units: str | None = None
+        self._quantities = self._column_quantities()
         #: Columns whose values were measured by an estimator that is no longer the
         #: configured one. Empty is the normal case. Held on the MODEL, not painted
         #: by a delegate over 5000 rows: the badge is a role the model answers, so
@@ -8434,8 +8504,24 @@ class _EventTableModel(QAbstractTableModel):
         self.beginResetModel()
         self._df = df
         self._columns = list(df.columns)
-        self._quantities = {key: quantity_for(key, schema=SCHEMA) for key in self._columns}
+        self._quantities = self._column_quantities()
         self.endResetModel()
+
+    def _column_quantities(self) -> dict:
+        return {key: with_recording_unit(quantity_for(key, schema=SCHEMA), self._units)
+                for key in self._columns}
+
+    @property
+    def units(self) -> str | None:
+        return self._units
+
+    def set_units(self, units: str | None) -> None:
+        """Head the current columns in the unit their numbers are in (see ``_units``)."""
+        if units == self._units:
+            return
+        self._units = units
+        self._quantities = self._column_quantities()
+        self.headerDataChanged.emit(Qt.Horizontal, 0, max(len(self._columns) - 1, 0))
 
     def set_clock_offset(self, offset_s: float | None) -> None:
         """The recording's ``t₀`` (+ layer nudge), so the time headers can name their clock."""
@@ -8815,7 +8901,7 @@ class _EventTableModel(QAbstractTableModel):
         storm would be wasteful."""
         self.beginResetModel()
         self._columns = list(self._df.columns)
-        self._quantities = {key: quantity_for(key, schema=SCHEMA) for key in self._columns}
+        self._quantities = self._column_quantities()
         self.endResetModel()
 
 
@@ -9233,6 +9319,9 @@ class EventTable(QWidget):
         self.view.setAlternatingRowColors(True)
         # The keys are curation, so they belong where the focus is.
         self.view.setFocusPolicy(Qt.StrongFocus)
+        # ...and Tab leaves the table: Qt's default steps it cell by cell for ever, changing the
+        # selected event at every row. j / k and the arrows move inside it.
+        self.view.setTabKeyNavigation(False)
         self.view.installEventFilter(self)
         # THE DETECTION LANDS HERE AND THE ROAD STOPPED HERE. This table had no
         # double-click handler and no context menu, so from the surface a detection
@@ -9638,6 +9727,18 @@ class EventTable(QWidget):
                 if text:
                     width = max(width, fm.horizontalAdvance(str(text)) + cell_pad)
             self.view.setColumnWidth(col, width)
+
+    def set_units(self, units: str | None) -> None:
+        """Tell the table the unit of its currents ("" when the recording declares none).
+
+        Pushed by the owner beside the events, from the same source as the Summary's, so one
+        number is never headed two ways on two tabs of one panel.
+        """
+        if units == self._model.units:
+            return
+        self._model.set_units(units)
+        self._autosize_columns()
+        self._refill_open_columns_popup()
 
     def set_clock_offset(self, offset_s: float | None) -> None:
         """Tell the table which clock its ``t_*`` columns are on relative to the trace.
@@ -10541,7 +10642,7 @@ class EstimatorCompareDialog(QDialog):
     Three things are shown, in the order he needs them:
 
     1. **the sentence** -- median depth before and after, the factor, and how many
-       events have a stamped baseline that moves more than 10 pA;
+       events have a stamped baseline that moves more than 10 in the channel's unit;
     2. **old vs new depth, per event**, against the y = x line, so a uniform
        rescaling and a per-event mess look different (they are: a clean file sits
        ON the line, the apo file fans out above it);
@@ -10553,7 +10654,8 @@ class EstimatorCompareDialog(QDialog):
     """
 
     def __init__(self, comparison: EstimatorComparison,
-                 parent: QWidget | None = None, *, can_remeasure: bool = True) -> None:
+                 parent: QWidget | None = None, *, can_remeasure: bool = True,
+                 units: str = "pA") -> None:
         super().__init__(parent)
         self.setWindowTitle("Compare baseline estimators")
         self.setMinimumWidth(620)
@@ -10561,7 +10663,7 @@ class EstimatorCompareDialog(QDialog):
 
         root = QVBoxLayout(self)
 
-        self.summary_label = QLabel(comparison.summary())
+        self.summary_label = QLabel(comparison.summary(units))
         self.summary_label.setWordWrap(True)
         self.summary_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         root.addWidget(self.summary_label)

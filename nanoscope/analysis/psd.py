@@ -762,10 +762,12 @@ def fft_magnitude(
     ``n``) Nyquist, which take ``|X_k| / sum(w)``. Dividing by the window's SUM rather
     than by ``n`` is the coherent-gain correction. At the first one or two bins, the
     Blackman-family tapers have overlapping positive- and negative-frequency lobes, so
-    ``2 |X_k| / sum(w)`` alone is phase-dependent. Those bins are solved as the exact
-    two-equation real-sinusoid system before their magnitude is reported. Thus a
-    bin-centred sinusoid reads its own peak amplitude, including immediately beside DC,
-    under all seven tapers the GUI offers.
+    ``2 |X_k| / sum(w)`` alone is phase-dependent. Under Blackman and Blackman-Harris the
+    first bin is solved as the exact two-equation real-sinusoid system before its
+    magnitude is reported; under flat top, whose wider lobe also reaches the bins beside a
+    tone, bins 1 and 2 are read from the analytic signal. Thus a bin-centred sinusoid
+    reads its own peak amplitude, including immediately beside DC, under all seven tapers
+    the GUI offers. The same overlap just below Nyquist is left as it is.
 
     Args:
         signal: 1-D span to transform (already sliced — this function never sees, and
@@ -823,6 +825,8 @@ def fft_magnitude(
     scale = 2.0 / float(np.sum(w))
     mag = np.abs(spec) * scale
     _correct_low_bin_window_overlap(spec, mag, w, str(window))
+    if str(window).lower() == "flattop" and n_bad == 0:
+        _read_flattop_low_bins(x, spec, mag, w)
     if mag.size:
         mag[0] *= 0.5                       # DC is not a two-sided pair
         if n % 2 == 0:
@@ -848,7 +852,7 @@ def _correct_low_bin_window_overlap(
     taper: np.ndarray,
     window: str,
 ) -> None:
-    """Remove near-DC mirror-lobe bias for the GUI's Blackman-family tapers.
+    """Remove near-DC mirror-lobe bias for the GUI's Blackman and Blackman-Harris tapers.
 
     For a real bin-centred sinusoid, with complex positive-frequency amplitude ``a``,
     the windowed coefficient at bin ``k`` is::
@@ -857,15 +861,16 @@ def _correct_low_bin_window_overlap(
 
     The familiar coherent-gain formula assumes ``W[2k] == 0``. That is true away from
     DC, and for Hann/Hamming/Bartlett/boxcar at every positive bin, but it is false in
-    the first lobe of Blackman, Blackman-Harris and flattop. Solving the equation and
-    its conjugate recovers ``2*abs(a)`` without phase bias. Only bins known to overlap
-    for the periodic SciPy windows exposed by the UI are touched; the remainder retain
-    the conventional, directly comparable coherent-gain spectrum.
+    the first lobe of Blackman and Blackman-Harris. Solving the equation and its
+    conjugate recovers ``2*abs(a)`` without phase bias. Only bins known to overlap for
+    the periodic SciPy windows exposed by the UI are touched; the remainder retain the
+    conventional, directly comparable coherent-gain spectrum. Flat top overlaps too, but
+    its lobe also carries a tone into the bins beside it, which this one-bin equation
+    cannot untangle: see :func:`_read_flattop_low_bins`.
     """
     correction_bins = {
         "blackman": 1,
         "blackmanharris": 1,
-        "flattop": 2,
     }.get(window.lower(), 0)
     if correction_bins == 0 or spectrum.size <= 1:
         return
@@ -875,8 +880,8 @@ def _correct_low_bin_window_overlap(
     sample = np.arange(n, dtype=np.float64)
     last = min(correction_bins, spectrum.size - 1)
     for k in range(1, last + 1):
-        # Directly evaluate only W[2] (and W[4] for flattop). This O(n) correction
-        # avoids a second full FFT of the taper on million-sample recordings.
+        # Directly evaluate only W[2]. This O(n) correction avoids a second full FFT of
+        # the taper on million-sample recordings.
         phase = np.exp((-2j * np.pi * (2 * k) / n) * sample)
         w2k = complex(np.dot(taper, phase))
         determinant = w0 * w0 - abs(w2k) ** 2
@@ -885,6 +890,39 @@ def _correct_low_bin_window_overlap(
         yk = complex(spectrum[k])
         a = (w0 * yk - w2k * np.conjugate(yk)) / determinant
         magnitude[k] = 2.0 * abs(a)
+
+
+def _read_flattop_low_bins(
+    span: np.ndarray,
+    spectrum: np.ndarray,
+    magnitude: np.ndarray,
+    taper: np.ndarray,
+) -> None:
+    """Read bins 1 and 2 of a flat-top spectrum from the span's analytic signal.
+
+    The flat-top main lobe reaches four bins each way, so beside DC a tone's own lobe and
+    the lobe of its mirror image at the negative frequency land in the same bins: a tone
+    of 7 on bin 2 read 15 in bin 1. The analytic signal ``x + i H{x}`` has no negative
+    frequencies, so its tapered transform ``Z`` has no mirror image, and a bin-centred
+    tone reads its own amplitude in its bin and no more than that beside it. The reading
+    is ``|Z[k]| / sum(w)``, with no factor 2 because the analytic signal already holds
+    twice the positive half. ``Z[k]`` is the tapered transform already in hand plus ``i``
+    times that of the Hilbert transform ``H{x}``, which costs one more FFT and its
+    inverse. A span that drifts reads higher in these two bins than its real transform
+    would. The Nyquist bin is left alone.
+    """
+    n = int(span.size)
+    last = min(2, (n - 1) // 2)
+    if last < 1:
+        return
+    # H{x} by two real transforms; irfft drops the DC and Nyquist terms, as H does.
+    quadrature = np.fft.irfft(-1j * np.fft.rfft(span), n) * taper
+    w0 = float(np.sum(taper))
+    sample = np.arange(n, dtype=np.float64)
+    for k in range(1, last + 1):
+        phase = np.exp((-2j * np.pi * k / n) * sample)
+        z = complex(spectrum[k]) + 1j * complex(np.dot(quadrature, phase))
+        magnitude[k] = abs(z) / w0
 
 
 def _log_peak_envelope(freqs: np.ndarray, values: np.ndarray,

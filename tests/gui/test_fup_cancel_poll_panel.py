@@ -252,13 +252,13 @@ def test_a_family_that_offers_no_interval_stays_silent(plots, qtbot):
     replicate is a 12-start optimisation) and SAYS so in its own warnings, which Details
     already prints. A second, emptier voice on the same subject is not honesty.
 
-    THE QUOTED SENTENCE MOVED (2026-12-18). ``8661d35`` gave ``fit_dwell_exp_gamma`` an
-    optional bootstrap, so "no CI for this family" became "no CI was requested", with
-    the way to ask for one named:
+    THE QUOTED SENTENCE MOVED (2026-12-18, and again in sweep 11). ``8661d35`` gave
+    ``fit_dwell_exp_gamma`` an optional bootstrap, so "no CI for this family" became "no CI
+    was requested". No control in the app can request one, so the sentence no longer says to:
 
         old  "no bootstrap CIs for this family: ..."
-        new  "no bootstrap CIs requested for this costly family; request a background
-              bootstrap to estimate uncertainty."
+        new  "no bootstrap CIs requested for this costly family, so no uncertainty
+              interval is computed for it."
 
     The reason the Plots window does not request it is recorded at
     ``PlotsWindow._exp_gamma_job``: 200 replicates of this family are 85-112 s of CPU on

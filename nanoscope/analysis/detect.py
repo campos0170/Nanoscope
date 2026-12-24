@@ -54,7 +54,9 @@ import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks, peak_widths
 
-from .baseline import BaselineConfig, characterisation_baseline, require_polarity
+from .baseline import (
+    BaselineConfig, BaselineResult, characterisation_baseline, require_polarity,
+)
 from .cancel import CancelFlag, check_cancelled, propagate_cancel
 from .characterize import characterize
 from .events import empty_df, n_clipped_boundary, span_provenance
@@ -89,6 +91,7 @@ __all__ = [
     "detect_polarity",
     "forced_polarity_warning",
     "detect_events",
+    "follow_measured_direction",
     "gap_window_samples",
     "group_starts_by_gap",
     # The occupancy floor lives here, next to the gap rule it brakes, because BOTH
@@ -684,7 +687,21 @@ def _validate_detection_timing(
         raise ValueError(f"merge_gap_s must be finite and >= 0, got {merge_gap_s!r}")
 
 
-def _unmeasurable_noise_message(noise: float, label: str, *, supplied_baseline: bool) -> str:
+def _on_one_value(cur: np.ndarray) -> np.ndarray | None:
+    """The samples on the one value that more than half of ``cur`` holds, as a mask; None when
+    no value holds that many, or when one holds them all. A recording digitised more coarsely
+    than its noise is like that, and no spread can be measured on it."""
+    on_it = cur == np.median(cur)
+    count = int(np.count_nonzero(on_it))
+    return on_it if 2 * count > cur.size and count < cur.size else None
+
+
+def _unmeasurable_noise_message(noise: float, label: str, *, supplied_baseline: bool,
+                                stepped: bool = False) -> str:
+    """The refusal of a run without measurable noise. ``stepped``: the trace was not filtered and
+    more than half its samples sit on one value (:func:`_on_one_value`). Of 448 synthetic
+    recordings like that which an Auto run refuses, it reads 400 rightly behind a low-pass at a
+    fifth of the sample rate; the other 48 have a noise of 0.3 digitiser steps."""
     if supplied_baseline:
         return (
             f"{label} after subtracting the supplied open-pore reference/baseline is "
@@ -692,7 +709,131 @@ def _unmeasurable_noise_message(noise: float, label: str, *, supplied_baseline: 
             "units and numeric precision: a reference far from this trace can erase "
             "its noise during subtraction."
         )
-    return f"{label} is {noise!r}; cannot set thresholds on a trace with no measurable noise."
+    said = f"{label} is {noise!r}; cannot set thresholds on a trace with no measurable noise."
+    if stepped:
+        said += (" More than half of its samples sit on one value. If it is digitised more "
+                 "coarsely than its noise, enable Low-pass on the Preprocess tab and check the "
+                 "events against the trace.")
+    return said
+
+
+#: How much of the commonest value a baseline may leave (:func:`leaves_the_commonest_value`). On
+#: 502 synthetic recordings of this kind, one masked the right way left at most 1.5 % of it; one
+#: masked the wrong way that found anything left nearly all of it.
+_COMMONEST_VALUE_LEFT = 0.05
+
+#: What an Auto run says instead of guessing (:func:`follow_measured_direction`). Of 138 synthetic
+#: recordings with an open pore that it stops on, a low-pass reads 122 rightly and an Override 26;
+#: of 24 with a pore blocked most of the time, 12 and 18.
+DIRECTION_UNCLEAR = (
+    "The direction of the events cannot be measured on this recording: more than half of its "
+    "samples sit on one value, and the baseline leaves that value. If the pore is open most of "
+    "the time, the recording is digitised more coarsely than its noise: enable Low-pass on the "
+    "Preprocess tab. If it is blocked most of the time, set Override, under Polarity, to events "
+    "down or events up. Check the events against the trace."
+)
+
+#: The same question where a baseline is only drawn or subtracted for a view: those read the
+#: trace before any preprocessing, so a low-pass is no way on there.
+DRAWN_DIRECTION_UNCLEAR = (
+    "The direction of the events cannot be measured on the trace before preprocessing, which this "
+    "baseline is calculated from: more than half of its samples sit on one value, and the baseline "
+    "leaves that value. Set Override, under Polarity, to events down or events up."
+)
+
+
+def leaves_the_commonest_value(result: BaselineResult, cur: np.ndarray, span: slice) -> bool:
+    """Does the baseline leave the one value that more than half the samples of ``cur`` hold?
+
+    The event-masked estimators mask one side only and take the side from a vote. A recording
+    digitised more coarsely than its noise can have more than half its samples on one value. The
+    vote then measures nothing on some windows and answers +1, which for downward events points
+    the mask the wrong way: the baseline settles on the blockade level and the table is the
+    open-pore stretches between the blockades (S11-11). The vote over that baseline agrees with
+    it, and only the value it left shows that something is wrong. It does not show what: in a
+    pore clogged most of the time the commonest value is the clog, and the baseline is right to
+    leave it. So nothing here chooses a direction. False on any other recording, and for an
+    estimate with no side.
+    """
+    on_it = _on_one_value(cur) if result.takes_a_side else None
+    if on_it is None:
+        return False
+    level = np.median(cur)
+    step = float(np.min(np.abs(cur[~on_it] - level)))
+    away = np.abs(result.baseline[span][on_it] - level) > step
+    return float(np.mean(away)) > _COMMONEST_VALUE_LEFT
+
+
+def follow_measured_direction(
+    result: BaselineResult,
+    cur: np.ndarray,
+    signal: np.ndarray,
+    fs: float,
+    *,
+    k: float,
+    config: BaselineConfig | None,
+    param_source: str = "default",
+    health: bool = True,
+    cache: bool = True,
+    span: slice = slice(None),
+    cancel: CancelFlag | None = None,
+    ask: str | None = DIRECTION_UNCLEAR,
+) -> tuple[BaselineResult, tuple[int, dict[str, Any]] | None]:
+    """The estimate an Auto run measures on, and `detect_polarity`'s vote over it.
+
+    Under Direction: Auto the door guesses which way the events run before it masks them, and
+    events longer than its two narrowest detrend windows (10 and 30 ms) can outvote the truth
+    (S11-10): the mask points away from the events, the baseline is pulled into them and depths
+    read a few percent shallow. So ``result``, the door's estimate of ``signal``, is judged by
+    the detector's vote on the residual ``cur - result.baseline[span]``. Where that measures a
+    direction the door did not mask, the estimate is taken once more with it, as a run with
+    that Override takes it. It is kept when the two agree, nothing was measured, or it has no
+    side (a user's open-pore reference). Once: there is no second rebuild.
+
+    The vote is None where there is no noise to take one with; the caller then meets the same
+    refusal it did before.
+
+    Raises:
+        ValueError: ``ask``, where the estimate leaves the value most samples hold
+            (:func:`leaves_the_commonest_value`): both votes can then be wrong together. Nothing
+            is raised with ``ask`` None, for a detector that has no Override to set and for a
+            caller that judges the estimate itself.
+    """
+    result, vote = _follow_the_vote(
+        result, cur, signal, fs, k=k, config=config, param_source=param_source, health=health,
+        cache=cache, span=span, cancel=cancel)
+    if ask and leaves_the_commonest_value(result, cur, span):
+        raise ValueError(ask)
+    return result, vote
+
+
+def _follow_the_vote(
+    result: BaselineResult, cur: np.ndarray, signal: np.ndarray, fs: float, *, k: float,
+    config: BaselineConfig | None, param_source: str, health: bool, cache: bool, span: slice,
+    cancel: CancelFlag | None,
+) -> tuple[BaselineResult, tuple[int, dict[str, Any]] | None]:
+    """:func:`follow_measured_direction` without its question."""
+    try:
+        vote = detect_polarity(cur, result.baseline[span], k=k)
+    except ValueError:
+        return result, None
+    measured = vote[0]
+    if (vote[1]["verdict"] != "measured" or result.polarity not in (-1, 1)
+            or measured == result.polarity):
+        return result, vote
+    check_cancelled(cancel)
+    again = characterisation_baseline(
+        signal, fs, config=config, polarity=measured, param_source=param_source,
+        health=health, cache=cache)
+    try:
+        revote = detect_polarity(cur, again.baseline[span], k=k)
+    except ValueError:
+        return again, None
+    # The record describes the residual the rows are measured on. Should that one point the
+    # other way again, the first vote stands: it is what chose this direction.
+    if revote[1]["verdict"] == "measured" and revote[0] == measured:
+        return again, revote
+    return again, vote
 
 
 @propagate_cancel
@@ -897,6 +1038,7 @@ def detect_events(
     baseline_provided = baseline is not None
     baseline_prov: dict[str, Any] = {}
     baseline_warnings: tuple[str, ...] = ()
+    vote: tuple[int, dict[str, Any]] | None = None    # `detect_polarity`'s, when already taken
     if baseline is None:
         # `work`, NOT `cur`. Both carry the same numbers — the door upcasts to float64 itself,
         # with the same `.astype(np.float64)` that produced `cur` — but `cur` is a FRESH OBJECT
@@ -913,6 +1055,10 @@ def detect_events(
             work, fs, config=baseline_config, polarity=est_polarity,
             param_source=baseline_param_source,
         )
+        if polarity is None:
+            result, vote = follow_measured_direction(
+                result, cur, work, fs, k=k_in, config=baseline_config,
+                param_source=baseline_param_source, cancel=cancel)
         base = _as_baseline(result.baseline, n)
         baseline_method = result.config.method
         baseline_prov = result.provenance()
@@ -932,11 +1078,12 @@ def detect_events(
             noise, "noise RMS", supplied_baseline=(
                 baseline_provided or bool(baseline_prov.get("baseline_reference_applied"))
             ) and bool(np.any(cur != cur[0])),
+            stepped=filter_cutoff_hz is None and _on_one_value(cur) is not None,
         ))
 
     # -- polarity: measure it (always, for the evidence record) --------------
     check_cancelled(cancel)
-    measured_polarity, evidence = detect_polarity(cur, base, k=k_in)
+    measured_polarity, evidence = vote or detect_polarity(cur, base, k=k_in)
     if polarity is None:
         polarity = measured_polarity
         polarity_source = "measured"

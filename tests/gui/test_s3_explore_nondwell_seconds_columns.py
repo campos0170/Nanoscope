@@ -149,7 +149,8 @@ def test_the_provenance_is_not_denied_when_the_recording_declares_it(qapp, qtbot
     w = _window(qtbot, "dwell_s", "exponential")
     # (the detection-limit line is still written in seconds, the unit min_dwell_s is
     # declared in, even though the truncation line below it reads in ms)
-    assert "detection limit t_min = 2e-05 s (from min_dwell_s)" in w.details_text()
+    # (half a sample at 50 kHz below the 2e-05 s gate: S11-66)
+    assert "detection limit t_min = 1e-05 s (from min_dwell_s)" in w.details_text()
     assert "provenance has no" not in _window(qtbot, col, "exponential").details_text()
 
 
@@ -193,7 +194,8 @@ def test_a_dwell_ceiling_still_names_the_detector(qapp, qtbot):
     line = next((ln for ln in w.details_text().splitlines() if "right truncation at" in ln), "")
     assert line, w.details_text()
     # 2026-11-11: 0.05 s reads "50 ms" (8661d35)
-    assert f"t_max={PROV['max_dwell_s'] * 1e3:g} ms" in line, line
+    # (the limit stands half a sample at 50 kHz above the longest dwell Max dwell keeps)
+    assert f"t_max={(PROV['max_dwell_s'] + 0.5 / PROV['fs']) * 1e3:g} ms" in line, line
     assert "detector max_dwell_s" in line, line
 
 

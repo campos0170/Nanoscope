@@ -10,8 +10,8 @@ THE TWO COLUMNS, AND WHAT THEY MEAN
 -----------------------------------
 Every event row already carries ``accepted`` (curation: does this survive?). We add
 one more, ``added`` (default ``False``): ``True`` only for events the user inserted
-by hand because the DETECTOR missed them. ``added`` events are always ``accepted``
-(you would not hand-add an event only to reject it).
+by hand because the DETECTOR missed them. A hand-added event starts ``accepted``;
+one the user then rejects is neither an event nor a miss.
 
 From those two flags, with the detector's output being "everything it emitted"
 (``added == False``) and the truth being "everything the user kept"
@@ -19,7 +19,7 @@ From those two flags, with the detector's output being "everything it emitted"
 
     TP  matched  = accepted & ~added            the model found it, the user kept it
     FP  spurious = ~accepted & ~added & ~auto   the model found it, the USER rejected it
-    FN  missed   = added                        the user added it; the model missed it
+    FN  missed   = accepted & added             the user added it; the model missed it
 
     precision = TP / (TP + FP)     of what the model flagged, how much was real
     recall    = TP / (TP + FN)     of the real events, how many the model found
@@ -47,9 +47,10 @@ yet), so scoring works the moment a detection exists, before any curation -- and
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -91,12 +92,14 @@ __all__ = [
     "build_training_frame",
     "training_provenance",
     "write_training_export",
+    "table_export_path",
     "training_export_paths",
     "BASELINE_CONTRACT_KEYS",
     "events_export_paths",
     "write_events_export",
     "CURATION_BLOCK_KEY",
     "curation_stamp",
+    "table_calibration_stamp",
 ]
 
 #: The baseline block every export sidecar carries, in provenance spelling. Built
@@ -463,7 +466,7 @@ def score_detection(df: pd.DataFrame) -> ScoreResult:
     detected = ~added & ~auto         # the model's output it stands behind
     tp_mask = accepted & ~added       # matched:  model found it, user kept it
     fp_mask = ~accepted & ~added & ~auto   # spurious: model found it, USER rejected it
-    fn_mask = added                   # missed:   user added it; model missed it
+    fn_mask = added & accepted        # missed:   user added it and kept it
 
     tp = int(tp_mask.sum())
     fp = int(fp_mask.sum())
@@ -677,9 +680,9 @@ def build_training_frame(
 ) -> pd.DataFrame:
     """Reduce a detection frame to the labelled-region training table.
 
-    Defaults to the ACCEPTED events -- the user's curated truth, which INCLUDES every
-    hand-added event (they are accepted by construction). Pass ``include_all=True`` to
-    keep the rejected (spurious) events too, so a model can also learn the negatives.
+    Defaults to the ACCEPTED events -- the user's curated truth, which includes the
+    hand-added events that are still accepted. Pass ``include_all=True`` to keep the
+    rejected (spurious) events too, so a model can also learn the negatives.
     These legacy choices are unchanged. ``selection='reviewed'`` instead keeps only
     human-reviewed decisions, of either sign, excluding unreviewed/unknown candidates and
     automatic detector rejections. ``selection='accepted'`` and ``selection='all'`` are
@@ -874,11 +877,20 @@ def training_provenance(
 
 
 def _json_safe(obj: Any) -> Any:
-    """Coerce numpy scalars/arrays (and nested containers) to JSON-encodable builtins."""
+    """Coerce numpy scalars/arrays (and nested containers) to JSON-encodable builtins.
+
+    A NaN or an infinity (a recording with no upward events has an infinite polarity ratio) is
+    written the way a project writes one: strict JSON has no such number, and ``json`` would put
+    the bare word ``Infinity`` in the sidecar, which R, JavaScript and ``jq`` refuse.
+    """
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if isinstance(obj, float) and not math.isfinite(obj):
+        from ..core.analysis_workspace import _Resources, _encode
+
+        return _encode(obj, _Resources(), "sidecar")
     if obj is None or isinstance(obj, (bool, int, float, str)):
         return obj
-    if isinstance(obj, np.generic):
-        return obj.item()
     if isinstance(obj, np.ndarray):
         return _json_safe(obj.tolist())
     if isinstance(obj, dict):
@@ -890,13 +902,42 @@ def _json_safe(obj: Any) -> Any:
     return str(obj)
 
 
+def table_calibration_stamp(calibration: Sequence[float] | None, stale: str = "") -> dict:
+    """The gain and offset a table's values were measured under, and why it is stale.
+
+    Additive sidecar keys (``cal_gain``, ``cal_offset``, ``stale``), so a CSV detected before a
+    gain change can be told from one detected after it. Empty for a caller that passes neither.
+    """
+    stamp: dict[str, Any] = {}
+    if calibration is not None:
+        gain, offset = calibration
+        stamp["cal_gain"], stamp["cal_offset"] = float(gain), float(offset)
+    if stale:
+        stamp["stale"] = str(stale)
+    return stamp
+
+
+def table_export_path(path: str | Path, keeps: tuple[str, ...] = (".csv",)) -> Path:
+    """The table a data export writes for the name ``path``. THE one rule for the table exports.
+
+    A name ending in an extension the export writes (``keeps``, matched without regard to
+    case) keeps it; any other name gets ``.csv`` appended. A base name may hold dots of its
+    own ("Zn 0.5mM", "run 2026.12.23") and ``Path.with_suffix`` takes the last of them for an
+    extension: it cut such a name there, so that two names alike up to their dot shared one
+    file. A sidecar, where an export writes one, is this path with its extension replaced by
+    ``.meta.json``.
+    """
+    p = Path(path)
+    return p if p.suffix.lower() in keeps else p.with_name(f"{p.name}.csv")
+
+
 def training_export_paths(path: str | Path) -> tuple[Path, ...]:
     """Every file :func:`write_training_export` will write for ``path``, in write order.
 
-    Two, not one: the table itself (with the suffix normalised exactly as the writer
-    normalises it — a bare name becomes ``.csv``) AND the ``<stem>.meta.json``
-    provenance sidecar. A GUI that confirms only the name the user typed silently
-    clobbers that sidecar, which is the same defect as the figure export's siblings.
+    Two, not one: the table itself (named by :func:`table_export_path`, exactly as the
+    writer names it) AND the ``<stem>.meta.json`` provenance sidecar. A GUI that confirms
+    only the name the user typed silently clobbers that sidecar, which is the same defect
+    as the figure export's siblings.
 
     The normalisation is shared with the writer (:func:`_training_data_path`) so the
     two can never disagree about which file is at stake.
@@ -908,13 +949,10 @@ def training_export_paths(path: str | Path) -> tuple[Path, ...]:
 def _training_data_path(path: str | Path) -> Path:
     """The table path :func:`write_training_export` will actually write.
 
-    ``.parquet`` selects parquet and is kept verbatim; anything else writes CSV, and a
-    bare (suffixless) name gains ``.csv``. THE one place this rule lives.
+    ``.parquet`` selects parquet and ``.csv`` CSV, each kept as typed; any other name writes
+    CSV with ``.csv`` appended (:func:`table_export_path`).
     """
-    path = Path(path)
-    if path.suffix.lower() == ".parquet":
-        return path
-    return path.with_suffix(".csv") if path.suffix == "" else path
+    return table_export_path(path, keeps=(".csv", ".parquet"))
 
 
 def events_export_paths(path: str | Path) -> tuple[Path, ...]:
@@ -923,8 +961,7 @@ def events_export_paths(path: str | Path) -> tuple[Path, ...]:
     Two, not one: the CSV and its ``<stem>.meta.json`` provenance sidecar. Same
     contract, and the same reason, as :func:`training_export_paths`.
     """
-    p = Path(path)
-    data = p.with_suffix(".csv") if p.suffix == "" else p
+    data = table_export_path(path)
     return (data, data.with_suffix(".meta.json"))
 
 
@@ -1157,6 +1194,8 @@ def write_events_export(
     source_df: pd.DataFrame | None = None,
     include_added: bool = True,
     n_added_excluded: int = 0,
+    calibration: Sequence[float] | None = None,
+    stale: str = "",
 ) -> dict[str, Path]:
     """Write an events table as CSV, plus the provenance sidecar that describes it.
 
@@ -1219,18 +1258,19 @@ def write_events_export(
         **clock_stamp(df, meta=meta, t0_s=t0_s, provenance=prov),
         **curation_stamp(df, n_total=n_total, source_df=source_df, provenance=prov,
                          include_added=include_added, n_added_excluded=n_added_excluded),
+        **table_calibration_stamp(calibration, stale),
         "provenance": prov,
     }
     with staged_write_set() as group:
         df.to_csv(group.stage(data_path), index=False)
-        group.stage(meta_path).write_text(json.dumps(_json_safe(meta), indent=2))
+        group.stage(meta_path).write_text(
+            json.dumps(_json_safe(meta), indent=2, allow_nan=False))
     return {"data": data_path, "meta": meta_path}
 
 
 def levels_export_paths(path: str | Path) -> tuple[Path, ...]:
     """Every file :func:`write_levels_export` will write. Same two-file contract as events."""
-    p = Path(path)
-    data = p.with_suffix(".csv") if p.suffix == "" else p
+    data = table_export_path(path)
     return (data, data.with_suffix(".meta.json"))
 
 
@@ -1266,6 +1306,8 @@ def write_levels_export(
     wide: bool = False,
     meta: Any = None,
     t0_s: float | None = None,
+    calibration: Sequence[float] | None = None,
+    stale: str = "",
 ) -> dict[str, Path]:
     """Write a CUSUM level table as CSV, plus the sidecar that describes it.
 
@@ -1303,11 +1345,13 @@ def write_levels_export(
         "columns": list(out.columns),
         "cusum_params": dict(cusum_params or {}),
         **clock_stamp(out, meta=meta, t0_s=t0_s, provenance=prov),
+        **table_calibration_stamp(calibration, stale),
         "provenance": prov,
     }
     with staged_write_set() as group:
         out.to_csv(group.stage(data_path), index=False)
-        group.stage(meta_path).write_text(json.dumps(_json_safe(meta), indent=2))
+        group.stage(meta_path).write_text(
+            json.dumps(_json_safe(meta), indent=2, allow_nan=False))
     return {"data": data_path, "meta": meta_path}
 
 
@@ -1323,11 +1367,13 @@ def write_training_export(
     meta: Any = None,
     t0_s: float | None = None,
     include_added: bool = True,
+    calibration: Sequence[float] | None = None,
+    stale: str = "",
 ) -> dict[str, Path]:
     """Write the curated events of ``df`` as a training table, plus a provenance sidecar.
 
-    ``path`` chooses the format by suffix: ``.parquet`` writes parquet, anything else
-    (``.csv`` or bare) writes CSV. A ``<stem>.meta.json`` sidecar carrying
+    ``path`` chooses the format by suffix: ``.parquet`` writes parquet, anything else writes
+    CSV under the name :func:`table_export_path` gives it. A ``<stem>.meta.json`` sidecar carrying
     :func:`training_provenance` is written next to it so the export is reproducible.
     ``selection`` accepts the stable values in :data:`TRAINING_SELECTIONS`; leaving it
     ``None`` retains the legacy ``include_all`` behaviour exactly.
@@ -1366,11 +1412,13 @@ def write_training_export(
         df=written, source_df=source,
         include_added=include_added, n_added_excluded=n_excluded,
     )
+    meta.update(table_calibration_stamp(calibration, stale))
     with staged_write_set() as group:
         staged_data = group.stage(path)
         if path.suffix.lower() == ".parquet":
             out.to_parquet(staged_data, engine="pyarrow", index=False)
         else:
             out.to_csv(staged_data, index=False)
-        group.stage(meta_path).write_text(json.dumps(meta, indent=2))
+        group.stage(meta_path).write_text(
+            json.dumps(_json_safe(meta), indent=2, allow_nan=False))
     return {"data": path, "meta": meta_path}

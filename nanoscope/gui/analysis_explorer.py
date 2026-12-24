@@ -163,6 +163,7 @@ class AnalysisExplorer(QtWidgets.QMainWindow):
         header = self._build_header()
         self._build_retired_buttons(header)
         self._refusal_route: str | None = None
+        self._refusal_figure: str | None = None
         root.addWidget(self._build_refusal_banner())
 
         self._tabs = QtWidgets.QTabWidget()
@@ -488,6 +489,7 @@ class AnalysisExplorer(QtWidgets.QMainWindow):
         record = self._figure_workspace.get(figure_id) if self._figure_workspace is not None else None
         name = record.spec.name if record is not None else "Figure"
         self._refusal_route = None
+        self._refusal_figure = figure_id
         self._refusal_label.setText(f"{name}: {reason}")
         self._refusal.show()
 
@@ -739,8 +741,16 @@ class AnalysisExplorer(QtWidgets.QMainWindow):
             self._home.set_current_route(route)
         self.show_home()
         self._refusal_route = route
+        self._refusal_figure = None
         label = ANALYSIS_LABELS.get(route, "This tool")
         self._refusal_label.setText(f"{label} cannot open yet. {reason}".strip())
+        self._refusal.show()
+
+    def show_note(self, text: str) -> None:
+        """Say ``text`` in the banner, for a press that has nothing to show for itself."""
+        self._refusal_route = None
+        self._refusal_figure = None
+        self._refusal_label.setText(text)
         self._refusal.show()
 
     def refusal_text(self) -> str:
@@ -750,7 +760,13 @@ class AnalysisExplorer(QtWidgets.QMainWindow):
     @QtCore.Slot()
     def clear_refusal(self) -> None:
         self._refusal_route = None
+        self._refusal_figure = None
         self._refusal.hide()
+
+    def clear_figure_refusal(self, figure_id: str) -> None:
+        """That figure has now updated, so the banner about its refused update is old news."""
+        if figure_id == self._refusal_figure:
+            self.clear_refusal()
 
     @QtCore.Slot()
     def _sync_refusal(self) -> None:

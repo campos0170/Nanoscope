@@ -29,8 +29,10 @@ Preprocess stage applied, the low-pass left to the detector as in a Detect run):
 THE NOISE IT COUNTS ON is the recording and nothing else: about 8 minutes of it at most, in
 equal pieces of at most a minute spread over its length (whole pieces are taken, so the count
 can run up to one piece over the minutes wanted), and ``FalseRate.noise_minutes`` is always
-minutes of the recording. A recording shorter than 4 / target minutes gets a short bench, the 95 % bound
-that goes with it, and a note that says so; no noise is added to lengthen it. (An earlier
+minutes of the recording, the ones counted on: the pieces less what is left out beside their deep
+events (above). Where fewer than 4 / target minutes are counted (the recording is shorter, the
+tool takes no more, or time was left out beside deep events) a note says so and why, with the
+95 % bound that goes with what was counted; no noise is added to lengthen it. (An earlier
 version pooled surrogates of the noise with the recording. `truth.aaft_surrogate` returns a
 permutation of its input, so a copy has the recording's own samples and fires where they do: it
 shrank the stated bound without adding evidence, and was taken out.)
@@ -147,8 +149,8 @@ class TuningRequest:
 
 @dataclass(frozen=True)
 class FalseRate:
-    """False events counted on ``noise_minutes`` of the recording (never more than it has), with
-    a one-sided 95 % upper bound."""
+    """False events counted on ``noise_minutes`` of the recording (never more than it has; the
+    spans left out beside deep events are not among them), with a one-sided 95 % upper bound."""
 
     n_false: int
     noise_minutes: float
@@ -333,6 +335,11 @@ class _Piece:
     @property
     def guarded_samples(self) -> int:
         return int(np.sum(self.guard[1] - self.guard[0]))
+
+    @property
+    def counted_minutes(self) -> float:
+        """Minutes of the piece outside `guard`: what a false-event count on it was made on."""
+        return (self.data.size - self.guarded_samples) / self.raw.sample_rate_hz / 60.0
 
 
 @dataclass(frozen=True)
@@ -528,6 +535,11 @@ class _Study:
             deepest = self.run(data, baseline, self.strictest()).df
             self.pieces.append(_Piece(raw, data, baseline, mirror,
                                       _guard_spans(deepest, data.size, pad)))
+        if not self.minutes > 0:
+            raise ValueError(
+                f"Every sample of this recording lies within {_ms(OPPOSITE_GUARD_S)} of one of its "
+                "deepest events, so there is no noise left to count false events on. Use a longer "
+                "recording, or one with fewer events, and measure again.")
 
     def vote_direction(self, traces: list[np.ndarray]) -> None:
         """Which way do the events run? Ask the detector, as a Detect run on Auto does.
@@ -559,8 +571,14 @@ class _Study:
 
     @property
     def minutes(self) -> float:
-        """Minutes of the recording the false events are counted on (the pieces)."""
-        return float(sum(p.minutes for p in self.pieces))
+        """Minutes of the recording the false events are counted on: the pieces, less the guarded
+        spans, where a detection is not counted."""
+        return float(sum(p.counted_minutes for p in self.pieces))
+
+    @property
+    def guarded_minutes(self) -> float:
+        """The minutes of the pieces that lie in a guarded span (`minutes` leaves them out)."""
+        return float(sum(p.guarded_samples / p.raw.sample_rate_hz for p in self.pieces) / 60.0)
 
     @property
     def guarded_share(self) -> float:
@@ -632,7 +650,7 @@ class _Study:
         n, minutes = 0, 0.0
         for p in self.pieces:
             n += _outside_the_guard(self.run(p.mirror, p.baseline, full).df, p.guard)
-            minutes += p.minutes
+            minutes += p.counted_minutes       # not p.minutes: nothing is counted in the guard
             if n > give_up_above:
                 break
         return _false_rate(n, minutes)
@@ -1010,10 +1028,10 @@ def suggest_settings(rec: SynthRecording, request: TuningRequest, *,
     ``filter_cutoff_hz``) and is handed on as such, never dropped. Nothing is detected in the
     recording and no setting is changed. The recording's noise is measured in the direction
     opposite to its events, leaving out what lies within 2 ms of a deep event (see
-    `_Study.false_events`); a bench shorter than 4 / target minutes is reported as such, with
-    the bound it gives. The settings covered are `SettingsSuggestion`'s: for Schmitt Min dwell
-    only when the shortest event asked for is not the form's (``request.detect_kwargs`` always
-    holds the form's), for CUSUM always.
+    `_Study.false_events`); fewer than 4 / target minutes counted is reported as such, with its
+    cause and the bound it gives. The settings covered are `SettingsSuggestion`'s: for Schmitt
+    Min dwell only when the shortest event asked for is not the form's
+    (``request.detect_kwargs`` always holds the form's), for CUSUM always.
 
     Cancellation is the ambient token (`analysis.cancel.check_cancelled`, polled before every
     detection). ``progress(fraction, message)`` is called with a fraction that only rises and
@@ -1167,18 +1185,33 @@ def _notes(st: _Study, out: _Outcome, changed: tuple[str, ...], false_chosen: Fa
             "this recording; this tool does not look past the ends of its ladders, so a lower "
             "threshold was not tried.")
     wanted = _per_minute(target)
-    if st.minutes + 1e-9 < min(needed, _MAX_BENCH_MIN):
+    # Whether the noise is enough for the limit is judged on the minutes counted, which leave
+    # the guarded spans out, and the sentence says why they fall short: the recording holds too
+    # little, the tool takes no more than `_MAX_BENCH_MIN`, or time was left out. Where time was
+    # left out it is named beside either of the other two.
+    bound = _num(upper95_per_min(0, st.minutes))
+    left_out = f"{st.guarded_minutes:.1f} min"
+    beside = f"lay within {_ms(OPPOSITE_GUARD_S)} of deep events and was left out"
+    if st.minutes + st.guarded_minutes + 1e-9 < min(needed, _MAX_BENCH_MIN):
+        also = f", and another {left_out} {beside}" if round(st.guarded_minutes, 1) > 0 else ""
         notes.append(
             f"The noise measured here is {st.minutes:.1f} min, shorter than the {needed:.1f} "
-            f"min that {wanted} needs. With no false event seen the rate could still be as "
-            f"high as {_num(upper95_per_min(0, st.minutes))} per minute (95 % bound), so read "
-            "the false-event counts as rough.")
+            f"min that {wanted} needs{also}. With no false event seen the rate could still be as "
+            f"high as {bound} per minute (95 % bound), so read the false-event counts as rough.")
     elif needed > _MAX_BENCH_MIN:
+        most = f"about {_MAX_BENCH_MIN:.0f} min is the most this tool takes"
+        if round(st.minutes, 1) < _MAX_BENCH_MIN and round(st.guarded_minutes, 1) > 0:
+            most += f", and {left_out} of what it took {beside}"
         notes.append(
             f"A limit of {wanted} needs about {needed:.0f} min of noise to resolve; "
-            f"{st.minutes:.1f} min was measured (about {_MAX_BENCH_MIN:.0f} min is the most this "
-            "tool takes), so no setting can be shown to be below "
-            f"{_num(upper95_per_min(0, st.minutes))} per minute.")
+            f"{st.minutes:.1f} min was measured ({most}), so no setting can be shown to be "
+            f"below {bound} per minute.")
+    elif round(st.minutes, 1) < round(needed, 1) and round(st.guarded_minutes, 1) > 0:
+        notes.append(
+            f"The noise counted here is {st.minutes:.1f} min, shorter than the {needed:.1f} "
+            f"min that {wanted} needs, because another {left_out} {beside}. With no false "
+            f"event seen the rate could still be as high as {bound} per minute (95 % bound), "
+            "so read the false-event counts as rough.")
     if out.merge_raised_from is not None:
         gap = chosen.full["merge_gap_s"]
         notes.append(
@@ -1222,9 +1255,10 @@ def _notes(st: _Study, out: _Outcome, changed: tuple[str, ...], false_chosen: Fa
     notes.append(_direction_note(st))
     share = st.guarded_share
     guard = (f"Detections within {_ms(OPPOSITE_GUARD_S)} of the deepest events (the ones the "
-             f"strictest setting finds, {_num(100.0 * share)} % of the recording) were left out: "
-             "beside a deep event a filter or smoother can make the trace overshoot the "
-             "baseline, and that overshoot is not noise." if share > 0 else
+             f"strictest setting finds, {_num(100.0 * share)} % of the recording) were left out, "
+             "and that time is not in the minutes counted: beside a deep event a filter or "
+             "smoother can make the trace overshoot the baseline, and that overshoot is not "
+             "noise." if share > 0 else
              f"Detections within {_ms(OPPOSITE_GUARD_S)} of a deep event would have been left "
              "out (a filter or smoother can make the trace overshoot the baseline there), but "
              "the strictest setting finds no events in this recording, so nothing was.")

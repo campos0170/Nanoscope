@@ -39,7 +39,7 @@ STEPS = (
         "estimator: Estimate window settings proposes windows; Use proposed windows confirms them. The overlay "
         "before confirmation still uses the old windows. Known open-pore current accepts a signed current "
         "in calibrated pA, for example −120 pA, not its positive magnitude. Selected open-pore intervals "
-        "uses trustworthy quiet regions: enter ordered start/end times in seconds from the recording start "
+        "uses trustworthy quiet regions: enter ordered start/end times in milliseconds from the recording start "
         "or copy Measure cursors. Use Constant for a stable level or Linear with at least two intervals "
         "for supported drift; intervening drift and held endpoints remain assumptions. Never copy another "
         "recording's reference blindly. In either user-reference mode, press Preview reference and detection "
@@ -69,14 +69,16 @@ STEPS = (
         (("Event inspector…", "event_inspector"), ("Event gallery…", "event_gallery"))),
     GuideStep("6 · Make a figure",
         "Open Distributions for histograms/scatter, Distribution summaries for ECDF/box/violin, or "
-        "Comparison figures for cross-source panels. Use Data → Analysis → Appearance → Export. Check "
+        "Comparison figures for cross-source panels. Set the figure up under Data & analysis, press Update "
+        "plot, style it under Format, then use Export ▾. Check "
         "which sources and acceptance filter are selected. Opening a live tool can compute or update its "
         "view; appearance edits do not rerun analysis. A fitted curve is not evidence that its model is valid.",
         "I can name the source data, axis units and analysis behind my figure.",
         (("Distributions…", "distributions"), ("Analysis home…", "analysis_home"))),
     GuideStep("7 · Export and save",
         "Use the figure's Export controls for PNG/PDF/SVG, physical dimensions and print-readability details. "
-        "Save to Figure Library freezes its picture and numbers; a bundle includes data/configuration/provenance. "
+        "Export ▾ ▸ Snapshot to Figures… freezes its picture and numbers; a bundle includes "
+        "data/configuration/provenance. "
         "Save Project retains your workspace and library. An exported picture is not a resumable project, "
         "and a saved snapshot does not verify unavailable live recordings. Keep required source files too.",
         "I understand the difference between exporting a figure, saving a snapshot and saving the project.",

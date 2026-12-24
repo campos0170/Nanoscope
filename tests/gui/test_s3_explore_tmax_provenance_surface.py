@@ -44,6 +44,8 @@ from nanoscope.gui.plots_panel import PlotsWindow
 
 DET_MIN_S = 2.0e-4
 DET_MAX_S = 5.0e-2
+#: The detector's upper limit for a dwell fit: half a sample above the longest dwell it keeps.
+CEILING_S = DET_MAX_S + 0.5 / 50_000.0
 N = 900
 
 
@@ -112,7 +114,7 @@ def test_the_detector_ceiling_is_credited_to_the_detector(qapp, qtbot):
     """Nothing typed: ``max_dwell_s`` IS the modelled bound, and is named."""
     w = _window(qtbot, "dwell_s")
     line = _modelled(w)
-    assert f"t_max={DET_MAX_S * 1e3:g} ms" in line, line      # 0.05 s, read in ms
+    assert f"t_max={CEILING_S * 1e3:g} ms" in line, line      # 0.05001 s, read in ms
     assert "detector max_dwell_s" in line, line
     assert w.fit_result().meta["t_max_source"] == stats.T_MAX_FROM_DETECTOR
 
@@ -132,7 +134,7 @@ def test_a_typed_ceiling_above_the_detectors_loses_and_says_so(qapp, qtbot):
     """The intersection keeps the detector's bound, so the detector's story is the true one."""
     w = _window(qtbot, "dwell_s", hi="9.0")
     line = _modelled(w)
-    assert f"t_max={DET_MAX_S * 1e3:g} ms" in line, line      # typed 9 s lost to 50 ms
+    assert f"t_max={CEILING_S * 1e3:g} ms" in line, line      # typed 9 s lost to 50 ms
     assert "detector max_dwell_s" in line, line
     assert w.fit_result().meta["t_max_source"] == stats.T_MAX_FROM_DETECTOR
 
@@ -173,7 +175,8 @@ def test_the_label_does_not_move_the_numbers(qapp, qtbot):
     w = _window(qtbot, "dwell_s", hi="4e-3")
     fit = w.fit_result()
     dwell = _frame()["dwell_s"].to_numpy()
-    direct = stats.fit_dwell_exponential(dwell[dwell <= 4e-3], t_min=DET_MIN_S,
+    # the window's limit stands half a sample below the detector's gate (S11-66)
+    direct = stats.fit_dwell_exponential(dwell[dwell <= 4e-3], t_min=DET_MIN_S - 0.5 / 50_000.0,
                                          t_max=4e-3, n_boot=0)
     assert fit.n == direct.n
     assert fit.params["tau_1"] == pytest.approx(direct.params["tau_1"], rel=1e-9)

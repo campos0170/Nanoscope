@@ -820,7 +820,7 @@ _ROOT_FIELDS = {
     "distribution_summaries": {"schema_version", "draft", "applied", "appearance", "source_appearance", "source_recipes", "snapshot", "stale", "view_range", "table_resources"},
     "comparison_figures": {"schema_version", "draft", "applied", "appearance", "source_appearance", "source_recipes", "snapshot", "stale", "canvas_view", "table_resources"},
     "iv": {"points", "exclusions", "appearance", "fit", "details_text", "headline"},
-    "event_waveforms": {"source", "units", "accepted_event_count", "config", "density_counts", "amplitude_warnings", "amplitude_snapshot_units", "density_edges", "ensemble", "ensemble_band", "ensemble_alignment", "ensemble_input_count", "ensemble_unalignable_count", "pending_analysis"},
+    "event_waveforms": {"source", "units", "table_units", "accepted_event_count", "config", "density_counts", "amplitude_warnings", "amplitude_snapshot_units", "density_edges", "ensemble", "ensemble_band", "ensemble_alignment", "ensemble_input_count", "ensemble_unalignable_count", "pending_analysis"},
     "noise": {"config", "curves", "fft", "spectrogram", "all_points", "histogram_levels", "compute_notes", "pending_analysis", "signal"},
     "voltage_series": {"config", "series", "series_excluded", "point_sources", "fit", "not_in_fit", "details_text", "warning_text", "headline"},
     "subpopulations": {"source", "accepted_event_ids", "report", "report_features_fingerprint", "subtitle", "view", "assignment_state", "assignment_reason", "curation_note", "appearance"},

@@ -37,6 +37,94 @@ _FIELDS = MappingProxyType({
     'pore_id': ('Pore ID', '-', 'categorical', ''),
     'start_idx': ('Start sample', 'sample', 'sample', ''),
     'end_idx': ('End sample', 'sample', 'sample', ''),
+    # The app's own bookkeeping and audit columns. None of them is a quantity whose unit
+    # could be unknown, so none of them is to say that it is.
+    'orig_start_idx': ('Original start sample', 'sample', 'sample', ''),
+    'orig_end_idx': ('Original end sample', 'sample', 'sample', ''),
+    'source': ('Source', '-', 'categorical', ''),
+    'review': ('Review', '-', 'categorical', ''),
+    'added': ('Added', '-', 'categorical', ''),
+    'amplitude_method': ('Amplitude method', '-', 'categorical', ''),
+    'amplitude_status': ('Amplitude status', '-', 'categorical', ''),
+    'amplitude_units': ('Amplitude units', '-', 'categorical', ''),
+    'amplitude_provenance_json': ('Amplitude provenance', '-', 'categorical', ''),
+    'amplitude_level_pA': ('Amplitude level', 'pA', 'current', ''),
+    'amplitude_baseline_pA': ('Amplitude baseline', 'pA', 'current', ''),
+    'amplitude_start_idx': ('Amplitude start sample', 'sample', 'sample', ''),
+    'amplitude_end_idx': ('Amplitude end sample', 'sample', 'sample', ''),
+    # Hand-made rows: what was typed, where a row came from and how its edges were drawn.
+    'note': ('Note', '-', 'categorical', ''),
+    'origin': ('Origin', '-', 'categorical', ''),
+    'legacy_measurement_ids': ('Legacy measurement IDs', '-', 'categorical', ''),
+    'bounds_source': ('Bounds source', '-', 'categorical', ''),
+    'drawn_start_idx': ('Drawn start sample', 'sample', 'sample', ''),
+    'drawn_end_idx': ('Drawn end sample', 'sample', 'sample', ''),
+    'fit_json': ('Edge fit record', '-', 'categorical', ''),
+    # A Reconciled table: which detectors found each event and whether they agreed.
+    'consensus_contributors': ('Consensus contributors', '-', 'categorical', ''),
+    'consensus_canonical_source': ('Consensus canonical source', '-', 'categorical', ''),
+    'consensus_canonical_module': ('Consensus canonical module', '-', 'categorical', ''),
+    'consensus_label_conflicts': ('Consensus label conflicts', '-', 'categorical', ''),
+    'consensus_curation_conflict': ('Consensus curation conflict', '-', 'categorical', ''),
+    'consensus_support': ('Consensus support', '-', 'count', ''),
+    'consensus_members': ('Consensus members', '-', 'count', ''),
+    # The measurement table's stamp, and the columns of a sub-state level table.
+    'signal_basis': ('Signal basis', '-', 'categorical', ''),
+    'label': ('Label', '-', 'categorical', ''),
+    'level_idx': ('Level index', '-', 'count', ''),
+    'level_pA': ('Level current', 'pA', 'current', ''),
+    'step_pA': ('Level step', 'pA', 'current', ''),
+    # The review table a study opens in the main workspace: the columns that identify, index or
+    # flag a row, and the settings stamped on every row. The study's own measurements are not
+    # listed here.
+    'study_enter_thr': ('Study enter probability', '-', 'dimensionless', ''),
+    'study_exit_thr': ('Study exit probability', '-', 'dimensionless', ''),
+    'study_merge_ms': ('Study merge gap', 'ms', 'duration', ''),
+    'study_min_event_ms': ('Study minimum event duration', 'ms', 'duration', ''),
+    'study_min_depth_sigma': ('Study minimum depth (quiet MAD sigma)', '-', 'dimensionless', ''),
+    'study_acceptance_floor_pA': ('Study acceptance floor', 'pA', 'current', ''),
+    'study_kind': ('Study event kind', '-', 'categorical', ''),
+    'study_polarity': ('Study polarity', '-', 'categorical', ''),
+    'study_detector_match': ('Study detector match', '-', 'categorical', ''),
+    'study_cusum_match': ('Study CUSUM match', '-', 'categorical', ''),
+    'study_student_match': ('Study student match', '-', 'categorical', ''),
+    'study_cusum_resistive_match': ('Study resistive CUSUM match', '-', 'categorical', ''),
+    'study_cusum_event_id': ('Study CUSUM event ID', '-', 'categorical', ''),
+    'study_threshold_event_id': ('Study threshold event ID', '-', 'categorical', ''),
+    'study_student_event_id': ('Study student event ID', '-', 'categorical', ''),
+    'study_cusum_resistive_event_id': ('Study resistive CUSUM event ID', '-', 'categorical', ''),
+    'study_threshold_resistive_event_id':
+        ('Study resistive threshold event ID', '-', 'categorical', ''),
+    'study_precursor_of_conductive': ('Study precursor of conductive', '-', 'categorical', ''),
+    'study_fast_recovery_inside_region':
+        ('Study fast recovery inside region', '-', 'categorical', ''),
+    'study_exit_spike': ('Study exit spike', '-', 'categorical', ''),
+    'study_review_policy': ('Study review policy', '-', 'categorical', ''),
+    'study_tag': ('Study tag', '-', 'categorical', ''),
+    'study_event_id': ('Study event ID', '-', 'categorical', ''),
+    'study_start_idx': ('Study start sample', 'sample', 'sample', ''),
+    'study_end_idx': ('Study end sample', 'sample', 'sample', ''),
+    'study_n_samples': ('Study samples', 'sample', 'sample', ''),
+    'study_quiet_samples': ('Study quiet samples', 'sample', 'sample', ''),
+    'study_window': ('Study model window', 'sample', 'sample', ''),
+    'study_passes_gate': ('Study passes gate', '-', 'categorical', ''),
+    'study_accepted': ('Study accepted', '-', 'categorical', ''),
+    'study_accepted_base': ('Study accepted, base', '-', 'categorical', ''),
+    'study_accepted_sigma': ('Study accepted, sigma', '-', 'categorical', ''),
+    'study_automatic_accepted': ('Study accepted automatically', '-', 'categorical', ''),
+    'study_context_valid': ('Study context valid', '-', 'categorical', ''),
+    'study_edge_event': ('Study edge event', '-', 'categorical', ''),
+    'study_time_block': ('Study time block', '-', 'count', ''),
+    'study_subpop': ('Study subpopulation', '-', 'count', ''),
+    'study_subpop_confidence': ('Study subpopulation confidence', '-', 'dimensionless', ''),
+    'study_event_review': ('Study event review', '-', 'categorical', ''),
+    'study_event_review_conflict': ('Study review conflict', '-', 'categorical', ''),
+    'study_detector': ('Study detector', '-', 'categorical', ''),
+    'study_detector_file': ('Study detector file', '-', 'categorical', ''),
+    'study_detector_md5': ('Study detector MD5', '-', 'categorical', ''),
+    'study_i0_mode': ('Study I0 mode', '-', 'categorical', ''),
+    'study_I0_source': ('Study I0 source', '-', 'categorical', ''),
+    'study_amplitude_baseline_mode': ('Study amplitude baseline mode', '-', 'categorical', ''),
     'n_samples': ('Samples', 'sample', 'sample', ''),
     't_start_s': ('Start time', 's', 'clock', 'recording'),
     't_end_s': ('End time', 's', 'clock', 'recording'),
@@ -213,6 +301,69 @@ def quantity_for(key, *, schema=None, declared_unit=None, quantity=None, clock_b
         extra={'description': description, 'dtype': dtype})
 
 
+def with_recording_unit(quantity, units):
+    """A current or charge column re-declared in the unit its numbers are really in.
+
+    The schema and the catalog spell pA because the column names do (the names are a fixed
+    contract); the numbers are in the recording's own unit. ``units`` None leaves the column
+    as spelled (nobody has said what the recording declares); "" is an explicit unknown.
+    """
+    if units is None or quantity.quantity not in ('current', 'charge'):
+        return quantity
+    declared = f'{units}*s' if units and quantity.quantity == 'charge' else units
+    return replace(quantity, stored_unit=declared, display_unit=declared,
+                   known=bool(declared) and units != 'mixed units', source='source-unit')
+
+
+def stored_units(session, doc_id, channel, fingerprint, stamp, *, manual=False, held=None):
+    """The unit of currents measured on a channel under the ``(gain, offset)``
+    ``fingerprint`` ("" when nothing declares one).
+
+    While that calibration is live the channel's label says it, and a label edit says it
+    again at once, because a label leaves the numbers as they are. After a gain or offset
+    edit the numbers are still the old calibration's: the label that calibration was last
+    live under names them (``Session.unit_label_under``), and where neither this session nor
+    the project it opened remembers that label, the run's own ``stamp`` does. The stamp also
+    stands where the label is blank, a unit withdrawn in Calibration after the table was
+    stamped with it. The exception is a ``manual`` table stamped "pA", which is also what a
+    Manual table says when the recording declared nothing.
+
+    ``held`` is the name a figure saved with these very rows, or gave them last. Where nobody
+    remembers the label it goes before the stamp, which knows nothing of a unit corrected
+    after the run.
+    """
+    try:
+        calibration = session.calibration(doc_id, int(channel))
+        if tuple(fingerprint) != tuple(calibration.fingerprint()):
+            label = session.unit_label_under(doc_id, int(channel), fingerprint)
+            if label is None and held is not None:
+                return str(held)
+            if label is None or (not label and not (manual and stamp == 'pA')):
+                return str(stamp or '')
+            return str(label)
+        info = session.document(doc_id).meta.channels[int(channel)]
+        return str(calibration.target_units or info.raw_units or '')
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        return ''     # a closed recording or a channel it does not have: nothing declares one
+
+
+def result_units(session, result, *, held=None):
+    """The unit the currents of a stored ``AnalysisResult`` are in: :func:`stored_units`
+    for the calibration it was measured under and the unit stamped on its table."""
+    fingerprint = result.calibration_fingerprint
+    try:
+        live = tuple(session.calibration(result.doc_id, int(result.channel)).fingerprint())
+        stamped = tuple(fingerprint) != live
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        stamped = False
+    # Read only where it can matter: a table counts its flags whenever its provenance is read,
+    # and a figure asks this of every table it draws, several times in one redraw.
+    provenance = (getattr(result.payload, 'provenance', None) or {}) if stamped else {}
+    return stored_units(session, result.doc_id, result.channel, fingerprint,
+                        provenance.get('units'), manual=provenance.get('detector') == 'manual',
+                        held=held)
+
+
 def sample_time_quantity(key, *, sample_rate_hz, origin_sample=0., origin_s=0.,
                          duration=False, clock_basis='recording', display_unit='ms', label=None):
     """Explicit known-rate conversion; ordinary sample columns remain sample columns."""
@@ -385,11 +536,20 @@ def convert_pin(values, old, new, *, value_unit_basis=None):
     The default native AxisPin vocabulary is min/max/tick_major. Mixed Distributions
     maps must supply their existing value_unit_basis map; manual_x/y stay data values.
     Invalid typed drafts are refused here so their owner can retain text with old basis.
+
+    A column an axis declared no unit for keeps its pins as they are when it has a
+    declaration now that shows its numbers unscaled.
     """
     if not isinstance(values, Mapping): raise QuantityError('Pin values must be an object')
     if not isinstance(old, QuantityPresentation) or not isinstance(new, QuantityPresentation):
         raise QuantityError('Pin conversion requires old and new quantity descriptors')
-    if (old.key, old.quantity, old.stored_unit) != (new.key, new.quantity, new.stored_unit):
+    # Such an axis showed the stored numbers, so what was typed on it is still the number meant.
+    # A saved figure must not stop opening because its column has been declared since.
+    first_declared = (old.key == new.key and old.quantity in ('unknown', 'density')
+                      and not old.known and not old.stored_unit
+                      and (new.factor, new.offset) == (old.factor, old.offset))
+    if not first_declared and ((old.key, old.quantity, old.stored_unit)
+                               != (new.key, new.quantity, new.stored_unit)):
         raise QuantityError('A unit change cannot transfer a pin to a different stored quantity')
     if old.extra.get('sample_rate_hz') != new.extra.get('sample_rate_hz'):
         raise QuantityError('A unit change cannot substitute a different sample-rate declaration')

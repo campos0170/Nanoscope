@@ -32,7 +32,14 @@ from .segment import (
     derive_segment_uid,
     persistent_key,
 )
-from .types import CACHE_BUDGET_MB, ChannelKind, Provenance, nonfinite_reason, scan_nonfinite
+from .types import (
+    CACHE_BUDGET_MB,
+    ChannelKind,
+    Provenance,
+    nonfinite_reason,
+    quiet_last,
+    scan_nonfinite,
+)
 
 __all__ = ["UnknownSampleRateError", "Session"]
 
@@ -79,6 +86,9 @@ class Session(QObject):
         self._documents: dict[str, Document] = {}
         self._layers: list[Layer] = []
         self._calibration = CalibrationSet()
+        # The unit label each (gain, offset) of a channel was last live under, so a table
+        # measured under an earlier calibration keeps its unit (unit_label_under).
+        self._unit_labels: dict[tuple[str, int], dict[tuple[float, float], str]] = {}
         self._acquisition_overrides: dict[tuple[str, int], AcquisitionBandwidth] = {}
         # The user's sample-rate / time-unit declarations (core/sample_rate.py), keyed by LIVE
         # doc_id, beside the time base each document was ADDED with so "use the file's own
@@ -229,6 +239,8 @@ class Session(QObject):
         self._time_base_as_read.pop(doc_id, None)
         for key in [k for k in self._calibration_issues if k[0] == doc_id]:
             del self._calibration_issues[key]
+        for key in [k for k in self._unit_labels if k[0] == doc_id]:
+            del self._unit_labels[key]
         self._path_seen_on_open.pop(doc_id, None)
         self._results.drop_doc(doc_id)
 
@@ -509,7 +521,8 @@ class Session(QObject):
         """Map a selection to the current channel the pipeline acts on -- THE policy the
         analysis panel, the workflow strip and the calibration chip share: keep the selection
         if it is already a live current channel, else the recording's first live current
-        channel (so clicking the voltage channel to calibrate it does not lose the analyte
+        channel, a quiet one (:func:`~nanoscope.core.types.quiet_last`) only if there is no
+        other (so clicking the voltage channel to calibrate it does not lose the analyte
         channel), else ``None`` when the recording has none.
 
         "Current" here is :meth:`effective_kind`, so a channel the user corrected to
@@ -521,7 +534,7 @@ class Session(QObject):
         if channel is not None and 0 <= channel < len(channels) \
                 and self.is_live_current(doc_id, channel):
             return channel
-        for info in channels:
+        for info in quiet_last(channels):
             if self.is_live_current(doc_id, info.index):
                 return info.index
         return None
@@ -590,7 +603,8 @@ class Session(QObject):
 
     def set_calibration(self, doc_id: str, ch: int, cal: ChannelCalibration, *,
                         write_sidecar: bool = True,
-                        reason: list[str] | None = None) -> str:
+                        reason: list[str] | None = None,
+                        unit_labels: dict[tuple[float, float], str] | None = None) -> str:
         """Invalidates the affected cache entry, writes the sidecar if non-default, emits
         calibrationChanged(doc_id, ch). Consumers RE-SET DATA on affected curves — they must NOT
         rebuild the view, which would throw away the user's zoom.
@@ -609,6 +623,10 @@ class Session(QObject):
         ``reason`` is passed straight through to :func:`save_sidecar`: it collects the OS's
         own words for a ``SIDECAR_FAILED``, so the panel can say WHY instead of guessing.
 
+        ``unit_labels`` is for Undo and Redo: what :meth:`unit_labels` answered beside the
+        calibration being put back. Its entries are restored before the signal goes out, so
+        a step taken back leaves every table named as it was before the step.
+
         ``SIDECAR_RECORDING_MOVED`` when the recording's file was at ``meta.path`` on open
         and is not there now (:meth:`recording_moved`): the calibration is installed for
         this session exactly as before, but NOTHING is written beside the old path. Measured
@@ -624,6 +642,9 @@ class Session(QObject):
         self._calibration.set(doc_id, ch, cal)
 
         doc = self._documents[doc_id]
+        self._remember_unit_labels(doc_id, ch, old, cal)
+        if unit_labels:
+            self._unit_labels[(doc_id, ch)].update(unit_labels)
         # Never write a sidecar for a segment: its meta.path is the PARENT file, and a segment's
         # calibration lives only in the project, not next to the parent on disk.
         outcome = SIDECAR_NONE
@@ -636,6 +657,42 @@ class Session(QObject):
                                        reason)
         self.calibrationChanged.emit(doc_id, ch)
         return outcome
+
+    def _remember_unit_labels(self, doc_id: str, ch: int, old: ChannelCalibration,
+                              new: ChannelCalibration) -> None:
+        """Record the unit each ``(gain, offset)`` is live under (:meth:`unit_label_under`).
+
+        The calibration going out counts only when a stored result was measured under it. At a
+        project reopen it is the one the channel opened with, set before the tables are back,
+        and it must not stand in for the unit stamped on them."""
+        raw = self._documents[doc_id].meta.channels[ch].raw_units
+        seen = self._unit_labels.setdefault((doc_id, ch), {})
+        if any(int(res.channel) == ch
+               and tuple(res.calibration_fingerprint or ()) == old.fingerprint()
+               for res in self._results.for_doc(doc_id)):
+            seen[old.fingerprint()] = str(old.target_units or raw or "")
+        seen[new.fingerprint()] = str(new.target_units or raw or "")
+
+    def unit_label_under(self, doc_id: str, ch: int,
+                         fingerprint: tuple[float, float]) -> str | None:
+        """The unit label this channel last carried under the ``(gain, offset)``
+        ``fingerprint``: "" when it was live with none declared, None when neither this session
+        nor the project it opened saw it live (closing the recording drops the memory). A label
+        edit leaves the numbers as they are, so this names a table measured under that
+        calibration after a later gain or offset edit."""
+        return self._unit_labels.get((doc_id, int(ch)), {}).get(tuple(fingerprint))
+
+    def unit_labels(self, doc_id: str, ch: int) -> dict[tuple[float, float], str]:
+        """A copy of every ``(gain, offset)`` label :meth:`unit_label_under` knows for the
+        channel, for an undo step to hold and hand back to :meth:`set_calibration`, and for a
+        project to save (:mod:`nanoscope.core.unit_label_state`)."""
+        return dict(self._unit_labels.get((doc_id, int(ch)), {}))
+
+    def restore_unit_labels(self, doc_id: str, ch: int,
+                            labels: dict[tuple[float, float], str]) -> None:
+        """Take back what a project saved of :meth:`unit_labels`. Nothing is emitted: the
+        project's calibration goes in next, and its label is the newer one for its own gain."""
+        self._unit_labels.setdefault((doc_id, int(ch)), {}).update(labels)
 
     def calibrated(self, doc_id: str, ch: int) -> CalibratedChannel:
         """On demand + bounded cache; never eager for all channels (60 MB each).
