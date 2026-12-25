@@ -59,6 +59,7 @@ def panel(qapp, qtbot):
     p = CalibrationPanel(s)
     qtbot.addWidget(p)
     p.show()
+    p.checks.set_expanded(True)            # the statistics and the partner boxes are folded
     return p
 
 
@@ -159,9 +160,9 @@ def test_min_max_span_are_exact_and_the_median_says_it_is_sampled(panel, qtbot, 
     assert float(cal["max"]) == pytest.approx(13.725, rel=1e-5), cal
     assert float(cal["min"]) == pytest.approx(-704.1925, rel=1e-5), cal
 
-    # It SAYS what was read: the stride and the counts, on the title, the box tooltip, the
+    # It SAYS what was read: the stride and the counts, on the box tooltip, the
     # median row and the coverage line; the exact rows say they are exact.
-    assert "exact" in panel._stats_box.title() and "median sampled" in panel._stats_box.title()
+    assert panel._stats_box.title() == "Raw vs calibrated"
     assert panel._stat_names["median"].text() == "median (sampled)"
     median_tip = panel._stat_names["median"].toolTip()
     assert "every 10th sample" in median_tip and "20,000 of 200,000" in median_tip, median_tip

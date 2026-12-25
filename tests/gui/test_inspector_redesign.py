@@ -53,17 +53,18 @@ def test_navigation_and_primary_actions_stay_visible_while_scrolling(window, wid
     # 2026-11-11: the Preprocess page's primary action is the door to the workspace (8661d35
     # made the page an overview; "Update comparison" moved into the workspace window), and the
     # overview scrolls in a scroll area of its own, not the page's legacy one (hidden).
-    # Pages 1-3 pin their action in a strip above the scroller, so it never moves. The door is
+    # The other pages pin their action outside the scroller, so it never moves. The door is
     # inside the scrolled overview, and at this window size that has nothing to scroll (range
     # 0), which is the only reason it does not move here; the short-window leg below is the
     # one that scrolls it.
-    for index, button in ((0, detection.preprocess_open_button),
-                          (1, detection.detect_button), (2, detection.ml_detect_button),
-                          (3, panel._measure._toggle)):
-        detection.mode_tabs.setCurrentIndex(index)
+    for show, page, button in (
+            (detection.show_preprocess_tab, None, detection.preprocess_open_button),
+            (detection.show_detection_tab, detection._detection_page, detection.detect_button),
+            (detection.show_ml_tab, detection._ml_page, detection.ml_detect_button),
+            (detection.show_measure_tab, detection._measure_page, panel._measure._toggle)):
+        show()
         settle()
-        scroll = (detection.preprocess_overview_scroll if index == 0
-                  else detection.page_scrolls[detection.mode_tabs.currentWidget()])
+        scroll = detection.preprocess_overview_scroll if page is None else detection.page_scrolls[page]
         assert scroll.isVisible(), 'the scroll area under test must be the one on screen'
         before = button.mapTo(window, QtCore.QPoint())
         for position in (scroll.verticalScrollBar().maximum(), 0):
@@ -82,7 +83,7 @@ def test_navigation_and_primary_actions_stay_visible_while_scrolling(window, wid
     settle()
     window.resize(775, 450)
     settle()
-    detection.mode_tabs.setCurrentIndex(0)
+    detection.show_preprocess_tab()
     settle()
     door, scroll = detection.preprocess_open_button, detection.preprocess_overview_scroll
     bar = scroll.verticalScrollBar()

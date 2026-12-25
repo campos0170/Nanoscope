@@ -1694,7 +1694,7 @@ UNPROBED_DEFAULT_WARNING = (
     "recording, not of the app -- on the owner's own four files it ranges from "
     "0.03 s (a gating pore) to 2.0 s (a 521 ms partial clog), and on the gating "
     "pore the default is 3.3x worse than the estimator it replaced with every "
-    "health check reading ok. Open the Preprocess tab, press \u201cEvent reference\u2026\u201d, "
+    "health check reading ok. Open the Signal tab, press \u201cEdit baseline\u2026\u201d, "
     "then press \u201cEstimate window settings\u201d before trusting a depth from this table."
 )
 
@@ -4709,8 +4709,8 @@ def batch_copied_warning(config: "BaselineConfig") -> str:
         f"({config.rough_s:g} s / {config.base_s:g} s): {BATCH_PROVENANCE_CLAUSE}. "
         "The correct window is a property of the recording, not of the run -- on the "
         "owner's own four files it ranges from 0.03 s (a gating pore) to 2.0 s (a "
-        "521 ms partial clog). Select this recording, open the Preprocess tab, press "
-        "“Event reference…”, then press “Estimate window settings” before trusting a depth "
+        "521 ms partial clog). Select this recording, open the Signal tab, press "
+        "“Edit baseline…”, then press “Estimate window settings” before trusting a depth "
         "from this table."
     )
 

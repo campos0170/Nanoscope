@@ -240,7 +240,7 @@ def _reachable(widget, area) -> bool:
 
 def test_a_long_channel_name_does_not_push_apply_behind_a_scrollbar(win, tmp_path):
     area, panel = _calibration_page(win, tmp_path, LONG_NAME)
-    assert area.viewport().width() >= 460                 # the default Inspector, not a squeezed one
+    assert area.viewport().width() >= 430                 # the default Inspector, not a squeezed one
     assert area.horizontalScrollBar().maximum() == 0, (
         f"the page needs {panel.minimumSizeHint().width()} px of a {area.viewport().width()} px viewport")
     assert panel.apply_button.isVisible() and _reachable(panel.apply_button, area)
@@ -277,9 +277,8 @@ def test_the_calibration_floor_does_not_depend_on_the_text_it_shows(win, tmp_pat
 def test_the_ml_preset_combo_elides_with_an_ellipsis_and_tips_the_whole_label(win):
     """'Apo-ferritin — −600 mV (notebook, thr 0.10 / min 1 ms)' is 343 px; the face is 294."""
     detection = win._analysis_panel.detection_panel
-    win._inspector_tabs.setCurrentWidget(win._analysis_panel)
-    detection.mode_tabs.setCurrentIndex(next(
-        i for i in range(detection.mode_tabs.count()) if detection.mode_tabs.tabText(i) == "ML"))
+    detection.show_ml_tab()
+    detection.ml_advanced.set_expanded(True)
     _settle()
     combo = detection.ml_preset
     assert isinstance(combo, ElidingComboBox)
@@ -345,17 +344,16 @@ def test_no_page_of_the_main_window_inspector_cuts_a_combo_mid_letter(win, tmp_p
     for i in range(win._inspector_tabs.count()):
         win._inspector_tabs.setCurrentIndex(i)
         _settle()
-        if win._inspector_tabs.currentWidget() is win._analysis_panel:
-            for j in range(detection.mode_tabs.count()):
-                detection.mode_tabs.setCurrentIndex(j)
-                if detection.mode_tabs.tabText(j) == "Preprocess":
-                    detection.show_signal_chain()
-                _settle()
-                found += [f"Analysis/{detection.mode_tabs.tabText(j)}: {c}"
-                          for c in _cut_plain_combos(win._analysis_panel)]
-        else:
-            found += [f"{win._inspector_tabs.tabText(i)}: {c}"
-                      for c in _cut_plain_combos(win._inspector_tabs.currentWidget())]
+        name = win._inspector_tabs.tabText(i)
+        found += [f"{name}: {c}" for c in _cut_plain_combos(win._inspector_tabs.currentWidget())]
+    detection.show_ml_tab()
+    for fold in (detection.ml_advanced, detection.detection_advanced):
+        fold.set_expanded(True)
+    _settle()
+    found += [f"Detect, ML: {c}" for c in _cut_plain_combos(detection)]
+    detection.pick_detector("detect.schmitt")
+    _settle()
+    found += [f"Detect, unfolded: {c}" for c in _cut_plain_combos(detection)]
     assert found == []
 
 

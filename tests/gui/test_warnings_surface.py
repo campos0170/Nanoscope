@@ -249,7 +249,7 @@ def test_every_warning_is_rendered_not_only_the_first(panel, qtbot):
 def test_an_unprobed_detection_says_so_beside_the_depth_it_qualifies(panel, qtbot):
     """The reported defect, reproduced. No hand-built warnings tuple anywhere: the panel
     runs its own detection at its own untouched defaults, exactly as a user who never
-    opened the Preprocess tab would, and the advisory the estimator produces must be
+    opened the Signal tab would, and the advisory the estimator produces must be
     readable on screen."""
     p, session, doc_id, controller = panel
 
@@ -388,7 +388,7 @@ def test_clearing_the_panel_clears_the_caveats(panel, qtbot):
 def test_probing_and_redetecting_the_real_recording_removes_the_advisory(qapp, qtbot):
     """THE WHOLE ARC, on the file the numbers in this module's docstring were measured on.
 
-    1. open the recording, detect WITHOUT touching the Preprocess tab -> the advisory is
+    1. open the recording, detect WITHOUT touching the Signal tab -> the advisory is
        on screen, beside the Summary's median depth;
     2. press "Measure this recording", confirm the proposal it comes back with;
     3. detect again -> the advisory is gone, because the condition is gone.
@@ -409,7 +409,7 @@ def test_probing_and_redetecting_the_real_recording_removes_the_advisory(qapp, q
     w.show()
     w._inspector.show()
     w._inspector.raise_()
-    w._inspector_tabs.setCurrentWidget(w._analysis_panel)
+    w._reveal_detection_panel()
     QtWidgets.QApplication.processEvents()
     assert w._analysis_panel.isVisible(), "the Analysis tab was never actually raised"
 

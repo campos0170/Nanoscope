@@ -90,7 +90,7 @@ def _open(qapp, qtbot, size=(1512, 900)) -> MainWindow:
     win.resize(*size)
     win.show()
     _settle(qapp)
-    win._inspector_tabs.setCurrentWidget(win._analysis_panel)
+    win._reveal_detection_panel()
     win.resize(*size)
     _settle(qapp)
     assert (win.width(), win.height()) == tuple(size)

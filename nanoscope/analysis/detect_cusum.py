@@ -1180,8 +1180,8 @@ def detect_events_cusum(
             f"polarity run vote was ambiguous ({evidence['n_down_runs']} down / "
             f"{evidence['n_up_runs']} up coherent runs) and the direction was taken "
             f"from the coherent signal mass instead (confidence "
-            f"{evidence['confidence']:.2f}). If the direction is wrong, set the "
-            "polarity override or disable the smoothing filter."
+            f"{evidence['confidence']:.2f}). If the direction is wrong, set "
+            "Direction on the Detect tab or disable the smoothing filter."
         )
     elif (
         polarity_source == "measured"
@@ -1191,7 +1191,7 @@ def detect_events_cusum(
         polarity_warning = (
             f"polarity was measured at low confidence ({evidence['confidence']:.2f}); "
             f"proceeding with polarity={polarity:+d}. If the event count looks wrong, "
-            "set the polarity override."
+            "set Direction on the Detect tab."
         )
 
     # -- the standardized deviation the sequential test runs on --------------

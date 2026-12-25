@@ -243,7 +243,7 @@ def test_thresholds_are_judged_for_schmitt_and_cusum_in_the_chains_words():
     form = dict(run, k_in=6.0, cusum_h=30.0, min_dwell_s=5e-5, max_dwell_s=2.0,
                 merge_gap_s=1e-3)
     schmitt = cr.threshold_differences(form, run, "detect.schmitt")
-    assert [d.text for d in schmitt] == ["k_in 5 → 6", "min dwell 20 µs → 50 µs",
+    assert [d.text for d in schmitt] == ["start threshold 5 → 6", "min dwell 20 µs → 50 µs",
                                          "max dwell off → 2 s", "merge gap off → 1 ms"]
     assert [(d.stage, d.key) for d in schmitt] == [
         ("thresholds", "k_in"), ("thresholds", "min_dwell_s"), ("thresholds", "max_dwell_s"),
@@ -319,9 +319,9 @@ def test_a_chain_difference_keeps_its_words_and_a_threshold_says_settings_change
     k_in = cr.judge_chain(dict(run, k_in=6.0), run, module_id="detect.schmitt",
                           detector_label="Schmitt")
     assert k_in.thresholds_differ
-    assert k_in.headline == "⚠ Settings changed: k_in 5 → 6"
+    assert k_in.headline == "⚠ Settings changed: start threshold 5 → 6"
     assert k_in.sentence == ("⚠ Settings changed since the Schmitt detection on screen ran: "
-                             "k_in 5 → 6. Revert, or run detection to apply them.")
+                             "start threshold 5 → 6. Revert, or run detection to apply them.")
     # More chain differences than the line names: the thresholds still lead, because no
     # stage list shows them.
     both = cr.judge_chain(dict(run, filter_cutoff_hz=5_000.0, notch_enabled=True,
@@ -329,7 +329,7 @@ def test_a_chain_difference_keeps_its_words_and_a_threshold_says_settings_change
                           module_id="detect.schmitt", detector_label="Schmitt")
     assert [d.stage for d in both.diffs] == ["notch", "median", "savgol", "lowpass",
                                              "thresholds"]
-    assert both.headline.startswith("⚠ Settings changed: k_in 5 → 6; notch off → on")
+    assert both.headline.startswith("⚠ Settings changed: start threshold 5 → 6; notch off → on")
     assert both.headline.endswith("(+2 more)")
     assert both.sentence.startswith("⚠ Settings changed since the Schmitt detection on "
-                                    "screen ran: k_in 5 → 6; ")
+                                    "screen ran: start threshold 5 → 6; ")

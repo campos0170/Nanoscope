@@ -291,11 +291,10 @@ def test_the_button_sits_with_the_three_studies_and_says_what_it_does(qtbot):
     assert button.toolTip() == TIP
     # One or two sentences, and the second says nothing changes until "Use these values".
     assert TIP.count(". ") + 1 == 2 and "Use these values" in TIP and "!" not in TIP
-    pinned = panel.page_actions[panel._detection_page]
-    for sibling in (panel.detect_button, panel.sweep_button, panel.null_button,
-                    panel.recovery_button):
-        assert pinned.isAncestorOf(sibling) and sibling.parentWidget() is button.parentWidget()
-    assert pinned.isAncestorOf(button)
+    checks = panel.detection_checks
+    for sibling in (panel.sweep_button, panel.null_button, panel.recovery_button):
+        assert checks.isAncestorOf(sibling) and sibling.parentWidget() is button.parentWidget()
+    assert checks.isAncestorOf(button) and not checks.isAncestorOf(panel.detect_button)
     layout = button.parentWidget().layout()
     items = [layout.itemAt(i).layout() for i in range(layout.count())
              if layout.itemAt(i).layout() is not None]
@@ -328,20 +327,15 @@ def test_the_button_is_enabled_for_both_detectors_and_follows_the_run_gate(qtbot
             assert button.isEnabled() == panel.null_button.isEnabled() == runnable
 
 
-def test_the_button_goes_with_the_other_studies_at_the_essential_level(qtbot):
+def test_the_button_is_with_the_other_studies(qtbot):
     panel = DetectionPanel()
     qtbot.addWidget(panel)
-    panel.set_control_level("advanced")
-    tabs = panel.mode_tabs
-    tabs.setCurrentIndex([tabs.tabText(i) for i in range(tabs.count())].index("Detection"))
+    panel.show_detection_tab()
     studies = (panel.sweep_button, panel.null_button, panel.recovery_button, panel.suggest_button)
-    assert all(b.isVisibleTo(panel) for b in studies)
-    panel.set_control_level("essential")
     assert not any(b.isVisibleTo(panel) for b in studies)
-    assert "settings suggestion" in panel.advanced_tools_button.toolTip()
-    panel.set_control_level("advanced")
+    panel.detection_checks.toggle.click()
     assert all(b.isVisibleTo(panel) for b in studies)
-    assert panel.suggest_button.isEnabled(), "the level never touches the gate"
+    assert panel.suggest_button.isEnabled(), "the fold never touches the gate"
 
 
 def test_the_click_hands_the_panel_the_form_narrowed_to_the_selected_detector(qtbot):
@@ -360,26 +354,19 @@ def test_the_click_hands_the_panel_the_form_narrowed_to_the_selected_detector(qt
 
 
 @pytest.mark.parametrize("size", [(1512, 900), (1280, 800)], ids=lambda s: f"{s[0]}x{s[1]}")
-def test_the_button_is_whole_in_the_pinned_row_below_the_others(qtbot, size):
+def test_the_button_is_whole_and_first_of_the_checks(qtbot, size):
     window = rig.build(qtbot, size)
     try:
-        area = rig.show_page(window, "Detection")
+        rig.show_page(window, "Detect")
         det = window._analysis_panel.detection_panel
-        page = det._detection_page
-        assert area.verticalScrollBar().value() == 0
-        rig.assert_whole(det.suggest_button, page)
-        before = rig.rectangle(det.suggest_button, window)
-        area.verticalScrollBar().setValue(area.verticalScrollBar().maximum())
+        det.detection_checks.set_expanded(True)
         rig.settle(window)
-        assert rig.rectangle(det.suggest_button, window) == before, "it is pinned, not scrolled"
-        box = {n: rig.rectangle(getattr(det, n), page) for n in
-               ("detect_button", "sweep_button", "null_button", "recovery_button",
-                "suggest_button")}
-        assert box["suggest_button"].top() > box["null_button"].bottom()
-        assert box["suggest_button"].top() > box["recovery_button"].bottom()
-        assert box["null_button"].top() == box["recovery_button"].top()
-        # the four that were there did not move
-        assert box["detect_button"].top() == box["sweep_button"].top()
+        rig.reveal(window, det.suggest_button)
+        box = {n: rig.rectangle(getattr(det, n), det.detection_checks) for n in
+               ("sweep_button", "null_button", "recovery_button", "suggest_button")}
+        first = box.pop("suggest_button")
+        assert all((first.top(), first.left()) < (b.top(), b.left()) for b in box.values())
+        assert not any(first.intersects(b) for b in box.values())
         hit = window.childAt(det.suggest_button.mapTo(window, det.suggest_button.rect().center()))
         assert hit is det.suggest_button or det.suggest_button.isAncestorOf(hit)
         # ...and its whole text has room, at the Mac's own font size too
@@ -735,8 +722,8 @@ def test_the_answer_shows_the_headline_the_tables_and_the_notes(window, tmp_path
     # the three tables carry the numbers of the object
     assert dialog.setting_table.rows() == [
         ["Setting", "Now", "Suggested", ""],
-        ["Start (k_in)", "5 sigma", "4.5 sigma", "changed"],
-        ["End (k_out)", "2 sigma", "1.8 sigma", "changed"],
+        ["Start threshold", "5 sigma", "4.5 sigma", "changed"],
+        ["End threshold", "2 sigma", "1.8 sigma", "changed"],
         ["Merge gap", "off", "0.2 ms", "changed"]]
     rows = dialog.false_table.rows()
     assert rows[0] == ["", "False events", "Noise measured", "Per minute", "Upper bound (95 %)"]
@@ -1469,8 +1456,8 @@ def test_a_suggestion_that_changes_nothing_offers_nothing_to_take(qtbot):
     dialog.show_result(same, asked=(1.0, 2e-5), shortest_changed=False, form_min_dwell_s=2e-5)
     assert dialog.values() == {} and not dialog.use_button.isEnabled()
     assert dialog.setting_table.rows()[1:] == [
-        ["Start (k_in)", "5 sigma", "5 sigma", "same"],
-        ["End (k_out)", "2 sigma", "2 sigma", "same"],
+        ["Start threshold", "5 sigma", "5 sigma", "same"],
+        ["End threshold", "2 sigma", "2 sigma", "same"],
         ["Merge gap", "off", "off", "same"]]
     assert "nothing was changed" in dialog.headline_label.text()
     assert dialog.use_button.toolTip().startswith("Nothing to take")
@@ -1600,7 +1587,7 @@ def test_the_dialog_has_room_for_its_buttons_in_a_real_window_at_13_px(
     rig.settle(window)
     try:
         _open(window, tmp_path)
-        window._analysis_panel.detection_panel.set_control_level("advanced")
+        window._analysis_panel.detection_panel.detection_checks.set_expanded(True)
         dialog = _press(window, qtbot)
         _measure(window, qtbot, dialog)
         rig.settle(dialog)
@@ -1709,11 +1696,11 @@ def _one(label: str, group: str) -> dict:
 def test_the_inventory_quotes_the_button_and_the_dialog(qtbot):
     panel = DetectionPanel()
     qtbot.addWidget(panel)
-    entry = _one(panel.suggest_button.text(), "Detection ▸ buttons")
+    entry = _one(panel.suggest_button.text(), "Detect ▸ Check these settings")
     assert entry["kind"] == "button"
     assert panel.suggest_button.toolTip() in entry["what_it_does"], "the tooltip, verbatim"
-    detection_tab = next(c for c in _controls() if c["label"] == "Detection"
-                         and c.get("group") == "DetectionPanel tab strip")
+    detection_tab = next(c for c in _controls() if c["label"] == "Detect"
+                         and c.get("group") == "Inspector")
     assert "Suggest settings…" in detection_tab["what_it_does"]
     dialog = SuggestSettingsDialog()
     qtbot.addWidget(dialog)

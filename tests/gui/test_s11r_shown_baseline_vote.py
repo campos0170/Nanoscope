@@ -1,6 +1,6 @@
 """The baseline shown from the form votes on the direction at the level a run of that form does.
 
-With Polarity on auto (measure) the Schmitt trigger settles the direction on the excursions beyond
+With Direction on Automatic the Schmitt trigger settles the direction on the excursions beyond
 its Enter threshold, CUSUM on those beyond 5 sigma. Where shallow events run one way and deep ones
 the other the two can disagree, so a line judged at a fixed 5 sigma runs along the event level
 while the table is measured from the open pore. The
@@ -204,7 +204,7 @@ def test_the_line_follows_the_direction_of_the_manual_table_on_screen(window, qt
     say = panel.baseline_panel.say_view_problem
     panel.baseline_panel.say_view_problem = lambda text: (said.append(text), say(text))[1]
     panel.baseline_panel.show_track.setChecked(True)
-    qtbot.waitUntil(lambda: any("Set Override" in text for text in said), timeout=20_000)
+    qtbot.waitUntil(lambda: any("Set Direction" in text for text in said), timeout=20_000)
     assert "values" not in drawn
     tables = panel._result_selector
     tables.setCurrentIndex(tables.findData("detect.manual"))
@@ -215,7 +215,7 @@ def test_the_line_follows_the_direction_of_the_manual_table_on_screen(window, qt
 
     said.clear()
     window._act_undo.trigger()                       # no marked event left: it asks again
-    qtbot.waitUntil(lambda: any("Set Override" in text for text in said), timeout=20_000)
+    qtbot.waitUntil(lambda: any("Set Direction" in text for text in said), timeout=20_000)
     assert "values" not in drawn
     assert said[-1].startswith("The baseline could not be drawn here: The direction of the events ")
     window._act_redo.trigger()
@@ -322,7 +322,7 @@ def test_the_zero_centred_preview_is_marked_stale_when_the_vote_changes(window, 
 
     panel.detection_panel.k_in.setValue(8.0)
 
-    assert any("auto (measure)" in str(reason) for reason in marked), marked
+    assert any("on Automatic" in str(reason) for reason in marked), marked
     assert panel._baseline_workspace_current_recipe_signature() != before
 
 

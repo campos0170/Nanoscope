@@ -161,10 +161,9 @@ def test_preview_on_rate_unknown_recording_says_why_instead_of_silently_drawing_
     qtbot.wait(10)
     # 2026-11-11: the Inspector's Preprocess tab is a navigation page since 8661d35. The box
     # ("Processed overlay") and the error line beside it live in the Preprocess workspace's
-    # "Display and processing state" bar, so the user opens that workspace on Filters & drift
-    # (the route test_preprocess_navigation pins) before asking for the overlay.
+    # "Display and processing state" bar, so the user opens that workspace before asking for
+    # the overlay.
     det.show_preprocess_tab()
-    det.preprocess_route_buttons["filters"].click()
     det.preprocess_open_button.click()
     workspace = window._signal_conditioning
     assert workspace is not None and workspace.isVisible()

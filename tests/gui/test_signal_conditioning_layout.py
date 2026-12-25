@@ -145,7 +145,8 @@ def test_the_open_button_is_pinned_above_the_fold(window, qtbot, screen):
                 "Calibration changed since this detection ran — " + "long reason " * 40,
                 kind="calibration", action_label="Re-run")
             _settle(qtbot, window)
-        for widget in (*det.preprocess_route_buttons.values(), det.preprocess_open_button):
+        for widget in (det.baseline_reference_button, det.baseline_compare_button,
+                       det.preprocess_open_button):
             assert widget.isVisible(), widget
             assert not widget.visibleRegion().isEmpty(), (screen, stale, widget)
 
@@ -158,7 +159,7 @@ def test_the_card_moves_nothing_across_states(window, qtbot):
     _settle(qtbot, window)
     # Status text can grow below the navigation, but it must never move the route
     # choices or launcher currently under the user's pointer.
-    rows = (*det.preprocess_route_buttons.values(), det.preprocess_open_button)
+    rows = (det.baseline_reference_button, det.baseline_compare_button, det.preprocess_open_button)
 
     def geometry():
         return [r.geometry() for r in rows]

@@ -646,11 +646,11 @@ def test_the_recordings_it_could_not_detect_are_named_with_the_reason(
     _look(win, unclear[0])
     _combo(win, module_id)
     override = win._analysis_panel.detection_panel.polarity_override
-    override.setCurrentText("events up (+1)")
+    override.setCurrentText("Up")
     kept = _land(win, unclear[0], module_id)
     assert len(kept.payload.df) > 50
     before = kept.payload.df.copy()
-    override.setCurrentText("auto (measure)")
+    override.setCurrentText("Automatic")
 
     boxes = _answer(monkeypatch, "Re-run all")
     _batch(win, qtbot)

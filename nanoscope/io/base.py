@@ -310,7 +310,7 @@ def implausible_measured_rate_issue(*, source: str, dt: float, hz: float,
             f"write), and this reader will not guess it: the sample rate is left unknown and "
             f"the x-axis is in samples, rather than every duration, dwell time and event rate "
             f"here being wrong by a factor of a million in silence. Re-export the time base in "
-            f"seconds, or declare the unit of this time base under Inspector ▸ File info ▸ "
+            f"seconds, or declare the unit of this time base under Inspector ▸ Recording ▸ "
             f"Sample rate / time unit…, to analyse this recording here.")
 
 
@@ -355,7 +355,7 @@ def undeclared_low_rate_issue(*, source: str, dt: float, hz: float,
             f"If this time base is in milliseconds the true rate is {hz * 1e3:,.6g} Hz and every "
             f"duration, dwell time and event rate here is 1,000x wrong; in microseconds, "
             f"{hz * 1e6:,.6g} Hz and a million. The measured rate is kept as read; nothing was "
-            f"converted by a guess. {where}Inspector ▸ File info ▸ Sample rate / time unit….")
+            f"converted by a guess. {where}Inspector ▸ Recording ▸ Sample rate / time unit….")
 
 
 def declared_time_unit_note(*, source: str, unit: str, hz: float,
@@ -367,7 +367,7 @@ def declared_time_unit_note(*, source: str, unit: str, hz: float,
     over that one).
     """
     return (f"{source} declares {unit} in its header and was read as such: {hz:,.6g} Hz. If "
-            f"the header is wrong, declare {declare} under Inspector ▸ File info ▸ Sample rate / "
+            f"the header is wrong, declare {declare} under Inspector ▸ Recording ▸ Sample rate / "
             f"time unit….")
 
 

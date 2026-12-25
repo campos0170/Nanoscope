@@ -81,9 +81,7 @@ def _show(win, doc_id: str) -> None:
 
 def _form(win):
     det = win._analysis_panel.detection_panel
-    for index in range(det.mode_tabs.count()):
-        if det.mode_tabs.tabText(index) == "Detection":
-            det.mode_tabs.setCurrentIndex(index)
+    det.show_detection_tab()
     return det
 
 
@@ -156,12 +154,12 @@ def test_typed_during_a_first_run_is_undone_before_the_run_and_its_setting(win, 
 
     _detect(win, qtbot, during=lambda: _type(det.k_out, "2.5"))
 
-    assert _undo(win) == "Undo Change k_out 2 → 2.5"
+    assert _undo(win) == "Undo Change end threshold 2 → 2.5"
     assert _has_table(win, doc_id) and _boxes(det) == (6.0, 2.0)
     assert _undo(win) == "Undo Schmitt detection and 1 setting change"
     assert not _has_table(win, doc_id) and _boxes(det) == (5.0, 2.0)
     assert _redo(win) == "Redo Schmitt detection and 1 setting change"
-    assert _redo(win) == "Redo Change k_out 2 → 2.5"
+    assert _redo(win) == "Redo Change end threshold 2 → 2.5"
     assert _has_table(win, doc_id) and _boxes(det) == (6.0, 2.5)
 
 
@@ -173,7 +171,7 @@ def test_typed_during_a_rerun_is_undone_before_the_rerun_and_its_setting(win, qt
 
     _detect(win, qtbot, during=lambda: _type(det.k_out, "2.5"))
 
-    assert _undo(win) == "Undo Change k_out 2 → 2.5"
+    assert _undo(win) == "Undo Change end threshold 2 → 2.5"
     assert _undo(win) == "Undo Re-run detection and 1 setting change"
     assert _boxes(det) == (5.0, 2.0)
     assert win._session.results.get(doc_id, 0, S).params["k_in"] == 5.0
@@ -185,7 +183,7 @@ def test_typed_during_a_run_with_no_setting_before_it_leaves_the_run_alone(win, 
 
     _detect(win, qtbot, during=lambda: _type(det.k_out, "2.5"))
 
-    assert _undo(win) == "Undo Change k_out 2 → 2.5"
+    assert _undo(win) == "Undo Change end threshold 2 → 2.5"
     assert _undo(win) == "Undo Schmitt detection"
     assert not _has_table(win, doc_id)
 
@@ -205,9 +203,9 @@ def test_typed_and_typed_back_during_a_run_leaves_two_steps_that_each_change_som
     _detect(win, qtbot, during=there_and_back)
 
     assert _boxes(det) == (5.0, 2.0) and det.detect_button.text() == "Detect"
-    assert _undo(win) == "Undo Change k_out 1 → 2"
+    assert _undo(win) == "Undo Change end threshold 1 → 2"
     assert _boxes(det) == (5.0, 1.0)
-    assert _undo(win) == "Undo Change k_out 2 → 1"
+    assert _undo(win) == "Undo Change end threshold 2 → 1"
     assert _boxes(det) == (5.0, 2.0)
     assert _undo(win) == "Undo Re-run detection"
 
@@ -216,12 +214,12 @@ def test_redo_pressed_during_a_run_is_newer_than_the_run(win, qtbot, tmp_path):
     doc_id = _add(win, tmp_path)
     det = _form(win)
     _type(det.k_in, "6")
-    assert _undo(win) == "Undo Change k_in 5 → 6"          # launched with Start 5
+    assert _undo(win) == "Undo Change start threshold 5 → 6"          # launched with Start 5
 
     _detect(win, qtbot, during=lambda: _redo(win))
 
     assert _boxes(det) == (6.0, 2.0) and det.detect_button.text() == "Detect ●"
-    assert _undo(win) == "Undo Change k_in 5 → 6"
+    assert _undo(win) == "Undo Change start threshold 5 → 6"
     assert _has_table(win, doc_id) and _boxes(det) == (5.0, 2.0)
     assert _undo(win) == "Undo Schmitt detection"
     assert not _has_table(win, doc_id)
@@ -236,7 +234,7 @@ def test_undo_pressed_during_a_first_run_stays_on_the_form(win, qtbot, tmp_path)
 
     assert win._session.results.get(doc_id, 0, S).params["k_in"] == 6.0
     assert det.k_in.value() == 5.0 and det.detect_button.text() == "Detect ●"
-    assert _redo(win) == "Redo Change k_in 5 → 6"
+    assert _redo(win) == "Redo Change start threshold 5 → 6"
     assert det.k_in.value() == 6.0 and det.detect_button.text() == "Detect"
 
 
@@ -264,7 +262,7 @@ def test_typed_during_a_re_measure_stays_and_is_undone_first(win, qtbot, tmp_pat
     qtbot.wait(100)
 
     assert det.k_in.value() == 9.0 and det.detect_button.text() == "Detect ●"
-    assert _undo(win) == "Undo Change k_in 5 → 9"
+    assert _undo(win) == "Undo Change start threshold 5 → 9"
     assert _undo(win) == "Undo Re-measure depths"
     assert _has_table(win, doc_id)
 
@@ -290,7 +288,7 @@ def test_typed_during_a_re_measure_started_from_the_comparison_is_undone_first(
     qtbot.wait(100)
 
     assert det.k_in.value() == 9.0 and det.detect_button.text() == "Detect ●"
-    assert _undo(win) == "Undo Change k_in 5 → 9"
+    assert _undo(win) == "Undo Change start threshold 5 → 9"
     assert _undo(win) == "Undo Re-measure depths"
     assert _has_table(win, doc_id)
 
@@ -303,7 +301,7 @@ def test_typed_during_a_batch_run_is_undone_before_the_run_and_its_setting(win, 
     _batch(win, qtbot, during=lambda: _type(det.k_out, "2.5"))
 
     assert det.k_out.value() == 2.5 and det.detect_button.text() == "Detect ●"
-    assert _undo(win) == "Undo Change k_out 2 → 2.5"
+    assert _undo(win) == "Undo Change end threshold 2 → 2.5"
     assert _undo(win) == "Undo Schmitt detection and 1 setting change"
     assert not _has_table(win, doc_id) and _boxes(det) == (5.0, 2.0)
 
@@ -338,7 +336,7 @@ def test_typed_while_a_first_run_is_undone_survives_redo_and_undo(win, qtbot, tm
     assert _boxes(det) == (6.0, 2.0)
     assert _undo(win) == "Undo Schmitt detection and 1 setting change"
     assert not _has_table(win, doc_id) and _boxes(det) == (5.0, 2.5)
-    assert _undo(win) == "Undo Change k_out 2 → 2.5"
+    assert _undo(win) == "Undo Change end threshold 2 → 2.5"
     assert _boxes(det) == (5.0, 2.0)
 
 

@@ -57,7 +57,7 @@ def _table(window, doc_id):
     return None if result is None else result.payload
 
 
-@pytest.mark.parametrize("way_on", ["Low-pass", "Override"])
+@pytest.mark.parametrize("way_on", ["Low-pass", "Direction"])
 def test_the_box_names_the_way_on_and_it_works(window, qtbot, tmp_path, monkeypatch, way_on):
     boxes = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "exec", lambda box: boxes.append(box.text()) or 0)
@@ -70,26 +70,23 @@ def test_the_box_names_the_way_on_and_it_works(window, qtbot, tmp_path, monkeypa
     assert _table(window, doc_id) is None
     assert len(boxes) == 1
     assert "The direction of the events cannot be measured on this recording" in boxes[0]
-    assert "enable Low-pass on the Preprocess tab" in boxes[0]
-    assert "set Override, under Polarity, to events down or events up" in boxes[0]
+    assert "enable Low-pass on the Signal tab" in boxes[0]
+    assert "set Direction, on the Detect tab, to Down or Up" in boxes[0]
     form = panel._detection
     labels = {w.text() for w in panel.findChildren(QtWidgets.QLabel)}
-    titles = {g.title() for g in panel.findChildren(QtWidgets.QGroupBox)}
-    tabs = {bar.tabText(i) for bar in panel.findChildren(QtWidgets.QTabBar)
-            for i in range(bar.count())}
+    tabs = [form.mode_tabs.tabText(i) for i in range(form.mode_tabs.count())]
     override = form.polarity_override
     choices = [override.itemText(i) for i in range(override.count())]
-    assert "Preprocess" in tabs and form.filter_enabled.text() == "enable Low-pass"
-    assert "Override" in labels and "Polarity" in titles
-    assert any(c.startswith("events down") for c in choices)
-    assert any(c.startswith("events up") for c in choices)
+    assert "Signal" in tabs and "Detect" in tabs
+    assert form.stage_checks["lowpass"].text() == "Low-pass"
+    assert "Direction" in labels and choices == ["Automatic", "Down", "Up"]
 
     if way_on == "Low-pass":
         form.filter_cutoff_hz.setValue(FS / 5)
         form.filter_enabled.setChecked(True)
     else:
         override.setCurrentIndex(
-            next(i for i, c in enumerate(choices) if c.startswith("events down")))
+            choices.index("Down"))
     with qtbot.waitSignal(controller.finished, timeout=60_000):
         panel.trigger_detection()
     events = _table(window, doc_id)
@@ -128,12 +125,11 @@ def test_the_baseline_line_asks_for_the_override_only(window, qtbot, tmp_path):
     qtbot.waitUntil(lambda: "could not be drawn" in baseline.view_status(), timeout=20_000)
 
     said = baseline.view_status()
-    assert "Set Override, under Polarity, to events down or events up" in said
+    assert "Set Direction, on the Detect tab, to Down or Up" in said
     assert "enable Low-pass" not in said and "ValueError" not in said
 
     override = form.polarity_override
-    override.setCurrentIndex(next(i for i in range(override.count())
-                                  if override.itemText(i).startswith("events down")))
+    override.setCurrentIndex(override.findText("Down"))
     qtbot.waitUntil(lambda: bool(drawn) and drawn[-1] is not None, timeout=20_000)
     assert np.abs(np.asarray(drawn[-1]) - 1000.0).max() <= 1.0            # one digitiser step
     assert not baseline.view_status()

@@ -70,13 +70,9 @@ def _settle(root: QtWidgets.QWidget, rounds: int = 3) -> None:
 
 
 def _ml_page(panel: DetectionPanel) -> None:
-    """Raise the ML page by its widget, not by its tab title.
-
-    c86b119 renamed the tab from "ML detector" to "ML"; looking it up by the old title
-    stopped every test here before a single rectangle was measured.
-    """
-    panel.mode_tabs.setCurrentWidget(panel._ml_page)
-    assert panel.mode_tabs.currentWidget() is panel._ml_page, "no ML page"
+    """Show the ML model's form: the Detect page with "Machine-learning model" picked."""
+    panel.show_ml_tab()
+    assert panel.mode_tabs.currentWidget() is panel._detection_page and panel.ml_selected()
 
 
 def _geometry(root: QtWidgets.QWidget, panel: DetectionPanel) -> dict[str, tuple[int, int]]:
@@ -161,9 +157,7 @@ def test_in_the_real_window_the_ml_gate_moves_nothing(qtbot, monkeypatch):
         win.resize(1512, 900)
         win.show()
         _settle(win)
-        tabs = win._inspector.widget()
-        tabs.setCurrentIndex(next(i for i in range(tabs.count())
-                                  if tabs.tabText(i) == "Detect"))
+        win._reveal_detection_panel()
         _settle(win)
         from nanoscope.gui.analysis_panel import AnalysisPanel
         det = win.findChild(AnalysisPanel)._detection

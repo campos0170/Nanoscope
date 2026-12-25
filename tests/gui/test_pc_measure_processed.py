@@ -301,7 +301,7 @@ def qapp_process(window) -> None:
 def test_the_basis_row_fits_the_inspector_dock_at_1512x900(window, tmp_path):
     """REACH. The Inspector dock opens 460 px wide (a 420 px viewport) on the owner's
     1512x900 display, and this project has shipped controls at x=1712 twice. The whole
-    'measure on' row — label plus combo — must fit inside that viewport at its minimum,
+    'Measure on' row — label plus combo — must fit inside that viewport at its minimum,
     so the control is usable without dragging a horizontal scrollbar nobody advertises."""
     _install(window, _doc(tmp_path, _trace()))
     mp = window._analysis_panel.measure_panel
@@ -311,8 +311,8 @@ def test_the_basis_row_fits_the_inspector_dock_at_1512x900(window, tmp_path):
     combo_w = mp._basis_combo.minimumSizeHint().width()
     label = mp._basis_combo.parentWidget().layout()  # the form layout that owns the row
     assert label is not None
-    row_w = combo_w + mp.fontMetrics().horizontalAdvance("measure on") + 24
-    assert row_w <= 420, f"'measure on' row needs {row_w} px inside a 420 px viewport"
+    row_w = combo_w + mp.fontMetrics().horizontalAdvance("Measure on") + 24
+    assert row_w <= 420, f"'Measure on' row needs {row_w} px inside a 420 px viewport"
     # The reserved note is exactly two lines tall and never collapses to nothing.
     assert mp._basis_note.height() == mp._basis_note.minimumHeight() > 0
 

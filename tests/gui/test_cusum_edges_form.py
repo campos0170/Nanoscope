@@ -272,18 +272,13 @@ def test_a_pair_at_its_defaults_is_left_out_of_what_a_detector_is_handed():
 # 2. the form
 # ================================================================================================
 
-def test_the_rows_sit_under_threshold_h_with_their_words_and_tooltips(form):
-    layout = form.cusum_k.parentWidget().layout()
+def test_the_rows_sit_under_more_settings_with_their_words_and_tooltips(form):
+    layout = form.cusum_edges.parentWidget().layout()
     assert isinstance(layout, QtWidgets.QFormLayout)
-    rows = []
-    for row in range(layout.rowCount()):
-        label = layout.itemAt(row, QtWidgets.QFormLayout.ItemRole.LabelRole)
-        field = layout.itemAt(row, QtWidgets.QFormLayout.ItemRole.FieldRole)
-        rows.append((label.widget().text() if label is not None and label.widget() else None,
-                     field.widget() if field is not None else None))
-    assert [text for text, _widget in rows[:4]] == [
-        "Drift (k)", "Threshold (h)", "Edges", "Stepped events"]
-    assert rows[2][1] is form.cusum_edges and rows[3][1] is form.cusum_rejoin
+    assert layout.labelForField(form.cusum_edges).text() == "Edges"
+    assert layout.labelForField(form.cusum_rejoin).text() == "Stepped events"
+    assert form.detection_advanced.isAncestorOf(form.cusum_edges)
+    assert not form.detection_advanced.isAncestorOf(form.cusum_h)
 
     combo = form.cusum_edges
     assert [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())] == list(CHOICES)
@@ -293,15 +288,13 @@ def test_the_rows_sit_under_threshold_h_with_their_words_and_tooltips(form):
     assert combo.toolTip() == EDGES_TIP
     assert form.cusum_rejoin.toolTip() == REJOIN_TIP
 
-    # On CUSUM's page and not on Schmitt's, at either control level.
-    tabs = form.mode_tabs
-    tabs.setCurrentIndex([tabs.tabText(i) for i in range(tabs.count())].index("Detection"))
-    for level in ("advanced", "essential"):
-        form.set_control_level(level)
-        form.set_detector(C)
-        assert combo.isVisibleTo(form) and form.cusum_rejoin.isVisibleTo(form), level
-        form.set_detector(S)
-        assert not combo.isVisibleTo(form) and not form.cusum_rejoin.isVisibleTo(form), level
+    # On CUSUM's page and not on Schmitt's.
+    form.show_detection_tab()
+    form.detection_advanced.set_expanded(True)
+    form.set_detector(C)
+    assert combo.isVisibleTo(form) and form.cusum_rejoin.isVisibleTo(form)
+    form.set_detector(S)
+    assert not combo.isVisibleTo(form) and not form.cusum_rejoin.isVisibleTo(form)
 
 
 @pytest.mark.parametrize("rejoin", [False, True])
@@ -1025,7 +1018,7 @@ def test_null_control_carries_the_non_default_pair_and_is_what_it_was_without_it
     schmitt = null_calls[-1]
     assert schmitt["extra"] == {} and _no_cusum_keys([schmitt["detect_kwargs"]])
     assert set(panel._fdr[sel]["thresholds"]) == {"k_in", "k_out"}
-    assert text.startswith("Schmitt (k_in "), text
+    assert text.startswith("Schmitt (start "), text
 
 
 def test_the_readout_names_the_pair_only_where_a_stamp_holds_it():
@@ -1044,7 +1037,7 @@ def test_the_readout_names_the_pair_only_where_a_stamp_holds_it():
     # Schmitt's label never learns of them
     assert StatsPanel._fdr_detector_label({
         "detector": S, "thresholds": {"k_in": 5.0, "k_out": 2.0, EDGES: "half_level"}}
-    ) == "Schmitt (k_in 5, k_out 2)"
+    ) == "Schmitt (start 5, end 2)"
 
 
 # ================================================================================================

@@ -1005,6 +1005,33 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Changed
 
+- **The Inspector has one row of tabs, in the order the work is done: Recording, Signal, Detect,
+  Manual.** It had two rows (Calibration, File info and Detect, and inside Detect four more:
+  Preprocess, Detection, ML and Manual) and three ways to show or hide settings. **Recording** holds
+  the calibration and the file's facts. **Signal** has one row per filter, with its tick and its
+  setting, and the open-pore baseline below. **Detect** has one list with Schmitt, CUSUM and the ML
+  model; it shows the main settings of the one you choose, keeps the run button in view at the foot
+  of the page, and says beside it which filters the run will use. **Manual** has **Add events**
+  first, and older measurements, where a project holds any, are folded. The settings that are rarely
+  changed are folded under **More settings**, with their values in one line while folded, and the
+  four studies under **Check these settings**. Both open as you left them. No setting was removed
+  and none changes its value: a run gives the results it gave.
+
+- **Plainer names on the Detect tab.** *Start (k_in)* and *End (k_out)* are **Start threshold** and
+  **End threshold**, shown as multiples of the noise. *Polarity ▸ Override* is **Direction**
+  (Automatic, Down or Up) with what the last run found on the line below. *Noise thresholds* is
+  **Noise estimate**. The sentences that send you to a setting use the new names, and so do the
+  *Settings changed* notice and **Edit ▸ Undo** (*start threshold 5 → 6*, *direction Automatic →
+  Down*).
+
+- **⌘D and ⌘Return run the detector chosen in the Detect tab**, the ML model included, as the button
+  on the page does. ⌘D ran Schmitt or CUSUM whatever the page showed, and ⌘Return did nothing on the
+  ML page. **Batch detect** still runs Schmitt or CUSUM only: with the ML model chosen it says so and
+  starts nothing.
+
+- **Removed:** the **Essential / Advanced** control views, with their selector, the question in the
+  Guided first analysis and *Show advanced tools…*. The folded sections take their place.
+
 - **The Analysis menu is now three menus in the order of the work, and exports are under File.**
   The menu bar reads **File · Edit · View · Detect · Events · Analysis · Window · Help**. The one
   Analysis menu held 27 commands and an Export submenu of 14 more; a user found it confusing, and

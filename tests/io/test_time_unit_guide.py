@@ -44,7 +44,7 @@ def test_the_guide_describes_the_three_tiers_the_reader_has(tmp_path):
     assert "**A time base that may not be in seconds**" in guide
     assert SUSPECT_UNDECLARED_RATE_HZ == 1000.0 and "below **1 kHz**" in guide
     assert "**kept as read**" in guide
-    assert "Inspector ▸ File info ▸ Sample rate / time unit…" in guide
+    assert "Inspector ▸ Recording ▸ Sample rate / time unit…" in guide
     # tier 1 — a declared header is read as declared, and the Text row says which headers.
     assert declared.sample_rate_hz == pytest.approx(100_000.0) and declared.issues == ()
     assert "`time_ms`" in guide and "read in that unit" in guide
@@ -91,4 +91,4 @@ def test_the_guide_quotes_the_surfaces_the_declaration_prints_on(qapp, tmp_path)
     assert "the rate and the start time t₀ move together" in guide
     assert "the status bar prints the declared rate and its provenance" in guide
     assert "Segments cut from the recording follow its declaration" in guide
-    assert "until you declare the rate under **Inspector ▸ File info ▸ Sample rate / time unit…**" in guide
+    assert "until you declare the rate under **Inspector ▸ Recording ▸ Sample rate / time unit…**" in guide

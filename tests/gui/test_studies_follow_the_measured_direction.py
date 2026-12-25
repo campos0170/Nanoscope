@@ -37,7 +37,7 @@ N = 130_000
 DEPTH = 300.0
 SCHMITT, CUSUM = "detect.schmitt", "detect.cusum"
 MEASURED = "Direction: events {}, as Detect measures it on this recording."
-OVERRIDDEN = "Direction: events {}, set by Override."
+OVERRIDDEN = "Direction: events {}, set by Direction."
 WAY = {-1: "down", 1: "up"}
 
 
@@ -176,7 +176,7 @@ def test_a_gating_pore_does_not_turn_them_round(window, qtbot, tmp_path, studies
 
 def test_an_override_still_decides(window, qtbot, tmp_path, studies):
     _open(window, tmp_path, _pore(0.2, -1))
-    window._analysis_panel.detection_panel.polarity_override.setCurrentText("events up (+1)")
+    window._analysis_panel.detection_panel.polarity_override.setCurrentText("Up")
     for name in ("sweep", "null", "recovery"):
         rec, text, _said = studies(name)
         assert rec.polarity == 1, name
@@ -194,7 +194,7 @@ def test_a_study_asks_what_detect_asks(window, qtbot, tmp_path, studies, blocked
     qtbot.waitUntil(lambda: bool(asked), timeout=60_000)
     assert window._session.results.get(*sel, SCHMITT) is None
     question = asked[0]
-    assert "Set Override, under Polarity, to events down" in question
+    assert "Set Direction, on the Detect tab, to Down" in question
     # on screen the question starts the box, not the name of the program's error
     qtbot.waitUntil(lambda: bool(blocked_modals), timeout=20_000)
     [box] = blocked_modals
@@ -214,7 +214,7 @@ def test_a_study_asks_what_detect_asks(window, qtbot, tmp_path, studies, blocked
     qtbot.wait(40)
     assert dialog.notice() == f"Measuring failed: {box.text} Nothing was changed."
 
-    panel.detection_panel.polarity_override.setCurrentText("events up (+1)")
+    panel.detection_panel.polarity_override.setCurrentText("Up")
     assert studies("null")[0].polarity == 1
 
 
@@ -228,10 +228,10 @@ def test_what_the_question_advises_can_be_done_and_helps(window, qtbot, tmp_path
     panel.trigger_detection()
     qtbot.waitUntil(lambda: bool(asked) and bool(blocked_modals), timeout=60_000)
 
-    button = panel.detection_panel.baseline_reference_button.text().rstrip("…")
+    button = panel.detection_panel.baseline_reference_button.text()
     editor = panel.baseline_panel.reference_editor
     known = editor.mode.itemText(editor.mode.findData("constant"))
-    assert f"choose {known} under {button} and enter that current in pA" in asked[0]
+    assert f"choose {known} under {button} on the Signal tab and enter that current in pA" in asked[0]
     editor.mode.setCurrentIndex(editor.mode.findData("constant"))
     editor.current.setText("1000")
     run = _detect(window, qtbot, sel)

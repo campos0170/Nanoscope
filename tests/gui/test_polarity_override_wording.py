@@ -43,7 +43,7 @@ from nanoscope.gui.panels import DetectionPanel
 
 #: The three rows, in order. The minus sign is the true minus (U+2212) the panel's other signed
 #: labels use ("[−1, +1]"), and the rows carry no physical word.
-ROWS = ["auto (measure)", "events down (−1)", "events up (+1)"]
+ROWS = ["Automatic", "Down", "Up"]
 OLD_ROWS = ["auto (measure)", "blockade (down, -1)", "enhancement (up, +1)"]
 AUTO, DOWN, UP = 0, 1, 2
 
@@ -114,7 +114,7 @@ def test_the_override_tooltip_says_the_direction_is_as_drawn_and_what_decides_th
     assert "blockade" in tip and "enhancement" in tip
     assert "sign of the open-pore current" in tip
     assert "negative baseline" in tip and "goes UP" in tip
-    assert "Found in data" in tip and "auto (measure)" in tip
+    assert "Automatic reads the direction from the data" in tip and "the line below" in tip
 
 
 def test_the_stored_choice_is_the_number_and_every_lookup_still_finds_the_row(qapp, qtbot):
@@ -138,15 +138,17 @@ def test_the_stored_choice_is_the_number_and_every_lookup_still_finds_the_row(qa
     assert panel.polarity_override.currentIndex() == UP
 
 
-def test_the_advanced_summary_line_reads_the_new_row(qapp, qtbot):
-    """The one place that reads the row's TEXT: the line under Advanced detection settings."""
+def test_the_direction_is_in_view_and_not_repeated_in_the_folded_line(qapp, qtbot):
+    """The row is one of the page's main settings, with Found under it. The line that says what is
+    folded under More settings does not name it."""
     panel = DetectionPanel()
     qtbot.addWidget(panel)
     for index in (AUTO, DOWN, UP):
         panel.polarity_override.setCurrentIndex(index)
         qapp.processEvents()
-        assert panel.detection_advanced_summary.text().endswith(f"Polarity: {ROWS[index]}")
-        assert "blockade" not in panel.detection_advanced_summary.text()
+        folded = panel.detection_advanced_summary.text()
+        assert folded == "Noise automatic · no max dwell · no merging"
+        assert not panel.detection_advanced.isAncestorOf(panel.polarity_override)
 
 
 @pytest.mark.parametrize("index", [AUTO, DOWN, UP])
@@ -193,13 +195,12 @@ def test_the_settings_changed_notice_names_the_direction_in_the_override_rows_wo
     """The notice and the Details rows used to call polarity -1 "blockade" and +1 "enhancement"
     while the Override said otherwise (and on a negative baseline both words were backwards).
     They take the Override's own words now, by the direction the detector measured, in all four
-    mirror cases: events down is "events down" whether the baseline is positive or negative."""
+    mirror cases: "Down" is "Down" whether the baseline is positive or negative."""
     panel = DetectionPanel()
     qtbot.addWidget(panel)
     rows = [panel.polarity_override.itemText(i) for i in range(panel.polarity_override.count())]
-    word = {None: rows[0].partition(" (")[0], -1: rows[1].partition(" (")[0],
-            +1: rows[2].partition(" (")[0]}
-    assert word == {None: "auto", -1: "events down", +1: "events up"}
+    word = {None: rows[0], -1: rows[1], +1: rows[2]}
+    assert word == {None: "Automatic", -1: "Down", +1: "Up"}
 
     measured = detect_events(_trace(case).astype(np.float64), FS)[1]["polarity"]
     assert measured == RIGHT[case]
@@ -208,7 +209,7 @@ def test_the_settings_changed_notice_names_the_direction_in_the_override_rows_wo
             status = cr.judge_chain(_chain_form(detrend_enabled=drift, polarity=now),
                                     _chain_form(detrend_enabled=drift, polarity=ran),
                                     module_id="detect.schmitt", detector_label="Schmitt")
-            change = f"polarity {word[ran]} → {word[now]}"
+            change = f"direction {word[ran]} → {word[now]}"
             assert [d.text for d in status.diffs] == [
                 ("baseline drift " if drift else "") + change]
             assert status.headline.endswith(change)
@@ -222,7 +223,7 @@ def test_the_settings_changed_notice_names_the_direction_in_the_override_rows_wo
 # ================================================================================================
 
 def _override_sentences(res) -> list[str]:
-    return [w for w in res.warnings if "Override" in w]
+    return [w for w in res.warnings if "The Direction setting is forcing" in w]
 
 
 @pytest.mark.parametrize("case", CASES)
@@ -255,7 +256,7 @@ def test_the_summary_says_when_the_override_goes_against_a_decisive_measurement(
     [sentence] = _override_sentences(res)
     assert f"events {word[-right]} (polarity={-right:+d})" in sentence
     assert f"measures events {word[right]}" in sentence
-    assert sentence.endswith("set Override to auto (measure).")
+    assert sentence.endswith("set Direction to Automatic.")
     assert "blockade" not in sentence and "enhancement" not in sentence
     stats = window._analysis_panel._stats
     assert sentence in stats.warnings_text()

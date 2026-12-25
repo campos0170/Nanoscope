@@ -123,12 +123,12 @@ def test_a_stage_change_with_focus_elsewhere_does_not_steal_it(qtbot):
     bar = area.verticalScrollBar()
     panel.filter_selector.setCurrentIndex(0)
     qtbot.wait(20)
-    panel.detector_combo.setFocus(Qt.MouseFocusReason)
+    panel.preprocess_section_selector.setFocus(Qt.MouseFocusReason)
     qtbot.wait(10)
-    assert panel.window().focusWidget() is panel.detector_combo
+    assert panel.window().focusWidget() is panel.preprocess_section_selector
     before = bar.value()
     panel.filter_selector.setCurrentIndex(5)          # Running mean
     qtbot.wait(30)
-    assert panel.window().focusWidget() is panel.detector_combo
+    assert panel.window().focusWidget() is panel.preprocess_section_selector
     assert bar.value() == before
     assert panel.filter_stack.currentIndex() == 5

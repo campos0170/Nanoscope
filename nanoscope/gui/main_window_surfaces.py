@@ -710,8 +710,7 @@ class _SurfacesMixin:
         if route in ("open_recording", "practice", "analysis_current", "save_project"):
             return True, ""
         stages = {"calibration": Stage.CALIBRATE, "baseline": Stage.FILTER,
-                  "detection": Stage.DETECT, "essential": Stage.DETECT,
-                  "advanced": Stage.DETECT, "event_inspector": Stage.CURATE}
+                  "detection": Stage.DETECT, "event_inspector": Stage.CURATE}
         if route in stages:
             status = compute_status(
                 self._session, *self._workflow_target(),
@@ -726,8 +725,6 @@ class _SurfacesMixin:
                 self, context_provider=self._first_analysis_context,
                 availability_provider=self._first_analysis_availability)
             self._first_analysis_guide.actionRequested.connect(self._first_analysis_action)
-            self._first_analysis_guide.controlLevelRequested.connect(
-                lambda level: self._analysis_panel.detection_panel.set_control_level(level, persist=True))
             self._adopt_child_window(self._first_analysis_guide, "first_analysis_guide")
         self._first_analysis_guide.refresh_context()
         self._first_analysis_guide.show()
@@ -768,15 +765,13 @@ class _SurfacesMixin:
             self._create_practice_recording()
         elif route == "calibration":
             self._reveal_calibration_panel()
-        elif route in ("baseline", "detection", "essential", "advanced"):
+        elif route in ("baseline", "detection"):
             self._reveal_detection_panel()
             panel = self._analysis_panel.detection_panel
             if route == "baseline":
                 panel.show_open_pore_baseline()
             else:
                 panel.show_detection_tab()
-                if route in ("essential", "advanced"):
-                    panel.set_control_level(route, persist=False)
         elif route == "event_inspector":
             self._open_event_inspector()
         elif route == "analysis_current":

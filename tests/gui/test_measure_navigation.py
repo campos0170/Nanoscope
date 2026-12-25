@@ -949,6 +949,10 @@ _NON_PANEL_GUI_MODULES = {"trace_view", "export_paths", "plot_export", "combos",
                           # detached layout item. Functions only; no GUI sibling or widget
                           # definition (both checked below, without a widget exemption).
                           "widget_transfer",
+                          # 2026-12-25: the Inspector's shared controls (the fold, the scroller,
+                          # the pinned row, the run key). Embedded in every page, each handed its
+                          # own content; nothing imported from gui, which the guard below proves.
+                          "inspector_widgets",
                           # 2026-09-13: plots_panel reaches these too, discovered by
                           # this same test going stale as the module grew (Figure
                           # Library, publication export, lasso selection). Verified
@@ -1238,10 +1242,12 @@ def test_the_non_panel_allowlist_holds_no_panel():
         #                        a QObject, not a QWidget, so it never trips this check
         #                        at all.
         # None of the four is ever constructed by MainWindow as a standalone page.
+        #   inspector_widgets -- Disclosure, InspectorScrollArea, PinnedActions and the
+        #                        eliding combo: the controls the Inspector's pages share.
         #   plot_interaction  -- PlotReadout, the embedded one-line pointer readout
         #                        each plot window puts on its status line.
         if name in ("trace_view", "plot_appearance", "plot_workflow", "plot_lasso",
-                    "plot_export_options", "plot_interaction",
+                    "plot_export_options", "plot_interaction", "inspector_widgets",
                     "plot_templates", "figure_text", "column_checklist", "font_picker"):
             # font_picker's FontPicker and FontListDialog are the shared figure-font
             # control and its Other font… list, embedded in four pages -- the same
@@ -1280,11 +1286,12 @@ def test_measure_panel_imports_no_sibling_gui_panel():
     ``export_paths`` joins it as a non-panel helper: every export must ask for its output
     path through that one function or the overwrite prompt goes back to naming a file the
     write does not touch (C11/C18). It defines no widget — see the guard above.
+    ``inspector_widgets`` gives it the fold every Inspector page uses.
     """
     import nanoscope.gui.measure_panel as measure_mod
 
     assert sorted(_relative_sibling_imports(measure_mod)) == [
-        "busy_cursor", "export_paths", "hand_row_preview", "trace_view"]
+        "busy_cursor", "export_paths", "hand_row_preview", "inspector_widgets", "trace_view"]
     # ...and not by any other spelling of the same import, either. Stated as the MEASURED
     # set, not as `_NON_PANEL_GUI_MODULES`: the two happened to coincide while the
     # allowlist held exactly these two names, and comparing against the allowlist then
@@ -1292,7 +1299,7 @@ def test_measure_panel_imports_no_sibling_gui_panel():
     # added that this panel does not use. What is being pinned is what THIS module
     # reaches, and separately that everything it reaches is on the allowlist.
     assert _gui_modules_reached(measure_mod) == {
-        "busy_cursor", "export_paths", "hand_row_preview", "trace_view"}
+        "busy_cursor", "export_paths", "hand_row_preview", "inspector_widgets", "trace_view"}
     assert _gui_modules_reached(measure_mod) <= _NON_PANEL_GUI_MODULES
 
 

@@ -103,7 +103,8 @@ def test_savgol_at_panel_defaults_keeps_the_events_and_warns_honestly(
     )
 
     # The readout and the table tell ONE story: blockade/down, not enhancement.
-    assert "blockade" in det.polarity_readout.text()
+    assert det.polarity_readout.text().startswith("down (")
+    assert "blockade" in det.polarity_readout.toolTip()
 
     # And the honesty channel the Stats panel prints carries the arbitration
     # sentence, naming the filter as the likely cause with a way out.
@@ -111,4 +112,4 @@ def test_savgol_at_panel_defaults_keeps_the_events_and_warns_honestly(
     polar_warns = [w for w in r.warnings if "polarity" in w.lower()]
     assert polar_warns, f"no polarity sentence in res.warnings: {r.warnings!r}"
     assert any("Savitzky-Golay" in w for w in polar_warns)
-    assert any("polarity override" in w for w in polar_warns)
+    assert any("Direction on the Detect tab" in w for w in polar_warns)

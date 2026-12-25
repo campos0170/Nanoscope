@@ -4,6 +4,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.session import Session
 from ..core.types import ChannelInfo, Provenance, RecordingMeta
+from .inspector_widgets import Disclosure
 
 __all__ = ["FileInfoPanel"]
 
@@ -23,6 +24,9 @@ class FileInfoPanel(QtWidgets.QWidget):
     effective_kind``) with the header's word in parentheses when the user's override
     differs from it -- ``current (file says unknown)``. See :meth:`_kind_label` for why.
     """
+
+    #: The recording's file name, whenever it changes (the Inspector's header shows it).
+    titleChanged = QtCore.Signal(str)
 
     def __init__(self, session: Session, parent=None) -> None:
         super().__init__(parent)
@@ -50,6 +54,15 @@ class FileInfoPanel(QtWidgets.QWidget):
         self._title.setStyleSheet("font-weight:600; font-size:13px;")
         self._title.setWordWrap(True)
         root.addWidget(self._title)
+        # The three facts asked for most, and a voltage the reader only guessed; every fact
+        # is under File details.
+        self._summary = QtWidgets.QLabel("—")
+        self._summary.setTextFormat(QtCore.Qt.PlainText)
+        self._summary.setWordWrap(True)
+        root.addWidget(self._summary)
+        details = QtWidgets.QWidget()
+        facts = QtWidgets.QVBoxLayout(details)
+        facts.setContentsMargins(12, 0, 0, 0)
 
         self._form = QtWidgets.QFormLayout()
         self._form.setLabelAlignment(QtCore.Qt.AlignRight)
@@ -72,9 +85,9 @@ class FileInfoPanel(QtWidgets.QWidget):
             lbl.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
             self._fields[key] = lbl
             self._form.addRow(key, lbl)
-        root.addLayout(self._form)
+        facts.addLayout(self._form)
 
-        root.addWidget(self._section("Channels"))
+        facts.addWidget(self._section("Channels"))
         self._table = QtWidgets.QTableWidget(0, 4)
         self._table.setHorizontalHeaderLabels(["Name", "Units", "Kind", "State"])
         self._table.verticalHeader().setVisible(False)
@@ -82,22 +95,25 @@ class FileInfoPanel(QtWidgets.QWidget):
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
         self._table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
         self._table.setMaximumHeight(160)
-        root.addWidget(self._table)
+        facts.addWidget(self._table)
 
         self._bandwidth = QtWidgets.QLabel()
         self._bandwidth.setTextFormat(QtCore.Qt.PlainText)
         self._bandwidth.setWordWrap(True)
-        root.addWidget(self._bandwidth)
+        facts.addWidget(self._bandwidth)
         self._edit_bandwidth = QtWidgets.QPushButton("Acquisition bandwidth…")
         self._edit_bandwidth.clicked.connect(self._open_bandwidth)
-        root.addWidget(self._edit_bandwidth)
+        facts.addWidget(self._edit_bandwidth)
+        self.details = Disclosure(
+            "File details", details, settings_key="inspector/file_details_open")
+        root.addWidget(self.details)
         self._edit_rate = QtWidgets.QPushButton("Sample rate / time unit…")
         self._edit_rate.setToolTip(
             "Declare this recording's time base — the unit its time column is in, or its "
             "sample rate — when the file does not say or says it wrongly. Saved with the "
             "project; the raw file is never modified.")
         self._edit_rate.clicked.connect(self._open_rate)
-        root.addWidget(self._edit_rate)
+        root.insertWidget(root.indexOf(self.details), self._edit_rate)
 
         self._notes_head = self._section("Notes")
         root.addWidget(self._notes_head)
@@ -122,6 +138,13 @@ class FileInfoPanel(QtWidgets.QWidget):
         return lbl
 
     # -- external API -----------------------------------------------------------------------------
+    def title_text(self) -> str:
+        return self._title.text()
+
+    def set_title_shown(self, on: bool) -> None:
+        """The file name over the facts. Off where a header above already names the file."""
+        self._title.setVisible(bool(on))
+
     def set_document(self, doc_id: str) -> None:
         if not self._session.has_document(doc_id):
             self._show_empty()
@@ -187,7 +210,20 @@ class FileInfoPanel(QtWidgets.QWidget):
                     item.setToolTip(info.dead_reason or "")
                 self._table.setItem(r, c, item)
 
+        parts = ["sample rate unknown" if meta.sample_rate_hz is None
+                 else f"{meta.sample_rate_hz:,.6g} Hz"]
+        if meta.duration_s is not None:
+            parts.append(f"{meta.duration_s:,.4g} s" if meta.duration_s >= 1
+                         else f"{meta.duration_s * 1000:.4g} ms")
+        parts.append(f"{len(meta.channels)} channel{'' if len(meta.channels) == 1 else 's'}")
+        if meta.nominal_voltage_mV is not None:
+            guessed = (" (from the file name)"
+                       if meta.voltage_provenance is Provenance.FILENAME else "")
+            parts.append(f"{meta.nominal_voltage_mV:.6g} mV{guessed}")
+        self._summary.setText(" · ".join(parts))
+
         self._notes.setPlainText("\n".join(meta.notes) if meta.notes else "(none)")
+        self._show_box(self._notes_head, self._notes, bool(meta.notes))
         from ..core.acquisition import describe_bandwidth
         self._edit_bandwidth.setEnabled(self._doc_id is not None)
         self._edit_rate.setEnabled(self._doc_id is not None)
@@ -203,6 +239,14 @@ class FileInfoPanel(QtWidgets.QWidget):
         has_issues = bool(issues)
         self._issues.setPlainText("\n".join(issues) if has_issues else "(none)")
         self._issues.setStyleSheet("color:#FFB74D;" if has_issues else "")
+        self._show_box(self._issues_head, self._issues, has_issues)
+        self.titleChanged.emit(self._title.text())
+
+    @staticmethod
+    def _show_box(head: QtWidgets.QLabel, box: QtWidgets.QWidget, on: bool) -> None:
+        """A box with nothing in it is not shown."""
+        head.setVisible(on)
+        box.setVisible(on)
 
     def _kind_label(self, info: ChannelInfo) -> tuple[str, str]:
         """The Kind cell and its tooltip: what the channel is TREATED AS, everywhere
@@ -291,6 +335,10 @@ class FileInfoPanel(QtWidgets.QWidget):
     def _show_empty(self) -> None:
         self._doc_id = None
         self._title.setText("No recording")
+        self._summary.setText("—")
+        self._show_box(self._notes_head, self._notes, False)
+        self._show_box(self._issues_head, self._issues, False)
+        self.titleChanged.emit(self._title.text())
         for lbl in self._fields.values():
             lbl.setText("—")
         self._table.setRowCount(0)

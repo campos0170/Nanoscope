@@ -41,7 +41,6 @@ from nanoscope.gui.main_window import (
     _FILE_DOCK_DEFAULT_WIDTH,
     _INSPECTOR_CHROME_WIDTH,
     _INSPECTOR_DEFAULT_WIDTH,
-    _INSPECTOR_NESTED_CHROME_WIDTH,
     MainWindow,
 )
 from nanoscope.gui.measure_panel import MeasurePanel
@@ -72,12 +71,22 @@ def _settle() -> None:
     QtWidgets.QApplication.processEvents()
 
 
+#: What one page is made to need here: more than the floor gives it and less than the ceiling
+#: allows on the owner's display. The app's own pages all fit the floor since the Inspector has
+#: one row of tabs, so without it every launch would open at the floor and nothing below could
+#: tell the launch path from a constant.
+WIDE_PAGE = 440
+
+
 def _launch(qtbot, size) -> MainWindow:
     """A first launch on a display of ``size``: construct, size, show — the app's own order
     (``gui/app.py`` does ``MainWindow()`` then ``show()``), with the screen's constraint
     standing in for a window manager's."""
     w = MainWindow()
     qtbot.addWidget(w)
+    wide = QtWidgets.QWidget()
+    wide.setFixedWidth(WIDE_PAGE)
+    w._cal_scroll.widget().layout().addWidget(wide)
     w.resize(*size)
     w.show()
     _settle()
@@ -118,7 +127,7 @@ def _pages_wanted(win: MainWindow) -> int:
     widest = max(a.widget().minimumSizeHint().width()
                  for a in win._inspector_tabs.findChildren(QtWidgets.QScrollArea)
                  if a.widget() is not None)
-    return widest + _INSPECTOR_CHROME_WIDTH + _INSPECTOR_NESTED_CHROME_WIDTH
+    return widest + _INSPECTOR_CHROME_WIDTH
 
 
 def test_a_launch_below_the_boundary_opens_at_the_floor(fresh_profile, qtbot):

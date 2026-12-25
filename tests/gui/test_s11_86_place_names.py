@@ -27,7 +27,7 @@ from nanoscope.gui.psd_panel import PSDWindow
 
 FS = 100_000.0
 N = 60_000
-ML_TAB = "the ML tab (Inspector ▸ Detect ▸ ML)"
+ML_TAB = "the Detect tab (Detector ▸ Machine-learning model)"
 
 
 @pytest.fixture(autouse=True)
@@ -96,7 +96,7 @@ def test_the_ml_notch_list_refusal_names_the_ml_tab(window):
 
     assert not panel._launch_ml({"ml_preprocess": {"notch_enabled": True, "notch_freqs": lines}})
 
-    assert refused[-1].endswith(f"Trim the notch list on {ML_TAB} and run again.")
+    assert refused[-1].endswith("Trim the notch list under More settings on the Detect tab and run again.")
     assert "Detection tab" not in refused[-1]
 
 
@@ -110,11 +110,11 @@ def test_the_noise_page_names_the_detect_tab(qapp, qtbot, tmp_path):
     page.set_target(doc_id, 0)
 
     tip = page._signal_combo.toolTip()
-    assert "the trace after the Detect tab's Preprocess chain as it is set now" in tip
+    assert "the trace after the Signal tab's filters as they are set now" in tip
     assert "Detection panel" not in tip
 
     page.set_signal_basis("processed")
     assert page.inspector_adapter().update() is not False
     details = page.details_text()
-    assert "The Detect tab's Preprocess chain, applied to every curve." in details
+    assert "The Signal tab's filters, applied to every curve." in details
     assert "Detection panel" not in details

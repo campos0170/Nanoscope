@@ -367,7 +367,7 @@ BASIS_UNKNOWN = ""
 #: sidecar cannot define the same word two ways.
 SIGNAL_BASIS_TIP = (
     "Which signal this row was measured on: 'raw' = the calibrated channel as loaded, "
-    "'processed' = the conditioned trace (the filter chain on the Preprocess tab — the "
+    "'processed' = the conditioned trace (the filter chain on the Signal tab — the "
     "same array the on-trace preview curve draws). Blank = not recorded (a row saved "
     "before this column existed); it is NOT a claim that the row was raw."
 )

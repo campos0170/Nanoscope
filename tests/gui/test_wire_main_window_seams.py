@@ -49,7 +49,6 @@ from nanoscope.gui.main_window import (
     _FILE_DOCK_DEFAULT_WIDTH,
     _INSPECTOR_CHROME_WIDTH,
     _INSPECTOR_DEFAULT_WIDTH,
-    _INSPECTOR_NESTED_CHROME_WIDTH,
     MainWindow,
 )
 
@@ -170,7 +169,7 @@ def test_the_shut_door_names_which_of_its_two_conditions_is_missing(window, tmp_
     _install(window, doc)
     _export_menu(window).aboutToShow.emit()
     assert not act.isEnabled(), "offered with no filter stage enabled — it would write raw"
-    assert "No filter stage is enabled on the Preprocess tab" in act.statusTip()
+    assert "No filter stage is enabled on the Signal tab" in act.statusTip()
     assert window._analysis_panel.measure_panel.processed_export_gate() == act.statusTip()
 
 
@@ -294,7 +293,7 @@ def _pages_minimum(window: MainWindow) -> int:
     widest = max(area.widget().minimumSizeHint().width()
                  for area in window._inspector_tabs.findChildren(QtWidgets.QScrollArea)
                  if area.widget() is not None)
-    return widest + _INSPECTOR_CHROME_WIDTH + _INSPECTOR_NESTED_CHROME_WIDTH
+    return widest + _INSPECTOR_CHROME_WIDTH
 
 
 def _measured_boundary(window: MainWindow) -> int:
@@ -313,21 +312,20 @@ def _launch_at(window: MainWindow, width: int) -> tuple[int, int]:
     return window._inspector.width(), window.centralWidget().width()
 
 
-def test_the_boundary_is_1337_and_the_docstring_says_so(window):
-    """Measured, then compared with the sentence a maintainer reads. The docstring said
-    1252 — the width at which the ceiling drops below the FLOOR, which is a different
-    number about a different clamp, and 84 px of window width lay between them."""
-    boundary = _measured_boundary(window)
-    wanted = _pages_minimum(window)
-    assert window._inspector_width_ceiling(boundary) >= wanted
-    assert window._inspector_width_ceiling(boundary - 1) < wanted
-    doc = MainWindow._inspector_width_ceiling.__doc__
-    assert f"BELOW {boundary} px" in doc, (
-        "the docstring does not state the measured boundary as its claim")
-    # The defective CLAIM, as it was written. (The paragraph may still quote the old number
-    # while explaining what was wrong with it — that is a correction, not a claim.)
-    assert "Below roughly 1252 px" not in doc, (
-        "the docstring still names the floor crossover as the boundary of the rule")
+def _widen_a_page(window: MainWindow, need: int = 440) -> None:
+    """Make one page need more than the floor. The app's own pages all fit it since the
+    Inspector has one row of tabs; the clamp is there for the page that one day does not."""
+    wide = QtWidgets.QWidget()
+    wide.setFixedWidth(need)
+    window._cal_scroll.widget().layout().addWidget(wide)
+    assert _pages_minimum(window) > _INSPECTOR_DEFAULT_WIDTH
+
+
+def test_the_apps_own_pages_fit_the_floor_at_any_window_width(window):
+    assert _pages_minimum(window) <= _INSPECTOR_DEFAULT_WIDTH
+    for width in (1200, 1280, 1440, 1512, 1900):
+        dock, _viewer = _launch_at(window, width)
+        assert dock == _INSPECTOR_DEFAULT_WIDTH, width
 
 
 def test_below_the_boundary_the_inspector_opens_at_the_floor_not_at_the_ceiling(window):
@@ -335,6 +333,7 @@ def test_below_the_boundary_the_inspector_opens_at_the_floor_not_at_the_ceiling(
     502 its pages need, so the scrollbar came anyway — and the difference came off the
     trace. One answer across the whole band now: the designed floor, with the scrollbar,
     and every unusable pixel handed back to the viewer."""
+    _widen_a_page(window)
     wanted = _pages_minimum(window)
     boundary = _measured_boundary(window)
     crossover = next(w for w in range(900, 2000)
@@ -352,6 +351,7 @@ def test_below_the_boundary_the_inspector_opens_at_the_floor_not_at_the_ceiling(
 def test_at_and_above_the_boundary_the_pages_fit_and_the_viewer_still_leads(window):
     """The other side of the same line — unchanged by this fix, asserted so a future
     "simplification" of the clamp cannot quietly take the top half with the bottom."""
+    _widen_a_page(window)
     wanted = _pages_minimum(window)
     for width in (_measured_boundary(window), 1440, 1512):
         dock, viewer = _launch_at(window, width)

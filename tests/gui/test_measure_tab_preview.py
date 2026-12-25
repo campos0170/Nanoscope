@@ -241,9 +241,12 @@ def test_choosing_another_table_moves_the_preview_without_moving_the_mask(win, t
 def test_the_old_list_shows_only_while_it_holds_something(win, tmp_path):
     doc_id = _open(win, tmp_path, detect=False)
     mp = _bracket(win, doc_id)
-    assert mp._legacy_box.isHidden() and mp._legacy_box.title() == "Old measurements (0)"
+    assert mp._legacy_box.isHidden() and mp._legacy_box.toggle.text() == "Old measurements (0)"
     assert mp.add_current() is True                         # the method stays; the UI no longer offers it
-    assert not mp._legacy_box.isHidden() and mp._legacy_box.title() == "Old measurements (1)"
+    assert not mp._legacy_box.isHidden() and mp._legacy_box.toggle.text() == "Old measurements (1)"
+    assert mp._legacy_box.content.isHidden(), "folded until it is opened"
+    mp._legacy_box.toggle.click()
+    assert not mp._legacy_box.content.isHidden()
     assert mp._update_button.isHidden()
     mp.set_measurements_df(None)
     assert mp._legacy_box.isHidden()

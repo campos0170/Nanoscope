@@ -104,9 +104,8 @@ def test_guide_control_routes_preserve_science(window, tmp_path, qtbot):
     journals = (list(window._undo_journal), list(window._redo_journal))
     with qtbot.assertNotEmitted(window._session.resultsChanged):
         with qtbot.assertNotEmitted(panel.paramsChanged):
-            for route in ("essential", "baseline", "advanced", "detection", "calibration"):
+            for route in ("baseline", "detection", "calibration"):
                 window._first_analysis_action(route)
-    assert panel.control_level() == "advanced"
     assert window._analysis_panel.detection_params() == before
     assert (list(window._undo_journal), list(window._redo_journal)) == journals
     # Existing tab navigation is persisted as view metadata and can mark a

@@ -124,7 +124,7 @@ def test_c4_the_plot_names_the_real_reason_it_is_empty(qapp, qtbot, tmp_path):
 
     assert "log-log" not in details
     assert "not finite" in details
-    assert "File info" in details and "Issues" in details
+    assert "Recording" in details and "Issues" in details
 
 
 def test_a_clean_recording_still_reports_its_sigma(qapp, qtbot, tmp_path):

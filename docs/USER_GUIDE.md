@@ -25,7 +25,7 @@ The Automatic workflow below remains available and unchanged.
 
 For the 2026-09-12 source update, see [Measurement-quality and acquisition-bandwidth
 advisories](MEASUREMENT_RELIABILITY.md): how to inspect baseline/polarity warnings in
-the Results panel's Summary tab, enter acquisition metadata in File info, and distinguish unassessed
+the Results panel's Summary tab, enter acquisition metadata on the Recording tab, and distinguish unassessed
 hardware resolution from the existing software-filter flag. The detailed addendum
 remains a separate companion document; this incubation-focused edition does not
 claim a new audit of all measurement-advisory behavior.
@@ -87,7 +87,10 @@ The main window has four regions:
 - **Centre — the workflow strip** (`Open › Calibrate › Preprocess › Detect › Curate › Analyze`, showing
   where you are), then the **analysis launcher** row, then **the trace view** with a **navigator**
   strip beneath it (a full-extent overview with a draggable region box).
-- **Right dock — Inspector**, a tabbed panel: **Calibration**, **File info**, and **Detect**.
+- **Right dock — Inspector**, one row of tabs in the order the work is done: **Recording** (what the
+  file holds, and its calibration), **Signal** (the filters and the open-pore baseline), **Detect**
+  (choose a detector, set it, run it) and **Manual** (add events by hand). The line above the tabs
+  names the channel detection runs on.
 - **Bottom dock — Results**, under the trace: a toolbar (the **Table** selector, **Columns…**,
   **Merge…**, the table's constant columns such as `recording = …`, and the advisories link), a
   one-line status (the event count, or the amber stale
@@ -108,7 +111,7 @@ The main window has four regions:
   hand-made columns) is kept for when it is back. **Default columns** resets those too.
 
 **Two rules for changes.** Settings take effect when you press the panel's run button: **Apply**
-in Calibration, **Detect** in the Detect tab, **Update plot** in the Analysis Explorer. A **●** on
+in the Recording tab, **Detect** in the Detect tab, **Update plot** in the Analysis Explorer. A **●** on
 that button (**Apply ●**, **Detect ●**; Update plot shows a count) means there are edits it has not
 run yet, and **Ctrl/⌘+Return** presses it from the field you are typing in. Curation (accept,
 reject and labels in the event table, the Event inspector and the Event gallery) takes effect at
@@ -420,8 +423,8 @@ on an analytical page, which can update that page's result. Noise and pore-chara
 tools have their own input requirements; event detection is not a prerequisite for opening
 Analysis home or examining a noise spectrum.
 
-**Three different kinds of navigation:** the main-window Inspector's **Detect** tab contains
-preparation, detection and measurement controls; the separate Explorer has one tab for each
+**Three different kinds of navigation:** the main-window Inspector's four tabs contain
+the preparation, detection and measurement controls; the separate Explorer has one tab for each
 opened analytical tool; its right inspector shows **Data & analysis** or **Format** for that tool.
 Switching an inspector tab or expanding a group only changes which controls are visible. For a histogram or fitted overlay choose **Distributions**; for ECDF, survival, box or
 violin choose **Distribution summaries**; for facets, a pair matrix or strip/swarm choose
@@ -438,8 +441,7 @@ Read the displayed source and result state before using it.
 Choose **Guided first analysis…** from **Help** or the Analysis home catalog.
 The guide is modeless: keep it beside the workspace and move between its seven steps while
 using the normal controls. The first time NanoScope runs, when no preferences have been saved
-yet, it opens this guide once by itself, with the **Essential** controls showing (see below);
-it does not open by itself again.
+yet, it opens this guide once by itself; it does not open by itself again.
 
 1. **Open a recording.** Select the current channel and identify the active recording.
 2. **Verify acquisition and units.** Check sampling, gain, offset and current units against
@@ -477,35 +479,36 @@ the practice calibration to a real recording without checking the acquisition co
 The final normalized filename is checked for overwrite conflicts, and a practice recording
 cannot replace a recording that is currently open.
 
-The Inspector's **Detect** tab is where the work happens, and it has its own four-tab strip:
-**Preprocess** (open the workspace at **Filters & drift**, §5, **Event reference**, §5a,
-or **Background comparison**) · **Detection** ·
-**ML** · **Manual**. Preprocess configures the signal and reference; Detection
-and ML produce results shown in the **Results** panel under the trace, on its **Events** tab;
-it also has **Summary**, **Fits** and **Detector score** tabs. Essential/Advanced changes control
-visibility only.
+### The Inspector's four tabs
+
+- **Recording.** **Calibration** is at the top: gain, offset, target units, **Treat this channel as**
+  and **Apply**. **Checks (voltage, conductance)** opens to the raw and calibrated statistics, the
+  command-voltage check and the open-pore conductance. Under **File** are the sample rate, the length
+  and the channel count in one line, **Sample rate / time unit…**, and **File details** with
+  everything else the file declares. **Notes** and **Issues** appear when there are any.
+- **Signal.** One row for each filter: tick it to use it, and click its setting to edit it in the
+  Preprocess workspace (§5). The filters used less often are folded under **More filters**, which says
+  how many of them are on. Below are the **Open-pore baseline** (§5a) in use, **Show on trace**,
+  **Edit baseline…** and **Compare methods…**.
+- **Detect.** Choose the **Detector** at the top: **Schmitt trigger**, **Sequential CUSUM** or
+  **Machine-learning model**. The page shows that detector's main settings. **More settings** holds the
+  ones that are rarely changed, with their values in one line while it is folded, and **Check these
+  settings** holds **Suggest settings…**, **Sweep threshold…**, **Null control…** and **Recovery
+  map…**. The run button stays at the foot of the page, under a line that says which filters it will
+  use; that line turns amber when **Normalize** or **High-pass** is on.
+- **Manual.** **✎ Add events (E)**, the cursors, the preview of the event they would store, and the
+  statistics of the selected region (§8).
+
+What you fold or unfold is remembered. Folding hides settings and never changes them.
+
+Results are shown in the **Results** panel under the trace, on its **Events** tab;
+it also has **Summary**, **Fits** and **Detector score** tabs.
 **Add event** (Ctrl+M, or **D** on the trace) files the region selected on the trace as a hand-made
 event in the table shown in the Results panel, or in the channel's own **Manual** table when there
 is none (§8). When the recording holds more than one table, the **Event table** selector — **Table**, at the left of the Results panel's toolbar —
 chooses which stored table is shown; changing that selector changes only the view and does not
-replace or merge any result.
-
-### Essential and Advanced controls
-
-The Inspector's **Controls** selector changes presentation complexity only. NanoScope starts
-in **Essential** the first time it runs with no saved preferences, and keeps starting in
-**Essential** until you choose a view; an installation that was already in use before this
-version, and has no saved choice, starts in **Advanced**. Choosing
-**Essential** hides less-frequent tools and collapses advanced settings without resetting,
-disabling or replacing their values.
-Enabled filters and important retained settings are disclosed in the Essential summary.
-Configured or unresolved ML models remain discoverable. Use **Show advanced tools…** or select
-**Advanced** to inspect the complete controls again. **Event reference…** remains a direct
-route to the open-pore reference controls.
-
-Your explicit selector choice is remembered as a UI preference. Guide navigation can switch
-the view without overwriting that preference. Neither view is a scientific preset, and switching
-between them does not rerun analysis, change results or alter review history.
+replace or merge any result. The table and the **Detector** list go together: choosing a table shows
+its detector's settings, and choosing a detector shows its table when it has one.
 
 ### What the status indicators mean
 
@@ -573,7 +576,7 @@ compared. Supported formats:
 | **Axon ABF** (`.abf`) | Read via `neo`. These are ABF‑v1 float recordings; the standard `pyabf` cannot read them. A different `CPYA` variant is detected and refused with a clear message. |
 | **HDF5** (`.h5`, `.hdf5`) | Flat `/current`, `/voltage`, `/conductance` datasets. Units are **not declared** in the file, so they are reported as unknown and you set them in Calibration. Traces are stored as float32; a float64 file whose live values sit below float32 range is not silently flushed to zeros — the downcast is audited and the Issues box names the flushed channel ("…nonzero but below float32 range"). |
 | **TDMS** (`.tdms`) | Modern LabVIEW layout (sample rate known) and a legacy layout (rate **unknown** — the x‑axis is then in samples and detection is disabled honestly). Channels stored as raw **Volts** are flagged as such. |
-| **Text** (`.csv`, `.txt`) | Trace tables: column 0 is the time base, every other column is a signal. Quoted fields are read the way Excel writes them, so a header like `time,"current, pA"` and fully quoted numbers are ordinary input, not damage. A column literally named `current`/`voltage`/`conductance` sets the channel *kind* (so a CSV's current column is analysable); units still stay unknown until you set them. The **time column's header may name its unit** — `time_ms`, `t_us`, `Time (ms)`, `time_s` — and the column is then read in that unit (a Note in File info says so). A bare `time` is read as seconds; the Issues table below says what happens when that cannot be right. |
+| **Text** (`.csv`, `.txt`) | Trace tables: column 0 is the time base, every other column is a signal. Quoted fields are read the way Excel writes them, so a header like `time,"current, pA"` and fully quoted numbers are ordinary input, not damage. A column literally named `current`/`voltage`/`conductance` sets the channel *kind* (so a CSV's current column is analysable); units still stay unknown until you set them. The **time column's header may name its unit** — `time_ms`, `t_us`, `Time (ms)`, `time_s` — and the column is then read in that unit (a Note on the Recording tab says so). A bare `time` is read as seconds; the Issues table below says what happens when that cannot be right. |
 
 **A file with the wrong extension is told what it is.** Open an HDF5 recording named `.abf`, an ABF
 named `.csv`, or either of them under a name this app has never heard of — `.dat`, `.bin`, or no
@@ -625,7 +628,7 @@ figure came out 5.7× wrong on these recordings. The two are:
 
 | Clock | Zero at | Where you see it |
 |---|---|---|
-| **Instrument clock** | the experimental time the acquisition software wrote into the file | the trace's x-axis, labelled *ms · instrument clock* (hover it for this recording's t₀), its cursor crosshair, and **t₀** in Inspector ▸ File info |
+| **Instrument clock** | the experimental time the acquisition software wrote into the file | the trace's x-axis, labelled *ms · instrument clock* (hover it for this recording's t₀), its cursor crosshair, and **t₀** in Inspector ▸ Recording ▸ File details |
 | **Recording clock** | the **first sample that was loaded** | the event table's **Start time (ms) (t₀=0)** column (`t_start_s`, in seconds, in an export), a hand measurement's start time, and any window you type into a panel |
 
 So on the 30 M–31 M window above, the crosshair reads ≈600000 ms while an event 2 s into the window
@@ -637,7 +640,7 @@ the number.
 
 ### Read the Issues box
 
-**Inspector ▸ File info** ends in **Notes** and **Issues**. Notes are advisories (a fallback text
+**Inspector ▸ Recording** ends in **Notes** and **Issues**. Notes are advisories (a fallback text
 encoding, a channel stored in raw Volts). Issues are the ones that matter: *this recording is not
 what it looks like.* The box is not decorative, and a file that shows nothing there was read clean —
 it is never "not checked".
@@ -654,23 +657,23 @@ What turns up there:
 | **A load window that outran the file** | What was asked for, where the file actually ends, and the consequence that matters: *if this window came from a saved project, the recording is not the length it was when that project was saved.* |
 | **An HDF5 `/time` longer or shorter than the signal** | How far past (or short of) the last sample the file's own clock runs, and that the samples that exist are what every duration here is computed from. |
 | **A time base that cannot be in seconds** — an HDF5 `/time` or a CSV time column with an undeclared unit, stepping by 100 or 20,000 per sample, which is what an exporter logging **microseconds or nanoseconds** writes | The step it measured, the rate that would imply (`0.01 Hz` — less than one sample per second), and that the unit is declared nowhere in the file, so it is **not guessed**: the sample rate is left *unknown*, the x-axis is in samples and detection is disabled, rather than every duration and dwell time being wrong by a factor of a million in silence. The interval it measured is kept, so the one missing fact — the unit — can be declared under **File info ▸ Sample rate / time unit…** (below); or re-export the time base in seconds. |
-| **A time base that may not be in seconds** — an undeclared CSV time column or HDF5 `/time` whose measured rate is below **1 kHz**, which is what a column in **milliseconds** reads as (10 µs steps written as `0.01` per row read as 100 Hz, uniform and self-consistent) | The step and the rate as read, that no recording this app is written for is sampled that slowly, what the rate is if the column is in milliseconds or microseconds (1,000× or 1,000,000× higher), and that the measured rate was **kept as read** — nothing was converted by a guess. Settle it: for a CSV, name the unit in the column header (`time_ms`); for either format, declare it under **Inspector ▸ File info ▸ Sample rate / time unit…** (below). A header that names the unit is read as declared and never raises this. |
+| **A time base that may not be in seconds** — an undeclared CSV time column or HDF5 `/time` whose measured rate is below **1 kHz**, which is what a column in **milliseconds** reads as (10 µs steps written as `0.01` per row read as 100 Hz, uniform and self-consistent) | The step and the rate as read, that no recording this app is written for is sampled that slowly, what the rate is if the column is in milliseconds or microseconds (1,000× or 1,000,000× higher), and that the measured rate was **kept as read** — nothing was converted by a guess. Settle it: for a CSV, name the unit in the column header (`time_ms`); for either format, declare it under **Inspector ▸ Recording ▸ Sample rate / time unit…** (below). A header that names the unit is read as declared and never raises this. |
 | **A TDMS whose channels declare different start offsets** | Each channel's declared `wf_start_offset`, and which one the recording's t₀ was taken from. Dwell times are unaffected; only the absolute experimental time this recording is stamped with. (Different *sample rates* across channels are refused outright instead — see the TDMS row above.) |
 | **A calibration that destroyed the channel** | A gain large enough to overflow the 32-bit sample format, named with the number of samples it turned to `inf` (§3). This one is damage the *app* did, and it is listed beside the load's own findings. |
 | **An HDF5 `/time` that exists but cannot be used** — fewer than two samples, or not monotonic | That it is present and unusable, with the reason (*it holds only 1 sample(s), and at least 2 are needed to measure a sample interval*), and that the sample rate is left **unknown** rather than guessed. |
 
-**An integer `/time` dataset in an HDF5 file is read as whole seconds, and File info says so** — as
+**An integer `/time` dataset in an HDF5 file is read as whole seconds, and the Recording tab says so** — as
 a **Note**, not an Issue, because the file may well be right: *"/time is stored as int32 — an
 integer time base, read as whole seconds (50,000 Hz). If this file's clock is in milliseconds,
 microseconds or nanoseconds, every duration and rate here is wrong by that factor: re-export /time
 as float seconds."* This is the one advisory in the Notes list worth reading like an Issue. The file
 opens, every shape is right, and nothing on screen looks out of range — the numbers are simply off
 by 10³, 10⁶ or 10⁹. LabVIEW and hand-written exporters are the usual sources. The app will not guess
-the unit for you; re-export `/time` as float seconds, or declare the unit in File info (below). (A
+the unit for you; re-export `/time` as float seconds, or declare the unit on the Recording tab (below). (A
 clock so far out that it cannot be seconds at all is a different case and *is* an Issue — the row
 above about microseconds and nanoseconds; one that reads below 1 kHz is asked about, the row after.)
 
-**Declaring the time base yourself — Inspector ▸ File info ▸ Sample rate / time unit…** When the
+**Declaring the time base yourself — Inspector ▸ Recording ▸ Sample rate / time unit…** When the
 file does not say what its time column is in, says it wrongly, or declares no rate at all (a legacy
 TDMS), you can say so once per recording: *the time column is in milliseconds / microseconds /
 nanoseconds / seconds* — the rate and the start time t₀ move together, so the recording's clock
@@ -679,7 +682,7 @@ one the floor refused — or *the sample rate is N Hz*, the only option for a fi
 from a header or that has no time base at all (t₀ is left as read, except for a refused column,
 whose t₀ is in an unknown unit and becomes 0). The dialog shows the time base **as read** beside
 the declaration, previews what the recording would read as, and refuses anything that is not a
-finite positive number. Once applied, File info prints the declared rate with the provenance
+finite positive number. Once applied, File details prints the declared rate with the provenance
 `user` and the file's own reading beside it — `100,000 Hz · user (file: 100 Hz · measured)` — so an
 override is visibly an override; the status bar prints the declared rate and its provenance. The
 declaration is **saved with the project** and never written beside the raw file; *Use the file's
@@ -695,7 +698,7 @@ the declaration is made on the recording, never on a segment.
 
 ## 3. Calibration
 
-The **Calibration** tab applies a linear transform per channel: `calibrated = raw × gain + offset`,
+**Calibration**, on the **Recording** tab, applies a linear transform per channel: `calibrated = raw × gain + offset`,
 with a target-units label. It shows a live **raw-vs-calibrated** table (median / min / max / span)
 and a **command-voltage check** that reconciles the measured voltage against the nominal applied
 voltage.
@@ -787,7 +790,7 @@ or non-finite gain, that channel keeps its default and the app names it rather t
 
 **A calibration that ruins a channel says so.** A gain large enough to overflow the 32-bit sample
 format turns samples into `inf`, and that damage did not exist when the file was loaded. It is now
-reported in **File info ▸ Issues** alongside anything the load itself found, naming the gain and how
+reported in **Issues**, at the foot of the Recording tab, alongside anything the load itself found, naming the gain and how
 many samples it affected. An empty Issues box means the calibration added nothing, never "not
 checked". Likewise the PSD panel now distinguishes *this channel has no noise in this band* from
 *this channel is a flat line*, instead of printing "Total RMS noise: 0 pA" for both.
@@ -857,7 +860,7 @@ checked". Likewise the PSD panel now distinguishes *this channel has no noise in
   cursor's sample. The pane only displays the run: turning it on or off changes no event and no
   sample, and keeps your x and y zoom. It is off at every launch.
   - The curve is the model's own output. The detector compares the thresholds with that output
-    after a median filter (the **smoothing** kernel in the ML tab's **Model decode** group; 1 means
+    after a median filter (the **smoothing** kernel under **More settings ▸ Model decode** with the ML model chosen; 1 means
     none), and its gates, merge and minimum duration act after that, so a crossing of the drawn
     line is not always an event, and with a long kernel the two can differ visibly. Hover over the
     pane for the kernel the run used and for anything the curve leaves out.
@@ -901,7 +904,7 @@ The **Preprocess workspace** groups three jobs without combining their settings:
 - **Background comparison** compares one background operation and exports full-resolution
   raw/background/corrected samples. See [Background correction workflow](BACKGROUND_CORRECTION.md).
 
-Open it from **Inspector → Detect → Preprocess**, **Detect → Preprocess workspace…**
+Open it from the Inspector's **Signal** tab, **Detect → Preprocess workspace…**
 (**Ctrl+Shift+F**), or the **Preprocess** step on the workflow strip. Contextual **Edit drift settings…**
 and **Edit event reference…** links open the appropriate route in this same window. Closing it
 hides it and retains the shared controls and form settings. **Show main trace** brings the main
@@ -918,9 +921,9 @@ recipe does not make an old plot current.
 These are the same authoritative controls, moved into the workspace rather than copied.
 Detection, **Export processed trace** and saved projects read the same classical chain. Its scope
 line reads *Used by Schmitt/CUSUM detection, Export processed trace and the Noise page's Processed
-signal — not by the ML detector (ML tab ▸ Model preprocessing).* The **Noise spectrum** page reads
+signal — not by the ML detector, which has its own (Detect tab ▸ Machine-learning model).* The **Noise spectrum** page reads
 the chain only when its **Signal** is *Processed (Preprocess chain)*, and leaves Normalize out
-(§11). **ML preprocessing…** opens the model's separate preprocessing in **ML**; the classical
+(§11). **ML preprocessing…** opens the model's separate preprocessing on the **Detect** tab; the classical
 filters do not process ML model input. The shared event reference still applies to
 ML event characterization, so “separate ML preprocessing” does not mean every reference setting
 is ignored by ML.
@@ -1032,7 +1035,7 @@ refused by name. **Delete** asks first and names the protocol, with **Cancel** a
 since 2026-12-17 the question is not the only way back: your saved protocols and model presets are on
 **Edit ▸ Undo** (§9b), every write of them, so a deletion or an overwrite is one Ctrl/⌘Z. They are
 still a preference kept on this computer rather than part of a project, which is why opening a
-project clears those steps with everything else. Deleting a model preset you saved on the ML tab asks
+project clears those steps with everything else. Deleting a model preset you saved with the ML model's settings asks
 the same way, says which default preset the tab falls back to, and is undone the same way.
 
 **Copy as Python** puts a short script on the clipboard that rebuilds the processed trace outside
@@ -1046,15 +1049,15 @@ the whole channel).
 or CUSUM detection and you change the chain, an orange **⚠ Chain changed** button appears in the
 table's toolbar, the Preprocess card and the window's status line name the differences
 (*low-pass 10000 → 5000 Hz; notch Q 30 → 20*), and **Revert to detection's chain** is enabled.
-The detection's **thresholds** are compared too — `k_in` and `k_out` (CUSUM `k` and `h`), min
+The detection's **thresholds** are compared too — start and end threshold (CUSUM `k` and `h`), min
 dwell, max dwell and the merge gap — so a threshold edited after the run no longer leaves the
-table looking current: the window's status line leads with it (*⚠ Settings changed: k_in 5 → 6*).
+table looking current: the window's status line leads with it (*⚠ Settings changed: start threshold 5 → 6*).
 The button then reads **⚠ Settings changed**, the window's **Revert to detection's chain** reads
 **Revert to detection's settings**, and the button's menu entry **Revert form to this detection's
-chain** says *settings* too. The polarity override is compared too, since the detector reads it
-whatever the chain holds. With the Baseline drift stage off, a changed polarity reads *⚠ Settings
-changed: polarity auto → events down*. With it on, the stage names it, in the notice and on the
-Details list's Signal chain row. A table whose run did not record its polarity is not compared on
+chain** says *settings* too. The direction is compared too, since the detector reads it
+whatever the chain holds. With the Baseline drift stage off, a changed direction reads *⚠ Settings
+changed: direction Automatic → Down*. With it on, the stage names it, in the notice and on the
+Details list's Signal chain row. A table whose run did not record its direction is not compared on
 it.
 The rows are not marked stale: they are a faithful record of the chain they were detected with,
 and nothing changes until you run detection again (**Run detection…** in the window, enabled
@@ -1103,7 +1106,7 @@ on the form, marked edited, over the table a batch run or a hand-made event gave
 are that table's first steps in Edit ▸ Undo (§9b), and the next Detect takes them with it. Closing a
 recording drops its edits; the rest are saved with the project (§11a).
 
-The Inspector's **Preprocess** card provides a compact summary and opens the workspace at
+The Inspector's **Signal** tab switches the filters on and off and opens the workspace at
 **Filters & drift**, **Event reference**, or **Background comparison**. The expanded workspace
 keeps the active display/processing state visible across these routes. It uses a contextual
 primary action for each job: run detection, propose/accept reference windows, or update a
@@ -1124,7 +1127,7 @@ Notes:
 - The **Baseline drift** window must be *much longer than your longest event* (it flattens drift, not
   events). Of its methods, **block-median** and **percentile** flatten drift effectively; **ASLS** is
   a stiff global fit and is weak at default settings. Percentile, ASLS and the event-masked median
-  set the events aside on one side: the one **Polarity** says or, on auto, the one **Detect**
+  set the events aside on one side: the one **Direction** says or, on Automatic, the one **Detect**
   measures. A table made on auto by an earlier version is rebuilt with that version's quicker vote.
 - The low-pass and Savitzky-Golay are both smoothers — usually you use one or the other.
 - A result restored from an older NanoScope build has no dual-signal marker. If high-pass was on,
@@ -1383,7 +1386,7 @@ parent's.
 
 ### Noise thresholds when noise changes over time
 
-In **Inspector → Detect → Detection**, choose **Schmitt** and review **Noise thresholds**:
+In the Inspector's **Detect** tab, choose **Schmitt**, open **More settings** and review **Noise estimate**:
 
 1. **Automatic (recommended)** preserves the global threshold calculation when noise is
    stationary and switches to local thresholds when strong noise variation is measured.
@@ -1392,7 +1395,7 @@ In **Inspector → Detect → Detection**, choose **Schmitt** and review **Noise
    conservative thresholds extend into neighboring windows and may hide nearby weak events.
 3. **Global** uses one noise estimate for the recording. Older detections restore this policy
    so restoring their settings does not silently change the noise-policy selection.
-4. Set **Start (k_in)** and **End (k_out)**, then run detection. Review the result advisories,
+4. Set **Start threshold** and **End threshold**, then run detection. Review the result advisories,
    especially when a recording is too short to estimate local noise reliably.
 5. Enable **View → Show detection thresholds** to inspect the levels used by the stored run.
    Local results have varying threshold tracks. Their exported provenance records the requested
@@ -1411,21 +1414,21 @@ establish that an event is a molecule. The policy applies to Schmitt detection; 
 retain their own documented inference settings.
 
 
-**Detect ▸ Run detection** (Ctrl+D). Choose either classical detector in the Detection controls.
+**Detect ▸ Run detection** (Ctrl+D). It runs the detector chosen in the **Detect** tab, as the button at the foot of the page does. Two of them work on the filtered trace.
 **Schmitt** is a two-threshold trigger: an event is a run where the signal stays beyond
 `baseline ± k_out·σ`, kept only if it also passes `baseline ± k_in·σ`, so it starts and ends at
 the `k_out` crossings; σ is the **MAD** noise estimate. **CUSUM** accumulates one-sided evidence
 sample by sample and reports an estimated changepoint when that evidence crosses `h`. Both operate
 over the whole current channel and return the same event-table schema.
 
-Polarity (blockade vs enhancement) is **measured from the data**, not assumed. With **Polarity** on
-*auto (measure)* a run reads, before any event is found, which way the current leaves the level it is
+Polarity (blockade vs enhancement) is **measured from the data**, not assumed. With **Direction** on
+*Automatic* a run reads, before any event is found, which way the current leaves the level it is
 on most of the time. Brief excursions (up to about 30 ms) and longer ones are read apart. Where neither
 kind says it clearly, the detector measures the direction over the baseline, and the baseline is built
-once more if it was built for the other one, as a run with that **Override** builds it.
+once more if it was built for the other one, as a run with that direction set builds it.
 
 On test recordings nearly all long blockades and drifting pores were read the right way round, and most
-gating ones. Two kinds can still be read the wrong way, so check the direction and set the **Override**
+gating ones. Two kinds can still be read the wrong way, so check the direction and set **Direction**
 there: blockades longer than about 50 ms with many brief spikes the other way between them, and
 blockades all of one length that fill about 40 % of the time, where the open level wanders or their
 edges are slow.
@@ -1434,10 +1437,10 @@ edges are slow.
 example:
 
 > The direction of the events cannot be measured on this recording: for 21 % of the time the current is
-> further from zero than the level it is on most of the time. Set Override, under Polarity, to events
-> down if the events are blockades, or to events up if they raise the current. If the pore is blocked
-> most of the time, also choose Known open-pore current under Event reference and enter that current in
-> pA: without it most events are missed.
+> further from zero than the level it is on most of the time. Set Direction, on the Detect tab, to
+> Down if the events are blockades, or to Up if they raise the current. If the pore is blocked
+> most of the time, also choose Known open-pore current under Edit baseline… on the Signal tab and
+> enter that current in pA: without it most events are missed.
 
 It asks in two cases:
 
@@ -1448,18 +1451,18 @@ It asks in two cases:
   nearly half of its time on each of two levels, or long excursions run one way and brief ones within them
   the other.
 
-Set the **Override** once and run again.
+Set **Direction** once and run again.
 
 **A pore that is in its events for more than half of the time also needs its open-pore current**
 (**Event reference ▸ Known open-pore current**, §5a). The automatic baseline settles on the level the
-pore is on most of the time. On test recordings blocked for 55 to 85 % of the time the right Override
+pore is on most of the time. On test recordings blocked for 55 to 85 % of the time the right direction
 alone then found less than a third of the events on average, and with the current given four fifths or
-more. With that current *auto (measure)* also reads the direction by itself.
+more. With that current *Automatic* also reads the direction by itself.
 
 What it cannot tell: below those limits a pore that is blocked most of the time and opens now and then
 reads as an open one whose events raise the current, and events that raise the current for half of the
 time or more read as blockades. Give the open-pore current there too. Long events that raise the current
-and flicker back for a moment inside read as brief blockades: set the **Override**. With the Override
+and flicker back for a moment inside read as brief blockades: set **Direction**. With the direction set
 alone the Summary can say on such recordings that the recording measures the other direction; that is
 expected there.
 
@@ -1470,10 +1473,10 @@ first; it reads the direction the same way.
 
 On a recording digitised so coarsely that more than half of its samples sit on one value, both readings
 can be wrong together: where the baseline leaves that value, the run stops and asks. For a pore that is
-open most of the time, enable **Low-pass** on the **Preprocess** tab. For one that is blocked most of the
-time, set the **Override**, and enable **Low-pass** too only if the run then finds no noise to measure.
+open most of the time, enable **Low-pass** on the **Signal** tab. For one that is blocked most of the
+time, set **Direction**, and enable **Low-pass** too only if the run then finds no noise to measure.
 
-In an Auto run
+In an Automatic run
 with high-pass enabled, the no-high-pass characterization branch owns the physical polarity decision. If
 the high-pass branch votes for the opposite direction because its step response rings, NanoScope discards
 that first candidate pass and repeats localization once with the physical direction.
@@ -1497,15 +1500,15 @@ greyed with an honest reason (e.g. a legacy TDMS file has no rate → dwell woul
 | Parameter | Effect | To reduce over-detection |
 |---|---|---|
 | **Detector** | **Schmitt** uses threshold crossings; **CUSUM** accumulates evidence and estimates a changepoint. | Start with Schmitt for the familiar, fast threshold detector; try CUSUM for shallow persistent events. CUSUM also fires on correlated noise (see **CUSUM h**), so read its opposite-direction count after every run. |
-| **Schmitt k_in** (enter, in σ) | Level a run must reach to count as an event. The primary Schmitt knob. | Raise it (5 → 6, 7). |
-| **Schmitt k_out** (exit, in σ) | Level where an event *starts and ends*; must be `< k_in` (hysteresis). | Keep well below k_in (default 2.0). |
+| **Start threshold** (Schmitt, × noise) | Level a run must reach to count as an event. The primary Schmitt knob. | Raise it (5 → 6, 7). |
+| **End threshold** (Schmitt, × noise) | Level where an event *starts and ends*; always below the start threshold (hysteresis). | Keep well below the start threshold (default 2.0). |
 | **CUSUM k** (drift, in σ) | Minimum sustained deviation that can accumulate evidence. | Raise it to ignore shallow noise; lower it to reach shallow events. |
 | **CUSUM h** (threshold, in σ·samples) | Accumulated evidence required to fire; larger values trade sensitivity for delay. The reported onset is the estimated changepoint, not the crossing sample. `h` assumes the samples are independent. A low-pass filter or 1/f noise makes neighbouring samples move together, so evidence builds up on noise alone and CUSUM fires more often than `h` suggests. | Raise it to require more sustained evidence. Every CUSUM run reports its **opposite-direction count** (below), which shows how often noise is firing at these settings when High-pass is off. |
 | **Min dwell** | Events shorter than this are dropped. | Raise it to kill brief noise blips. |
 | **Max dwell** | Events longer than this are flagged (kept, not accepted). | Set to exclude clogs/wander. |
 | **Merge gap** | Events closer than this are merged into one, transitively along a chain. In **milliseconds** (0–1000 ms; `0` = off, and this is the one merge control where 0 really does mean off). A run whose merged span would be mostly open pore is **refused** rather than merged — see *Merging fragmented events* below. | Raise to combine fragmented events. |
 | **Low-pass cutoff** | Smooths before detection. For **Schmitt** this removes brief noise crossings. For **CUSUM** it raises the noise firings, because smoothed samples are no longer independent (see **CUSUM h**). | Schmitt: enable / lower to suppress noise crossings. CUSUM: a low-pass does not reduce over-detection; raise `h` or `k`. |
-| **Polarity** | **Override**: auto / events down (−1) / events up (+1), the direction on the trace as drawn; whether that is a blockade or an enhancement depends on the sign of the open-pore current (on a negative baseline a blockade goes up). Beside it, a **Found in data** line reports what the last detection actually found — *blockade (down): 18 down / 0 up (confidence 1.00, measured)*, or *not yet measured* on a recording nothing has been run on. A forced direction that goes against a direction the detector measures decisively is called out in the Summary's advisories, in one sentence that names the Override, unless the recording's own excursions agree with it or leave the direction open. | Leave on auto and set it where a run asks for it (above); read the **Found in data** line before overriding it. A wrong override raises no error: brief events are then missing, and where blockades last about 50 ms or longer, short pieces of the open current beside them are listed instead. |
+| **Direction** | **Automatic** / **Down** / **Up**, the direction on the trace as drawn; whether that is a blockade or an enhancement depends on the sign of the open-pore current (on a negative baseline a blockade goes up). Under it, a **Found** line reports what the last detection actually found — *down (18 down, 0 up)*, with the confidence in its tooltip, or *not yet measured* on a recording nothing has been run on. A forced direction that goes against a direction the detector measures decisively is called out in the Summary's advisories, in one sentence that names the setting, unless the recording's own excursions agree with it or leave the direction open. | Leave on auto and set it where a run asks for it (above); read the **Found** line before forcing it. A wrong direction raises no error: brief events are then missing, and where blockades last about 50 ms or longer, short pieces of the open current beside them are listed instead. |
 
 After a run the **Summary** shows counts and rates, the event table fills, and events appear as a
 single batched **span overlay** on the current pane. The Summary also gives the **median SNR** of
@@ -1516,8 +1519,10 @@ Reconciled table stores no noise RMS of its own, so that row reads *per source t
 **Detect ●** means the form differs from the run that made the Schmitt or CUSUM table on screen
 (the same verdict as the table's **⚠ Settings changed** / **⚠ Chain changed** chip); Detect runs
 it. With no table, an ML or Manual table, or Detect greyed out, it reads **Detect**.
-**Ctrl/⌘+Return** anywhere in the Preprocess or Detection tab commits the field you are typing in
-and presses Detect, the same click with the same questions; in the ML and Manual tabs it does nothing.
+**Ctrl/⌘+Return** anywhere in the Signal or Detect tab commits the field you are typing in
+and presses the run button of the detector chosen in the Detect tab, the same click with the same
+questions; in the Manual tab it does nothing. In the Preprocess workspace it always runs Schmitt or
+CUSUM, the detectors its filters are for.
 
 ### CUSUM's opposite-direction count
 
@@ -1537,14 +1542,14 @@ the default `k` 0.75 and `h` 28:
 
 If the run found nothing in the event direction, the sentence is instead:
 
-> *N* opposite-direction detection(s) and none in the event direction: check the polarity setting.
+> *N* opposite-direction detection(s) and none in the event direction: check the Direction setting.
 > If it is right, noise alone is firing CUSUM at these settings.
 
 If the count is at least three times what the run found in the event direction, the sentence
-points at the polarity too, because with a wrong polarity override the real events are the ones
+points at the direction too, because with the wrong **Direction** set the real events are the ones
 in the opposite direction:
 
-> *N* opposite-direction detection(s) against *M* in the event direction: check the polarity
+> *N* opposite-direction detection(s) against *M* in the event direction: check the Direction
 > setting. If it is right, noise alone is firing CUSUM at these settings.
 
 The sentence is also raised when the count away from detected events is too small for the rule
@@ -1616,7 +1621,7 @@ levels its detector compared the signal with:
   (σ·samples), not a current, so `h` has no line.
 
 They are **tracks, not flat lines**. The detector measures each deviation against its moving
-open-pore baseline (§5a), so the enter level is that baseline plus `k_in·σ` in the event direction
+open-pore baseline (§5a), so the enter level is that baseline plus start threshold × σ in the event direction
 (the exit level likewise with `k_out·σ`), and both follow every sag of the open pore. The track is
 rebuilt from the table's own record (its conditioning chain, low-pass, estimator and polarity, not
 the form's current settings) and checked against the noise σ and median baseline the run stamped;
@@ -1647,7 +1652,7 @@ detection, so you do not have to re-tune thresholds and lose the genuinely short
 
 - **Window** — the merge window in **milliseconds** (0.01–100 ms, default 0.15 ms). Two events merge
   when `next.start − current.end ≤ window`, transitively along a chain. There is no `0` here: the
-  minimum is 0.01 ms, which still stitches fragments that touch exactly. (`0` on the Detection tab's
+  minimum is 0.01 ms, which still stitches fragments that touch exactly. (`0` on the Detect tab's
   **Merge gap** *does* mean off — merging is an optional step inside a detection run; here the button
   beside the field only ever means merge.)
 - **Merge all** — every run of fragments in the whole detection, in one click, with the before/after
@@ -1684,16 +1689,14 @@ described after the three (below).
 
 | Study | Detector it runs | With CUSUM selected |
 |---|---|---|
-| **Sweep threshold…** | Schmitt only (it sweeps `k_in`) | Disabled |
+| **Sweep threshold…** | Schmitt only (it sweeps the start threshold) | Disabled |
 | **Null control…** | The selected detector, Schmitt or CUSUM | Runs CUSUM (needs High-pass off) |
 | **Recovery map…** | Schmitt only | Disabled |
 | **Suggest settings…** | The selected detector, Schmitt or CUSUM (needs High-pass off for either) | Runs CUSUM |
 
-With CUSUM selected, the note under the detector box says *"Sweep threshold and Recovery map work
+With CUSUM selected, the note under the four buttons says *"Sweep threshold and Recovery map work
 with Schmitt only. Null control runs CUSUM."* and the tooltip of each of the three studies names
-its detector. That
-line shows only with **Controls** on **Advanced** (§1), where the four buttons are visible; on
-**Essential** the buttons are hidden and the line is left out. There is no CUSUM sweep or CUSUM
+its detector. There is no CUSUM sweep or CUSUM
 recovery map yet. To see how CUSUM's noise firings change with `h`, re-run Detect and read the
 opposite-direction count (above), or let **Suggest settings…** find the `k` and `h` that keep the
 firings under a limit (it shows the count for the settings in the form and for the suggested ones,
@@ -1717,16 +1720,16 @@ each result belongs to the detector it was measured with:
   thresholds it was measured at; compare them with the table's.
 - **Study results are not saved in the project.** After you reopen a project, run the study again.
 
-The three studies look for events the way **Detect** does: in the direction of an **Override**, or on
-*auto (measure)* in the one a Schmitt Detect run with the same form measures (a CUSUM Null control: a
+The three studies look for events the way **Detect** does: in the one **Direction** is set to, or on
+*Automatic* in the one a Schmitt Detect run with the same form measures (a CUSUM Null control: a
 CUSUM run). Where that run would stop and ask for the direction, the study stops with the same question.
 Each says which way it looked: *"Direction: events down, as Detect measures it on this recording."*, or
-*"… set by Override."* (in the sweep's dialog, and in the tooltips of the Null control readout and of
+*"… set by Direction."* (in the sweep's dialog, and in the tooltips of the Null control readout and of
 **use measured efficiency**).
 
-- **Sweep threshold…** — re-runs **Schmitt** detection across a range of `k_in` and shows how the
+- **Sweep threshold…** — re-runs **Schmitt** detection across a range of start thresholds and shows how the
   event count varies, so you can pick a value on the stable plateau rather than guessing. The
-  dialog is titled *Threshold sweep (Schmitt k_in)*.
+  dialog is titled *Threshold sweep (Schmitt)*.
 - **Null control…** — the false-positive question. **Read all of this before you quote a number
   from it,** because what it prints has changed and older numbers are not salvageable.
 
@@ -1764,11 +1767,11 @@ Each says which way it looked: *"Direction: events down, as Detect measures it o
   behind.** Where it used to print a percentage, the Statistics readout says (the count is your
   recording's; 31 is the apo file's):
 
-  > Schmitt (k_in 5, k_out 2, events down): false-positive rate **NOT estimated** — 31 detection(s) on
+  > Schmitt (start 5, end 2, events down): false-positive rate **NOT estimated** — 31 detection(s) on
   > this recording's own event-free noise (a lower bound, measured with no surrogate).
 
   with the reason as a tooltip. The readout starts with the detector and the settings the control
-  ran with, and the direction it looked in: *Schmitt (k_in 5, k_out 2, events down)* here. A CUSUM
+  ran with, and the direction it looked in: *Schmitt (start 5, end 2, events down)* here. A CUSUM
   label also names the low-pass, because the low-pass changes how often CUSUM fires on noise:
   *CUSUM (k 0.75, h 28, low-pass 5 kHz, events down)* or
   *CUSUM (k 0.75, h 28, no low-pass, events down)*. **`n_event_free` is the number to quote for Schmitt.** It
@@ -1826,16 +1829,16 @@ Each says which way it looked: *"Direction: events down, as Detect measures it o
 **Suggest settings…** answers *which thresholds should I use on this recording?* You name how many
 false events per minute you can live with; it measures this recording's own noise and proposes the
 **most sensitive** settings it tried that stay at or under that limit, with the evidence beside
-them. For Schmitt that is the lowest **Start (k_in)** of a fixed ladder (2 to 8 sigma, and the
-form's own value), with **End (k_out)** keeping the form's End-to-Start ratio (never under
+them. For Schmitt that is the lowest **Start threshold** of a fixed ladder (2 to 8 sigma, and the
+form's own value), with **End threshold** keeping the form's End-to-Start ratio (never under
 0.1 sigma, and at least 0.1 sigma below Start) and the **Merge gap** raised only when long planted
 events come back in pieces. For CUSUM it is, of the pairs with the
 smallest **Threshold (h)** that meets the limit at each **Drift (k)**, the pair that finds the most
 planted events (within one point, the pair nearest the form's). **Nothing is detected at any point,
 and nothing in the form changes until you press Use these values.** It runs the detector the box
-names, **Schmitt** or **CUSUM**, with everything on the Preprocess and Detection tabs and the
+names, **Schmitt** or **CUSUM**, with everything on the Signal and Detect tabs and the
 Baseline panel's settings, as Detect would; it needs **High-pass** off (below). Like the studies it
-is hidden on **Essential** (§1) and follows the same run gate as **Null control…**.
+follows the same run gate as **Null control…**.
 
 Pressing it opens a window titled *Suggest settings — Schmitt* or *Suggest settings — CUSUM*, for
 the selected recording and channel, with two inputs and a **Measure** button:
@@ -1868,7 +1871,7 @@ When it finishes the window shows, from the top:
    nothing more sensitive does, it says so and that nothing was changed. When no setting reached
    the limit, it says that and suggests the strictest one it tried.
 2. **Settings** — a table *Setting | Now | Suggested*, only the settings this detector's suggestion
-   covers (Schmitt: **Start (k_in)**, **End (k_out)**, **Merge gap**; CUSUM: **Drift (k)**,
+   covers (Schmitt: **Start threshold**, **End threshold**, **Merge gap**; CUSUM: **Drift (k)**,
    **Threshold (h)**, **Min dwell**; and for Schmitt a **Min dwell** row when **Shortest event to
    keep** is not the form's **Min dwell**), each row marked *changed* or *same* in words.
 3. **False events per minute (opposite direction)** — *Now* and *Suggested*, each with the count, the
@@ -1885,7 +1888,7 @@ When it finishes the window shows, from the top:
    more than one piece, now and suggested.
 5. **Notes** — whole sentences, one per bullet. Three are always there: which way the events were
    taken to run and who said so (*"Events were taken to go down, as the detector measured on this
-   recording."*, or *"… as the polarity Override says."*; when no events stood out to measure it
+   recording."*, or *"… as the Direction setting says."*; when no events stood out to measure it
    with, the note says that and which direction was assumed), how the false events were counted,
    and that the planted events are rectangular steps. The others appear when they apply: the limit
    was not reached, the settings in the form already meet it, or the sensitive end of the ladder
@@ -1905,8 +1908,8 @@ side of the baseline is its noise firings, on this recording's real spectrum, ba
 level. Two consequences: real events in the opposite direction count as false events, so a
 recording with events both ways gets a stricter suggestion than it needs (never a looser one); and
 noise that is not symmetric is miscounted: spikes on the events' side are missed (the suggestion is
-then looser than your limit), spikes on the other side are counted (stricter). With **Override** on
-*auto (measure)* the selected detector measures the direction once, at the settings in the form, on
+then looser than your limit), spikes on the other side are counted (stricter). With **Direction** on
+*Automatic* the selected detector measures the direction once, at the settings in the form, on
 the noise it is about to count on (about four minutes of the recording: pieces are added until four
 minutes are reached), and every later run holds
 it. The count needs about four events' worth of
@@ -1964,7 +1967,7 @@ busy recording to a sparse one.
 
 **Use these values** writes the changed values into the Detection form exactly as if you had typed
 them: **Detect** then shows **Detect ●** (the form differs from the table on screen), the project
-counts the form as edited, **k_out** stays under **k_in**, and the whole write is **one** step of
+counts the form as edited, the end threshold stays under the start threshold, and the whole write is **one** step of
 **Edit ▸ Undo**, *"Undo Use suggested settings"*, which takes every value back at once. It does
 **not** run Detect, change a stored table or move a figure, and it does not touch the Preprocess
 chain. The button is enabled only when something changed. The window then says *"These values are in
@@ -2003,7 +2006,7 @@ window does not open; at **Measure** it is in the status bar and in the window:
 Two of these are asked at **Measure** only: a **Batch detect** already running (the button still
 opens the window) and **Shortest event to keep**. One more reason shows only while it measures, and a
 box and the window say so: every sample lies within 2 ms of one of the recording's deepest events, so
-no noise is left to count false events on. Where **Detect** would stop and ask for the **Override** (§6),
+no noise is left to count false events on. Where **Detect** would stop and ask for the **Direction** (§6),
 the measurement stops with the same question.
 
 The same recording, form and inputs give the same answer.
@@ -2015,7 +2018,8 @@ panel, **Schmitt** or **CUSUM**. Its tooltip reads: *"Run the selected detector 
 with its current parameters on every open recording that has a current channel and a known sample
 rate, in the background. Detect the whole -1000..-200 mV series in one pass, then plot the voltage
 dependence. (ML detection is not offered here — it is too slow to batch over many full
-recordings.)"* The detector on the form decides, whatever table is on screen. A CUSUM batch
+recordings.)"* With **Machine-learning model** chosen it says so and starts nothing. The detector on the form
+decides, whatever table is on screen. A CUSUM batch
 detects each recording as a single CUSUM **Detect** with the same form would, and gives it a CUSUM
 table. A Schmitt batch hands Schmitt the same parameters and finds the same events as before.
 
@@ -2267,7 +2271,7 @@ cuts off ends at the last sample and is rejected automatically as `clipped_by_bo
 keys. **Clear mask** removes the mask and keeps Measure on, as X does. **Detect ▸ Measure event**
 (Ctrl+Shift+M) turns Measure on and off.
 
-**The preview and the statistics.** The Manual tab (**Cursors (add events by hand)**) shows two
+**The preview and the statistics.** The Manual tab shows two
 different things:
 
 - The **preview** is the row the add would store, measured the way the chosen table measures its own
@@ -2293,7 +2297,7 @@ Drag either circular edge handle to resize the mask, or its shaded body to move 
 
 **What an add is refused for**, each with a sentence that says why and, where there is one, names
 the way forward: no sample rate
-declared (an event needs a dwell time; declare one in File info), a channel that is not a current
+declared (an event needs a dwell time; declare one on the Recording tab), a channel that is not a current
 channel, a table on another clock or calibration than its recording, or a Manual table whose open-pore
 estimator was changed (*Rebuild the Manual table*, or re-run the detector), a span outside the stretch
 the detector searched (add it to Manual, or re-run over the whole recording), a span that overlaps an
@@ -2344,7 +2348,7 @@ sample rate afterwards and the table is **marked stale, never rescaled**, exactl
 accept / reject decisions.
 
 **Which way a Manual table's events run** is measured on the whole recording when its first events are
-filed; the **Polarity** setting of the Detection form is not used. Two checks are made. Where they
+filed; the **Direction** setting of the Detect tab is not used. Two checks are made. Where they
 disagree, or where a Detect run would stop and ask, the events you marked decide, from the current on
 both sides of them. The table keeps its direction until it is emptied or rebuilt.
 
@@ -2607,7 +2611,7 @@ end *— Revert, or re-run to apply*. A row that did not move says *unchanged*. 
 counts used to name only one.
 
 A recording whose rate is no longer known is asked to declare it first (*Sample rate: 50 kHz →
-unknown — Declare the rate (Inspector ▸ File info ▸ Sample rate / time unit…), then Re-run*), and
+unknown — Declare the rate (Inspector ▸ Recording ▸ Sample rate / time unit…), then Re-run*), and
 an input a table never recorded — a table from an older build — says so and is not compared
 (*Sample rate: not recorded with this table, so it is not compared.*). On a reconciled table the
 rate, calibration and estimator rows end *Refresh sources first*; on a Manual table, *Rebuild*; and
@@ -2721,7 +2725,7 @@ screen (see below). It covers every edit that changes what the next number will 
   spectrum, a protocol recalled, a model preset loaded, Revert, a stage's Revert or Reset, the
   values taken from Suggest settings… (§6), and the baseline's Reset automatic windows and Use
   automatic reference are each a step. A step is named from what changed
-  — *"Undo Change k_in 5 → 6"*, *"Undo Turn on notch"*, *"Undo Change 4 settings"* — or after the
+  — *"Undo Change start threshold 5 → 6"*, *"Undo Turn on notch"*, *"Undo Change 4 settings"* — or after the
   action that made it — *"Undo Recall protocol ‘Zn2-insulin (zn_30h)’"*, *"Undo Reset Notch
   stage"*, *"Undo Use suggested settings"*. Typing in a field becomes one step once you pause for
   700 ms, or sooner when anything else
@@ -2748,10 +2752,10 @@ screen (see below). It covers every edit that changes what the next number will 
   ask first; the status line, and the Calibration panel's own line, name what happened to the file
   instead (*Undone: Reset calibration · saved to pore.abf.npcal.json.*). A file that is no longer
   as the step left it is left as it is, and the line says so. See §3.
-- **The time base**, per recording: a declaration under **Inspector ▸ File info ▸ Sample rate / time
+- **The time base**, per recording: a declaration under **Inspector ▸ Recording ▸ Sample rate / time
   unit…**, or its removal (*"Undo Use the file's own time base"*). A segment follows its recording's
   declaration, so the step belongs to the recording.
-- **The acquisition bandwidth**, per channel, under **Inspector ▸ File info ▸ Acquisition
+- **The acquisition bandwidth**, per channel, under **Inspector ▸ Recording ▸ File details ▸ Acquisition
   bandwidth…** (*"Undo Change acquisition bandwidth"*).
 
 Undoing a setting never re-measures anything; the stamps do the rest. Undo the calibration change
@@ -4367,7 +4371,7 @@ allocated. The message gives the requested size and asks you to analyse a shorte
 A project stores **references**, not signal: each recording's path plus the sample range you
 loaded, and everything you cannot cheaply recreate (calibrations, with the unit each channel had
 under its earlier gains, the acquisition-bandwidth and
-sample-rate / time-unit declarations made in File info, layer view state and stable recording
+sample-rate / time-unit declarations made on the Recording tab, layer view state and stable recording
 colours, curated event tables, the form settings you changed for a table and have not run yet,
 manual measurements, segments). Reopening it reopens those files from disk. Undo
 history is not part of it (§9b), and neither is the ML detector's probability (the **ML
@@ -4865,9 +4869,9 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
 | Ctrl+Q | Quit NanoScope (on Windows: **File ▸ Quit**) |
 | **Ctrl/⌘+Z** | **Undo the last change — to the event table on screen or its Detection / ML / Baseline settings, the measurement list, or the calibration, time base or acquisition bandwidth of the recording on screen (§9b)** |
 | **Ctrl+Shift+Z / ⇧⌘Z** | **Redo it** |
-| Ctrl+D | Run detection |
-| **Calibration tab:** Ctrl/⌘+Return / Enter | Commit the field you are typing in and press **Apply** (nothing while Apply is greyed out) |
-| **Preprocess & Detection tabs, Preprocess workspace:** Ctrl/⌘+Return / Enter | Commit the field you are typing in and press **Detect**, the same click with the same questions (nothing while Detect is greyed out; nothing in the ML or Manual tab) |
+| Ctrl+D | Run detection with the detector chosen in the Detect tab |
+| **Recording tab:** Ctrl/⌘+Return / Enter | Commit the field you are typing in and press **Apply** (nothing while Apply is greyed out) |
+| **Signal & Detect tabs, Preprocess workspace:** Ctrl/⌘+Return / Enter | Commit the field you are typing in and press the run button (**Detect**, or in the two tabs **Run ML detection** with the ML model chosen), the same click with the same questions (nothing while it is greyed out; nothing in the Manual tab) |
 | **Ctrl+I** | **Open the Event inspector** |
 | **Ctrl+G** | **Open the Event gallery** |
 | **Ctrl+M** | **Add the current cursor region as a hand-made event in the table named beside the Add button (Schmitt, CUSUM, Manual...); works from any tab; refuses on Reconciled** |
@@ -5005,7 +5009,7 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
   described in §11c.
 - **`CPYA`-variant ABF files** cannot be read; they are refused with a specific message.
 - **Legacy TDMS** files declare no sample rate → the x-axis is in samples and detection is disabled,
-  until you declare the rate under **Inspector ▸ File info ▸ Sample rate / time unit…** (§2).
+  until you declare the rate under **Inspector ▸ Recording ▸ Sample rate / time unit…** (§2).
 - **Raw-Volts TDMS** channels are stored as Volts; they need a gain to become current, so they are
   not auto-classified as a current channel.
 - **High-pass is localization-only in new Schmitt/CUSUM runs, not consequence-free.** The event

@@ -451,8 +451,7 @@ def test_both_boxes_are_reachable_and_draw_the_baseline_in_the_real_window(qapp,
     qtbot.wait(100)
 
     panel = win._analysis_panel
-    win._inspector_tabs.setCurrentWidget(panel)
-    panel._detection.mode_tabs.setCurrentIndex(0)          # the Preprocess page
+    panel._detection.show_preprocess_tab()                 # the Signal page
     panel._detection.preprocess_section_selector.setCurrentIndex(1)
     qtbot.wait(50)
     bp = panel.baseline_panel

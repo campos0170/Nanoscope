@@ -178,7 +178,7 @@ def test_undo_during_a_run_leaves_no_redo_that_does_nothing(window, tmp_path, qt
 
     undo_text, redo_text = _menu(window)
     assert undo_text == "Undo Re-run detection"
-    assert redo_text == f"Redo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    assert redo_text == f"Redo Change start threshold {k_in:g} → {k_in + 1.0:g}"
     _redo(window)
     assert det.k_in.value() == pytest.approx(k_in + 1.0)
     assert det.detect_button.text() == "Detect"
@@ -194,10 +194,10 @@ def test_a_redo_the_landing_did_not_reach_stays_offered(window, tmp_path, qtbot)
     det.k_in.setValue(k_in + 1.0)
     _commit(window)
     _undo(window)
-    assert _menu(window)[1] == f"Redo Change k_in {k_in:g} → {k_in + 1:g}"
+    assert _menu(window)[1] == f"Redo Change start threshold {k_in:g} → {k_in + 1:g}"
 
     _run(window, qtbot)                                 # a run from the form as it stands
-    assert _menu(window)[1] == f"Redo Change k_in {k_in:g} → {k_in + 1:g}"
+    assert _menu(window)[1] == f"Redo Change start threshold {k_in:g} → {k_in + 1:g}"
     _redo(window)
     assert det.k_in.value() == pytest.approx(k_in + 1.0)
 
@@ -226,7 +226,7 @@ def test_a_batch_from_another_recording_leaves_no_redo_that_does_nothing(
     _commit(window)
     _undo(window)
     _run(window, qtbot)                                 # B's form is run
-    assert _menu(window)[1] == f"Redo Change k_in {k_in:g} → {k_in + 1:g}"
+    assert _menu(window)[1] == f"Redo Change start threshold {k_in:g} → {k_in + 1:g}"
 
     window._on_selection(doc_a, 0)
     det.k_in.setValue(k_in + 1.0)
@@ -300,10 +300,10 @@ def test_a_curation_on_another_recording_keeps_this_recordings_redo_order(
     assert _menu(window)[1] == "Redo Curate event"
     _redo(window)
     assert _rejected(window) == 1 and det.k_in.value() == pytest.approx(k_in)
-    assert _menu(window)[1] == f"Redo Change k_in {k_in:g} → {k_in + 1:g}"
+    assert _menu(window)[1] == f"Redo Change start threshold {k_in:g} → {k_in + 1:g}"
     _redo(window)
     assert det.k_in.value() == pytest.approx(k_in + 1.0)
-    assert _menu(window)[0] == f"Undo Change k_in {k_in:g} → {k_in + 1:g}"
+    assert _menu(window)[0] == f"Undo Change start threshold {k_in:g} → {k_in + 1:g}"
 
 
 def test_a_curation_on_another_recording_keeps_a_measurement_redo_first(
@@ -369,7 +369,7 @@ def test_a_step_on_another_recording_ends_only_its_own_measurement_entry(
     window._on_selection(doc_a, 0)
     QTest.qWait(20)
 
-    assert _menu(window)[1] == f"Redo Change k_in {k_in:g} → {k_in + 1:g}"
+    assert _menu(window)[1] == f"Redo Change start threshold {k_in:g} → {k_in + 1:g}"
     _redo(window)
     assert det.k_in.value() == pytest.approx(k_in + 1.0)
     assert _menu(window)[1] == "Redo Add measurement"

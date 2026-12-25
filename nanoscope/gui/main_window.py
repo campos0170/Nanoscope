@@ -140,7 +140,6 @@ from .main_window_shared import (  # noqa: F401  (moved verbatim; still importab
     _INSPECTOR_DEFAULT_WIDTH,
     _INSPECTOR_MAX_DEFAULT_WIDTH,
     _INSPECTOR_CHROME_WIDTH,
-    _INSPECTOR_NESTED_CHROME_WIDTH,
     _DOCK_SEPARATOR_WIDTH,
     _WINDOW_STATE_VERSION,
     _RESULTS_DEFAULT_ROWS,
@@ -547,7 +546,7 @@ def _with_stage_on(params: Mapping, stage: str) -> dict:
 def _name_detection_change(key: str, before: Mapping, after: Mapping, *,
                            fs: float | None, module_id: str | None) -> str:
     """One detection setting's change in the words the chain notice uses for it, through the
-    same two diffs (``conditioning_recipes``), read before → after: "Change k_in 5 → 6",
+    same two diffs (``conditioning_recipes``), read before → after: "Change start threshold 5 → 6",
     "Change low-pass 10000 → 5000 Hz", "Turn on notch"."""
     from ..analysis import conditioning_recipes as cr
 
@@ -578,7 +577,7 @@ def _form_step_label(before: Mapping, after: Mapping, *, fs: float | None = None
                      module_id: str | None = None) -> str:
     """The name of a form step nobody named (design §3.2): one change in its own words, more
     than one by their number — "Change low-pass 10000 → 5000 Hz", "Turn on notch", "Change
-    k_in 5 → 6", "Change baseline rough window 0.5 → 2 s", "Change open-pore reference",
+    start threshold 5 → 6", "Change baseline rough window 0.5 → 2 s", "Change open-pore reference",
     "Change ML enter threshold", "Change 4 settings". An action that knows its own name
     ("Recall protocol ‘HG student’") names its step instead
     (:meth:`MainWindow._on_form_step_named`)."""
@@ -1457,59 +1456,60 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._analysis_panel.detection_panel.set_signal_chain_hosted(True)
         self._analysis_panel.detection_panel.set_preprocess_workspace_hosted(True)
         self._analysis_panel._sync_baseline_workspace()
-        tabs = QtWidgets.QTabWidget()
-        # INVARIANT for every Inspector tab: nothing in here may impose a width floor. A
+        # THE INSPECTOR IS ONE ROW OF TABS: Recording, Signal, Detect, Manual, in the order
+        # the work is done. The row belongs to the DetectionPanel (it owns three of the
+        # pages); this window adds the first, what the recording is and how it is scaled.
+        #
+        # INVARIANT for every Inspector page: nothing in here may impose a width floor. A
         # child's minimum width propagates through the tab widget into
         # QDockWidget::minimumSize(), which is exactly the bound QDockAreaLayout refuses to
         # drag a separator past — one un-shrinkable control stack and the user can no longer
         # make the signal viewer wider. So each page is a widgetResizable QScrollArea with an
         # explicit zero minimum: content keeps its natural width and scrolls horizontally
-        # instead of pushing back. (The Analysis page wraps its own sub-panels the same way;
-        # see analysis_panel._scroll_wrap.)
+        # instead of pushing back.
+        recording = QtWidgets.QWidget()
+        recording_layout = QtWidgets.QVBoxLayout(recording)
+        recording_layout.setContentsMargins(0, 0, 0, 0)
+        recording_layout.setSpacing(0)
+        for title, panel in (("Calibration", self._calibration_panel),
+                             ("File", self._file_info_panel)):
+            head = QtWidgets.QLabel(title)
+            head.setStyleSheet("font-weight:600; margin:8px 10px 0 10px;")
+            recording_layout.addWidget(head)
+            recording_layout.addWidget(panel)
+        recording_layout.addStretch(1)
+        self._file_info_panel.set_title_shown(False)
+        self._file_info_panel.titleChanged.connect(self._analysis_panel.set_recording_title)
+        self._analysis_panel.set_recording_title(self._file_info_panel.title_text())
         cal_scroll = QtWidgets.QScrollArea()
         cal_scroll.setWidgetResizable(True)
+        cal_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         cal_scroll.setMinimumWidth(0)
-        cal_scroll.setWidget(self._calibration_panel)
-        # Kept so the chip / strip can reveal the Calibration tab by widget (reorder-proof).
+        cal_scroll.setWidget(recording)
+        recording.setAutoFillBackground(False)      # the pages of the row share one ground
+        cal_scroll.viewport().setAutoFillBackground(False)
+        # Kept so the chip / strip can reveal the Recording tab by widget (reorder-proof).
         self._cal_scroll = cal_scroll
-        # Ctrl/⌘+Return or Ctrl/⌘+keypad Enter anywhere in the Calibration tab presses
+        # Ctrl/⌘+Return or Ctrl/⌘+keypad Enter anywhere in the Recording tab presses
         # Apply, after committing the field being typed in; nothing while Apply is greyed
         # out. Scoped to the tab page itself, not the panel inside it: a click on blank
         # space in the tab gives this scroll area the keyboard. The tab's one run key.
         self._cal_run_key_shortcuts = install_run_key(
-            cal_scroll, self._calibration_panel.apply_button)
-        info_scroll = QtWidgets.QScrollArea()
-        info_scroll.setWidgetResizable(True)
-        info_scroll.setMinimumWidth(0)
-        info_scroll.setWidget(self._file_info_panel)
-        tabs.addTab(cal_scroll, "Calibration")
-        tabs.addTab(info_scroll, "File info")
-        # The analysis panel owns its own scrolling (one bounded scroll area per settings
-        # page, with its action strip pinned above it); add it directly, not wrapped. Its
-        # results surface is taken out below and docked under the trace.
-        tabs.addTab(self._analysis_panel, "Detect")
-        # Let the tab bar scroll rather than widen the dock once the three labels stop fitting.
-        tabs.setUsesScrollButtons(True)
-        tabs.setMinimumWidth(0)
-        # THE TAB THE APPLICATION OPENS ON. It used to be tab 0 (Calibration) by nothing
-        # more than insertion order, which put the whole detector — every control the app
-        # exists to drive, and the event table — behind a tab that is only visited when a
-        # gain is wrong. Measured on a fresh profile at 1512x900: at launch not one
-        # detection control was laid out at all, so "is the Detect button reachable" had
-        # the answer "it does not have a geometry yet". Analysis is the page the work
-        # happens on; Calibration keeps its own door (its tab, the calibration chip, and
-        # _reveal_calibration_panel, which is what the workflow strip triggers when the
-        # gain really is the next thing to fix).
-        #
-        # Set HERE, at construction, before the window is shown and before anything is
-        # connected: choosing the opening tab is not a reveal, and nothing may reselect a
-        # tab under a user who is already aiming at one.
-        tabs.setCurrentWidget(self._analysis_panel)
+            cal_scroll, self._calibration_panel.apply_button,
+            except_in=self._file_info_panel)
+        self._analysis_panel.install_recording_page(cal_scroll)
+        tabs = self._analysis_panel.detection_panel.mode_tabs
+        # THE TAB THE APPLICATION OPENS ON is Detect, the page the work happens on, with its
+        # run button laid out from the first paint; Recording keeps its own doors (its tab,
+        # the calibration chip and the workflow strip). Set HERE, before anything is
+        # connected: choosing the opening tab is not a reveal, and nothing may reselect a tab
+        # under a user who is already aiming at one.
+        self._analysis_panel.detection_panel.show_detection_tab()
         self._inspector_tabs = tabs
 
         self._inspector = QtWidgets.QDockWidget("Inspector", self)
         self._inspector.setObjectName("InspectorDock")
-        self._inspector.setWidget(tabs)
+        self._inspector.setWidget(self._analysis_panel)
         self.addDockWidget(QtCore.Qt.RightDockWidgetArea, self._inspector)
         # Behind the docked Event inspector's tab, it must not keep the keyboard.
         self._inspector.visibilityChanged.connect(self._queue_dock_focus)
@@ -1828,10 +1828,10 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_run_detection = detect_menu.addAction("&Run detection")
         self._act_run_detection.setShortcut(QtGui.QKeySequence("Ctrl+D"))
         self._act_run_detection.setToolTip(
-            "Detect translocation events on the selected current channel "
-            "(Schmitt trigger). Requires a known sample rate.")
+            "Detect translocation events on the selected current channel, with the detector "
+            "chosen in the Detect tab. Requires a known sample rate.")
         self._act_run_detection.setEnabled(False)
-        self._act_run_detection.triggered.connect(self._run_detection)
+        self._act_run_detection.triggered.connect(self._run_picked_detection)
 
         # Batch detection: the form's params over every open recording at once, off-thread
         # with progress + cancel, run by the detector the Detection panel has selected
@@ -2009,7 +2009,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._act_signal_conditioning.setToolTip(
             "Edit the classical detectors' signal chain in execution order, with its "
             "frequency response, protocols and Copy as Python. The ML detector keeps its "
-            "own chain (ML tab).")
+            "own (Detect tab ▸ Machine-learning model).")
         self._act_signal_conditioning.triggered.connect(
             lambda *_: self._open_signal_conditioning())
 
@@ -2610,23 +2610,22 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._open_analysis_home()
 
     def _reveal_calibration_panel(self) -> None:
-        """Raise the Inspector dock and select its Calibration tab (the chip's click target)."""
+        """Raise the Inspector dock on its Recording tab, at Calibration (the chip's click)."""
         self._inspector.show()
         self._inspector.raise_()
         self._inspector_tabs.setCurrentWidget(self._cal_scroll)
+        self._cal_scroll.verticalScrollBar().setValue(0)
 
     def _reveal_detection_panel(self) -> None:
-        """Raise the Inspector dock and select its Detect tab (the DetectionPanel lives there)."""
+        """Raise the Inspector dock on an analysis page: the one in front, or Detect when the
+        Recording page is."""
         self._inspector.show()
         self._inspector.raise_()
-        self._inspector_tabs.setCurrentWidget(self._analysis_panel)
+        if self._inspector_tabs.currentWidget() is self._cal_scroll:
+            self._analysis_panel.detection_panel.show_detection_tab()
 
     def _reveal_measure_panel(self) -> None:
-        """Raise the Inspector's Detect tab AND its inner Manual tab.
-
-        Same two-step reveal the workflow strip performs for Preprocess / Detection — the
-        outer tab, then the inner one — so there is one way to bring an Analysis sub-tab
-        forward, not three."""
+        """Raise the Inspector's Manual tab."""
         self._reveal_detection_panel()
         self._analysis_panel.detection_panel.show_measure_tab()
 
@@ -3730,6 +3729,13 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             self._on_run_refused(f"Batch detect refused — {problem}")
             return
 
+        if self._analysis_panel.detection_panel.ml_selected():
+            # The form a batch would run is not the one on the page.
+            self._on_run_refused(
+                "Batch detect runs Schmitt or CUSUM. Choose one under Detector in the Detect tab, "
+                "check its settings and run the batch again.")
+            return
+
         # WHICH detector this batch runs: the one the form names. Everything below that
         # asks "does this recording have one already" asks it of THIS detector's table.
         module_id = self._analysis_panel.batch_detector()
@@ -4340,6 +4346,22 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         """
         self._analysis_panel.trigger_detection_from_menu()
 
+    def _run_picked_detection(self) -> None:
+        """⌘D: run the detector the Detect page is on, as its own run button would.
+
+        With the ML model picked and not ready to run (no model loaded, no TensorFlow) the
+        page comes forward and its reason is said; the threshold detector is never run in
+        its place."""
+        detection = self._analysis_panel.detection_panel
+        if not detection.ml_selected():
+            self._run_detection()
+        elif self._analysis_panel.can_run_ml():
+            self._run_ml_detection()
+        else:
+            self._reveal_detection_panel()
+            detection.show_ml_tab()
+            self.statusBar().showMessage(detection.ml_gate_reason(), 10000)
+
     def _sync_ml_detection_action(self) -> None:
         """Mirror the AnalysisPanel's ML runnable state — a CURRENT channel with a
         known rate, TensorFlow available AND a model loaded — so the menu action and
@@ -4411,7 +4433,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         ``MeasurePanel.processed_export_gate`` returns "" when the export can run and one of
         four complete sentences naming the fix when it cannot — verbatim, the first and the
         third: "Open a recording and select a channel first." and "No filter stage is enabled
-        on the Preprocess tab and no stored detection on this channel ran under one, so there
+        on the Signal tab and no stored detection on this channel ran under one, so there
         is no processed trace to export — the raw channel is already on disk."; the other two
         refuse a channel that is not a current and a recording with no sample rate. That
         sentence
@@ -5224,7 +5246,7 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         # The remaining fields are deliberately exposed through the analysis adapter but
         # do not have one aggregate project-state signal of their own.
         for widget, signal_name in (
-                (getattr(detection, "mode_tabs", None), "currentChanged"),
+                (detection, "pageWordChanged"),
                 (getattr(measure, "_method_combo", None), "currentTextChanged"),
                 (getattr(measure, "_basis_combo", None), "currentIndexChanged"),
                 (getattr(measure, "_scope_check", None), "clicked"),
@@ -6742,7 +6764,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
     def _reveal_ml_chain(self) -> None:
         """Signal Conditioning ▸ ML chain…: the ML detector's own preprocessing (ML tab)."""
         self._reveal_detection_panel()
-        self._analysis_panel.detection_panel.show_ml_tab()
+        detection = self._analysis_panel.detection_panel
+        detection.show_ml_tab()
+        detection.ml_advanced.set_expanded(True)        # its preprocessing is folded in here
         self._show_main_trace()
 
     def _show_main_trace(self) -> None:

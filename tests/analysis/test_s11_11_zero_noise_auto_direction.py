@@ -37,7 +37,7 @@ def _trace(noise_steps: float) -> np.ndarray:
 def test_auto_is_refused_as_a_given_direction_is(detect, noise_steps):
     x = _trace(noise_steps)
     for polarity, why in ((-1, "no measurable noise"), (None, "cannot be measured on this")):
-        with pytest.raises(ValueError, match=f"{why}.*enable Low-pass on the Preprocess tab"):
+        with pytest.raises(ValueError, match=f"{why}.*enable Low-pass on the Signal tab"):
             detect(x, FS, polarity=polarity)
 
 

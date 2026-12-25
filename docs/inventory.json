@@ -233,7 +233,7 @@
         "label": "Inspector",
         "kind": "checkbox",
         "group": "View > Panels",
-        "what_it_does": "Shows or hides the right-hand Inspector dock, which holds the Calibration, File Info and Analysis tabs.",
+        "what_it_does": "Shows or hides the right-hand Inspector dock, which holds the Recording, Signal, Detect and Manual tabs.",
         "notes": "Checkable; also unticked by the dock's own ✕. Opens at 460 px on a first launch. Several commands re-open and raise this dock for you (the calibration chip, the workflow strip, and turning on Measure event)."
       },
       {
@@ -291,7 +291,7 @@
         "kind": "menu-action",
         "group": "Analysis > Curate",
         "what_it_does": "Step through the detected events one at a time: see each event's raw waveform with its baseline/level/boundaries and accept/reject it. Curation flows back to the table, the trace, the summary and the exports. (Verbatim tooltip.)",
-        "notes": "DISABLED until the selected recording has a detection result. Opens a single standalone window that re-focuses rather than re-opening. It edits the SAME event table the Analysis tab shows, so accepting/rejecting there updates the trace overlays and the summary immediately, and marks the session unsaved. Also reachable by clicking the CURATE chip on the workflow strip. Ctrl+I opens it from anywhere (the twin of Ctrl+G for the gallery): on macOS the menu that holds both windows is at the top of the screen rather than on the window, and the two surfaces a curator actually lives in had no keys at all.",
+        "notes": "DISABLED until the selected recording has a detection result. Opens a single standalone window that re-focuses rather than re-opening. It edits the SAME event table the Results panel shows, so accepting/rejecting there updates the trace overlays and the summary immediately, and marks the session unsaved. Also reachable by clicking the CURATE chip on the workflow strip. Ctrl+I opens it from anywhere (the twin of Ctrl+G for the gallery): on macOS the menu that holds both windows is at the top of the screen rather than on the window, and the two surfaces a curator actually lives in had no keys at all.",
         "shortcut": "Ctrl+I"
       },
       {
@@ -299,7 +299,7 @@
         "kind": "checkbox",
         "group": "Analysis > Curate",
         "what_it_does": "Hand-select an event with cursors and measure its dwell, amplitude and full statistics (incl. kurtosis) live; add measurements to a saveable table. (Verbatim tooltip.)",
-        "notes": "Checkable. DISABLED until a recording is selected — it needs no detection, since it is a hand gesture. Turning it ON also raises the Inspector dock and its Analysis > Measure tab so you can see the readout; turning it OFF leaves the tabs where they are. The tick stays in step with the panel's own toggle. This is the tool whose dragged region also feeds File > Create segment from selection…, View > Centre selection in view, and the merge-in-selection command."
+        "notes": "Checkable. DISABLED until a recording is selected — it needs no detection, since it is a hand gesture. Turning it ON also raises the Inspector dock and its Manual tab so you can see the readout; turning it OFF leaves the tabs where they are. The tick stays in step with the panel's own toggle. This is the tool whose dragged region also feeds File > Create segment from selection…, View > Centre selection in view, and the merge-in-selection command."
       },
       {
         "label": "Add measurement to list",
@@ -931,7 +931,7 @@
     "key": "file-and-calibration",
     "area": "File Manager, calibration and source identity",
     "summary": "File Manager lists recordings, their segments and channels, grouped by nominal voltage. Selecting a recording shows it; channel checkboxes and Add to view provide overlays. Calibration applies calibrated = raw × gain + offset, with explicit target units and channel-kind overrides. Verify acquisition metadata, gain, offset and units before interpreting physical magnitudes. A numerical gain of 1 alone is not proof of either valid calibration or invalid data: already physical traces can legitimately use unity gain, whereas acquisition-specific scale factors may remain unverified.",
-    "opened_by": "File Manager is the left dock (View → Panels → File Manager). Calibration is the first Inspector tab; File Info and Analysis are adjacent. The status-bar calibration chip also opens Calibration. Sources: nanoscope/gui/file_dock.py, calibration_panel.py, main_window.py; nanoscope/core/sources.py and project.py.",
+    "opened_by": "File Manager is the left dock (View → Panels → File Manager). Calibration and the file's details are the first Inspector tab, Recording. The status-bar calibration chip also opens it. Sources: nanoscope/gui/file_dock.py, calibration_panel.py, main_window.py; nanoscope/core/sources.py and project.py.",
     "gotchas": [
       "Verify the acquisition scale rather than diagnosing it from gain=1 alone. Unity gain is legitimate for an already physical trace; an ABF whose current-channel gain is unverified remains illustrative for amplitudes, ECD, conductance and noise until that provenance is resolved.",
       "Clicking a recording SWITCHES to it — it does not add it. The only ways to get two recordings on the same axes are ticking a channel of each, or right-click ▸ \"Add to view (compare)\".",
@@ -1053,23 +1053,23 @@
         "notes": "Same handler as the Close button and File ▸ Close document (Ctrl+W), including the warning about segments cut from it."
       },
       {
-        "label": "Calibration",
+        "label": "Recording",
         "kind": "tab",
         "group": "Inspector",
-        "what_it_does": "Edits the gain, offset and units for whichever channel is selected in the File Manager, previewing the effect live before you commit it.",
+        "what_it_does": "Calibration of the selected channel, and under it the file: name, format, length and sample rate, with File details folded.",
         "notes": "First tab of the Inspector dock. Clicking the calibration chip in the status bar raises the Inspector and jumps straight here. The panel follows the File Manager selection — select a channel row to calibrate that channel, or a recording row to land on its first live current channel."
       },
       {
         "label": "No channel selected",
         "kind": "label",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "The heading at the top of the panel when nothing is selected. With a channel selected it reads \"<channel name>   ·   <channel kind>   ·   <raw units>\".",
         "notes": "When it says \"No channel selected\" every field and button below it is disabled. It also reverts to this the moment the recording you were calibrating is closed."
       },
       {
         "label": "provenance: <value>",
         "kind": "label",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "A coloured badge saying where this calibration came from — green \"measured\", blue \"file metadata\", amber \"filename\", grey \"unknown\" — followed by any advisory note stored with it.",
         "notes": "The note is worth reading: for ABF voltage channels it explains whether the app applied the 10× correction (\"ABF voltage is stored 10x too large; verify against your protocol\") or decided the channel already reads the real bias. Pressing Apply on your own edit sets provenance to \"unknown\" but keeps the note.",
         "correction": "Incomplete: the badge is `provenance: {value}` followed by `  ·  {note}` whenever the calibration carries a note (e.g. the 10× headstage explanation), and the text is colour-coded by provenance — green for measured, blue for file metadata, orange for filename-derived (unreliable), grey for unknown."
@@ -1077,50 +1077,50 @@
       {
         "label": "Gain",
         "kind": "text field",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "The number every sample is multiplied by. Type the amplifier's real conversion factor here to turn raw file values into physical current or voltage.",
         "notes": "Text box, accepts scientific notation (e.g. 2.5e3). Press Enter to Apply directly. Everything below updates as you type, before you commit. DISABLED until a real recording's channel is selected. Zero is refused, and so is anything non-finite — the panel says why instead of applying it."
       },
       {
         "label": "Offset",
         "kind": "text field",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "A constant added to every sample after the gain, for removing a baseline shift in the amplifier.",
         "notes": "Same rules as Gain: scientific notation allowed, Enter applies, live preview, disabled with no selection."
       },
       {
         "label": "Target units",
         "kind": "text field",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "What to call the calibrated values — e.g. type pA or nA so axes and read-outs are labelled correctly. Placeholder: \"raw units unchanged\".",
         "notes": "Leaving it empty keeps the file's own units. This label is what decides whether the conductance read-out can give you nanosiemens at all: unrecognised current units make the nS figure unavailable."
       },
       {
         "label": "Treat this channel as",
         "kind": "combo",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "Which pane this channel gets and how it is grouped with the others. (Verbatim tooltip: \"Which pane this channel gets and how it is grouped with the others. Leave it alone unless the file declared the channel wrongly or not at all.\") Entries: \"as the file declares\" (the default) plus the override kinds.",
         "notes": "This is the OTHER half of the same correction the units box makes: answering only the units question relabels the y axis and leaves the pane ordered as whatever the file declared, so a channel corrected to pA still sorted below the voltage and two recordings of one experiment opened with their panes in opposite orders. It changes NO number — it is not part of the calibration fingerprint and reaches no sample, so there is no live preview of it; it decides which pane the channel lands in and which overlay group it shares, and only once Apply commits it. It is also the only way to separate a TDMS whose channels are BOTH raw Volts, which overlay as one (kind, units) group until something says which one is the current. Saved with the project (format v8); a project written by an older build carries no override, which reads as \"no override, the header stands\" and leaves the sidecar's own value alone."
       },
       {
         "label": "calibrated = raw × <gain> + <offset>",
         "kind": "label",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "The live formula line, restating exactly what will be done to your data. When the typed values cannot be used it is replaced by the reason.",
         "notes": "The three refusal messages you may see here: \"gain/offset: enter a number\"; \"gain/offset: enter a finite number — an infinite one makes every sample infinite\"; and \"gain 0 would make every sample exactly the offset — that deletes the recording rather than scaling it. Use a small gain, not zero.\" While any of these show, the Calibrated column stays as dashes and Apply does nothing."
       },
       {
-        "label": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "label": "Raw vs calibrated",
         "kind": "table",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "A two-column table (\"Raw\" and \"Calibrated\") showing median, min, max and span of the selected channel, so you can see the effect of the gain before committing it. Two lines underneath: a grey coverage line reading \"min / max / span: exact over all 749,651 samples.   median: every 37th sample (20,261 of 749,651).\", and \"units: raw = … calibrated = …\".",
-        "notes": "The title says which rows are which, because the box used to be titled \"(sampled)\" over four rows of which only the median was robust to the stride: min, max and span are now computed over EVERY sample (Session.raw_extremes), and the calibrated column is the exact raw extreme through the same float32 arithmetic Apply uses. Only the median is read from the stride, which is robust to it on a stationary trace. Measured before the fix, on the owner's -500 mV recording (12,502,631 samples, every 625th read): strided max -7.63 pA against a true +5.49, min -215.5 against -281.7, span 207.8 against 287.2 — all printed as plain numbers. The Calibrated column shows dashes whenever the typed gain/offset are unusable (including a finite gain that overflows float32 on this channel), and min/max/span read \"—\" on a channel holding a NaN or an infinity, with the coverage line saying they are not computable.",
-        "correction": "Title string is verbatim, but it is a QGroupBox holding a grid of read-only labels — nothing in it can be edited or sorted. The box's own tooltip restates the coverage: \"min, max and span are exact over all N samples; the median is read from every Kth sample (M of N).\""
+        "notes": "The median row carries \"(sampled)\" and the other three do not: min, max and span are now computed over EVERY sample (Session.raw_extremes), and the calibrated column is the exact raw extreme through the same float32 arithmetic Apply uses. Only the median is read from the stride, which is robust to it on a stationary trace. Measured before the fix, on the owner's -500 mV recording (12,502,631 samples, every 625th read): strided max -7.63 pA against a true +5.49, min -215.5 against -281.7, span 207.8 against 287.2 — all printed as plain numbers. The Calibrated column shows dashes whenever the typed gain/offset are unusable (including a finite gain that overflows float32 on this channel), and min/max/span read \"—\" on a channel holding a NaN or an infinity, with the coverage line saying they are not computable.",
+        "correction": "It is a QGroupBox holding a grid of read-only labels — nothing in it can be edited or sorted. The box's own tooltip restates the coverage: \"min, max and span are exact over all N samples; the median is read from every Kth sample (M of N).\""
       },
       {
         "label": "Command-voltage check",
         "kind": "table",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "Sanity-checks the voltage calibration: it shows \"Measured median (raw)\", \"× gain\", \"= effective\" and \"Nominal (grouping)\" so you can confirm the calibrated command voltage matches the bias you meant to apply.",
         "notes": "The whole box is HIDDEN for recordings with no voltage channel. \"Nominal (grouping)\" is the voltage the File Manager filed the recording under — if \"= effective\" and it disagree badly, either the voltage gain is wrong or the filename lied. When the voltage channel is the one selected, the row tracks the gain you are typing; otherwise it uses the voltage channel's committed gain.",
         "correction": "The title string is verbatim, but it is a QGroupBox of read-only label rows, not a table — and, critically, the whole box is INVISIBLE unless the selected recording has a voltage channel."
@@ -1128,30 +1128,30 @@
       {
         "label": "Open-pore conductance",
         "kind": "table",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "The physical reality check: \"Open-pore current I₀\", \"Applied voltage V\" and the headline \"G = I₀ / V\" in nanosiemens, recomputed live as you dial the current gain. Dial the gain until G lands in a physical range for your pore (a 22 nm pore in 1× PBS sits near ~100 nS).",
         "notes": "HIDDEN when the recording has no live current channel. It is shown whichever channel you have selected — the gain lives on the current channel but its effect is the point. The caption underneath tells you the unit scaling (e.g. \"pA / mV -> nS\") and whether V was measured on the command channel or taken from the filename/header; it reads \"no applied voltage known for this recording\" when neither is available. G shows a dash when the voltage is zero or the current units are not recognised.",
-        "correction": "Title string is verbatim, but it is a QGroupBox of read-only label rows, not a table, and the whole box is INVISIBLE unless the recording has a live (non-dead) current channel."
+        "correction": "It is a QGroupBox of read-only label rows, not a table, and the whole box is INVISIBLE unless the recording has a live (non-dead) current channel."
       },
       {
         "label": "Reset to default",
         "kind": "button",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "Puts this channel back to the calibration the app worked out when the file was opened, discarding your edits.",
         "notes": "DESTRUCTIVE. If this leaves every channel of the recording at its default, it DELETES the <datafile>.npcal.json file sitting next to your raw data — you get a warning titled \"Reset calibration\" reading \"Reset will delete <name>.npcal.json.\" with buttons \"Reset and delete the file\" and \"Cancel\" (Cancel is the default). If the file survives but a channel's note would be dropped from it, you instead get \"Reset will erase N calibration note(s) from <name>\", quoting each note in full — that note exists nowhere else and a project file cannot carry it back. Disabled until a channel is selected."
       },
       {
         "label": "Apply",
         "kind": "button",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "Commits the typed gain, offset and target units to the selected channel and immediately re-renders the affected traces — no reload.",
-        "notes": "The panel's default button; pressing Enter in Gain, Offset or Target units does the same thing, and Ctrl/⌘+Return or Ctrl/⌘+keypad Enter anywhere in the Calibration tab presses it. Reads \"Apply ●\" (tooltip \"There is an edit to apply.\") while the gain, offset, target units or \"Treat this channel as\" differ from the channel's calibration; plain \"Apply\" after Apply, Reset or Undo and while it is greyed out. Does nothing while the formula line is showing a refusal. Apply can be destructive too: if your typed values happen to equal the defaults it deletes the .npcal.json sidecar, and it raises the same warnings as Reset — worded with \"Apply\" so the prompt names the button you actually pressed. Disabled until a channel is selected.",
+        "notes": "The panel's default button; pressing Enter in Gain, Offset or Target units does the same thing, and Ctrl/⌘+Return or Ctrl/⌘+keypad Enter anywhere on the Recording tab presses it. Reads \"Apply ●\" (tooltip \"There is an edit to apply.\") while the gain, offset, target units or \"Treat this channel as\" differ from the channel's calibration; plain \"Apply\" after Apply, Reset or Undo and while it is greyed out. Does nothing while the formula line is showing a refusal. Apply can be destructive too: if your typed values happen to equal the defaults it deletes the .npcal.json sidecar, and it raises the same warnings as Reset — worded with \"Apply\" so the prompt names the button you actually pressed. Disabled until a channel is selected.",
         "correction": "Label is verbatim, but it is the dialog's DEFAULT button (setDefault(True)), so Enter anywhere in the panel triggers it. It is greyed out until a channel of a trace recording is selected, it does nothing at all while the typed gain/offset are invalid, and it can raise a destructive delete/erase confirmation when the typed values happen to equal the defaults."
       },
       {
         "label": "Applied · saved to <name>.npcal.json",
         "kind": "label",
-        "group": "Inspector ▸ Calibration",
+        "group": "Inspector ▸ Recording",
         "what_it_does": "The status line at the very bottom, reporting what the last commit actually did to the calibration file next to your data.",
         "notes": "The wordings you may see: \"Applied · saved to <name>\"; \"Applied · <name> deleted (all channels are back at default)\"; plain \"Applied\" (nothing needed writing); \"Nothing changed.\" (you cancelled a warning); and the TWO failures, which say OPPOSITE things because their consequences are opposite — \"Applied to this session only · could NOT update <name> — <the OS's reason>. The calibration is NOT stored next to your data and will be gone when you reopen the recording.\" (the write failed, so nothing is next to your data) and \"Applied to this session only · could NOT delete <name> — <the OS's reason>. The OLD calibration file is still next to your data and WILL re-apply its values (and any note) when you reopen the recording.\" (the delete failed, so the old file survives). Read either one: your work is live, and the file on disk disagrees with it."
       },
@@ -1193,58 +1193,58 @@
       {
         "label": "Raw",
         "kind": "label",
-        "group": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "group": "Raw vs calibrated",
         "what_it_does": "Column heading for the left number column: the statistics of the untouched data as it sits in the file.",
         "from_crosscheck": true,
-        "correction": "Title string is verbatim, but it is a QGroupBox holding a grid of read-only labels — nothing in it can be edited or sorted. Its min, max and span are exact over every sample of the channel; only the median row is read from a stride of at most 20,000 points, and the line under the grid names that stride and its counts."
+        "correction": "It is a QGroupBox holding a grid of read-only labels — nothing in it can be edited or sorted. Its min, max and span are exact over every sample of the channel; only the median row is read from a stride of at most 20,000 points, and the line under the grid names that stride and its counts."
       },
       {
         "label": "Calibrated",
         "kind": "label",
-        "group": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "group": "Raw vs calibrated",
         "what_it_does": "Column heading for the right number column: the same statistics after the gain and offset you have typed. It updates as you type, before you press Apply. Shows \"—\" whenever the typed gain/offset are not usable. Its min and max are the exact raw extremes put through the same float32 arithmetic Apply uses, so the preview overflows exactly where the commit would.",
         "from_crosscheck": true,
-        "correction": "Title string is verbatim, but it is a QGroupBox holding a grid of read-only labels — nothing in it can be edited or sorted. Its min, max and span are exact over every sample of the channel; only the median row is read from a stride of at most 20,000 points, and the line under the grid names that stride and its counts."
+        "correction": "It is a QGroupBox holding a grid of read-only labels — nothing in it can be edited or sorted. Its min, max and span are exact over every sample of the channel; only the median row is read from a stride of at most 20,000 points, and the line under the grid names that stride and its counts."
       },
       {
         "label": "median (sampled)",
         "kind": "label",
-        "group": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "group": "Raw vs calibrated",
         "what_it_does": "Row of the preview grid: the middle value of the strided sample, raw and calibrated — the one row of the four that is NOT exact, which is why the label carries \"(sampled)\" and the three below it do not. It is read from at most 20,000 points in float64, ignoring non-finite samples; hover it for \"Median of every Kth sample — M of N samples. Robust to the stride on a stationary trace; the exact rows are min, max and span.\"",
         "from_crosscheck": true
       },
       {
         "label": "min",
         "kind": "label",
-        "group": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "group": "Raw vs calibrated",
         "what_it_does": "Row of the preview grid: the smallest value in the channel, raw and calibrated — exact over every sample, not over the stride the median uses. Reads \"—\" when the channel holds a NaN or an infinity, because its extremes are then not numbers.",
         "from_crosscheck": true
       },
       {
         "label": "max",
         "kind": "label",
-        "group": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "group": "Raw vs calibrated",
         "what_it_does": "Row of the preview grid: the largest value in the channel, raw and calibrated — exact over every sample, not over the stride the median uses. Reads \"—\" when the channel holds a NaN or an infinity.",
         "from_crosscheck": true
       },
       {
         "label": "span",
         "kind": "label",
-        "group": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "group": "Raw vs calibrated",
         "what_it_does": "Row of the preview grid: max minus min, raw and calibrated — the quickest check that your gain has put the trace on a sensible scale. Exact over every sample, like the two rows above it, and \"—\" on a channel holding a NaN or an infinity.",
         "from_crosscheck": true
       },
       {
         "label": "min / max / span: exact over all <N> samples.   median: every <K>th sample (<M> of <N>).",
         "kind": "label",
-        "group": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "group": "Raw vs calibrated",
         "what_it_does": "The grey coverage line under the grid: what was actually read, in numbers — the stride behind the median and the sample counts behind both halves, so no row in the box is a number of unstated provenance. Reads \"every sample (25,000 of 25,000)\" on a channel short enough not to be strided, adds \"(NaN ignored)\" / \", N non-finite ignored\" when samples were skipped, and on a channel whose extremes are not numbers it reads \"min / max / span: not computable — the channel holds a non-finite sample (NaN/Inf); see File info.\" instead of claiming exactness over three dashes.",
         "notes": "Word-wrapped, so it does not widen the Inspector dock."
       },
       {
         "label": "units: raw = <raw units>    calibrated = <target units>",
         "kind": "label",
-        "group": "Raw vs calibrated (min / max / span exact · median sampled)",
+        "group": "Raw vs calibrated",
         "what_it_does": "Footer line under the preview grid restating which units the two columns are in. Reads \"raw = (unknown)\" when the file declares no units; the calibrated half is dropped when neither the file nor Target units names a unit.",
         "from_crosscheck": true
       },
@@ -1308,7 +1308,7 @@
         "label": "<channel name>   ·   <channel kind>   ·   <raw units>",
         "kind": "label",
         "group": "Calibration panel header",
-        "what_it_does": "The bold heading at the top of the Calibration tab once a channel is selected in the File Manager — it names which channel you are about to change. It reads \"No channel selected\" only before you pick one, and reverts to that if you close the recording you were editing.",
+        "what_it_does": "The bold heading at the top of the Recording tab once a channel is selected in the File Manager — it names which channel you are about to change. It reads \"No channel selected\" only before you pick one, and reverts to that if you close the recording you were editing.",
         "from_crosscheck": true
       },
       {
@@ -1380,24 +1380,17 @@
         "group": "Calibration panel — status line",
         "what_it_does": "Status line when the calibration was applied but no sidecar file was involved at all.",
         "from_crosscheck": true
-      },
-      {
-        "label": "File Info",
-        "kind": "tab",
-        "group": "Inspector",
-        "what_it_does": "Inspect the selected recording/channel metadata and sample-rate/source context.",
-        "notes": "Check nominal versus measured/inferred voltage and clock origin before comparing recordings. Source: nanoscope/gui/main_window.py."
       }
     ]
   },
   {
     "key": "detection",
     "area": "Preprocess, recording-specific references, Schmitt/CUSUM and ML detection",
-    "summary": "Inspector → Analysis contains Preprocess, Detection, ML and Measure tabs. Essential/Advanced controls change visibility, not scientific settings. Preprocess separates Signal chain from Open-pore baseline. Eight conditioning stages and a processed preview make the execution chain visible. New Schmitt/CUSUM runs with high-pass use it for candidate localization while measuring amplitudes on a companion chain with high-pass omitted; boundary-dependent measurements can still change. Detection selects Schmitt trigger (hysteresis) or Sequential CUSUM and explicit thresholds, dwell, merge and polarity. ML has its own model-specific preprocessing. User-supplied open-pore references are explicit, recording/channel-specific Schmitt/CUSUM inputs, not a universal correction.",
-    "opened_by": "Inspector → Analysis → Preprocess / Detection / ML / Measure. Detect is also Analysis → Run detection (Ctrl+D). Event reference… opens the reference controls; Preprocess section selects Signal chain or Open-pore baseline; the signal-chain stage forms live in the Preprocess workspace (Analysis ▸ Preprocess workspace…, Ctrl+Shift+F, or Open Preprocess workspace… on the card). Sources: nanoscope/gui/panels.py, signal_conditioning.py, analysis_panel.py, baseline_panel.py, open_pore_preview.py; nanoscope/analysis/baseline.py and reference_context.py.",
+    "summary": "The Inspector has one row of tabs: Recording, Signal, Detect and Manual. Each page shows its main settings and folds the rest under one title; folding changes visibility, not scientific settings. Signal holds the filters and the open-pore baseline together. Eight conditioning stages and a processed preview make the execution chain visible. New Schmitt/CUSUM runs with high-pass use it for candidate localization while measuring amplitudes on a companion chain with high-pass omitted; boundary-dependent measurements can still change. Detect lists Schmitt trigger (hysteresis), Sequential CUSUM and the Machine-learning model, with explicit thresholds, dwell, merge and direction. The ML model has its own model-specific preprocessing. User-supplied open-pore references are explicit, recording/channel-specific Schmitt/CUSUM inputs, not a universal correction.",
+    "opened_by": "Inspector → Signal / Detect / Manual. Detect is also Analysis → Run detection (Ctrl+D). Edit baseline… on Signal opens the reference controls; the signal-chain stage forms live in the Preprocess workspace (Analysis ▸ Preprocess workspace…, Ctrl+Shift+F, or Open Preprocess workspace… on the card). Sources: nanoscope/gui/panels.py, signal_conditioning.py, analysis_panel.py, baseline_panel.py, open_pore_preview.py; nanoscope/analysis/baseline.py and reference_context.py.",
     "gotchas": [
       "Selecting a different recording or channel RE-SEEDS the whole detection form from that target's stored run — anything you had dialled in and not yet run is replaced without a prompt (clicking the same channel again is treated as navigation and changes nothing).",
-      "k_out is clamped live to stay strictly below k_in, so lowering k_in can silently move k_out down for you (to k_in − 0.5); when restoring settings by hand, set k_in first.",
+      "The End threshold (k_out) is clamped live to stay strictly below the Start threshold (k_in), so lowering Start can silently move End down for you (to Start − 0.5); when restoring settings by hand, set Start first.",
       "A filter stage stays ACTIVE when its page is hidden — the combo only changes what you are looking at. Check the \"Active: …\" line or the ● markers before running, not the page on screen.",
       "The number in the low-pass cutoff box is not the real corner: zero-phase filtering squares the response, so the applied curve is already about -6 dB there. Read the note under the response plot for the true -3 dB frequency.",
       "A running mean or Savitzky-Golay window can band-limit the trace far harder than the low-pass does, and the rise-time readout does not know about them — compare their -3 dB figures in the response note with the low-pass cutoff.",
@@ -1407,45 +1400,44 @@
       "Typing in the filter and detection spin boxes only commits when you finish editing (press Enter or click away); intermediate digits are deliberately ignored so a half-typed \"5000\" does not trigger a full refilter.",
       "Selecting a slower recording re-ranges the frequency boxes to that recording's Nyquist, which can pull a cutoff carried over from a faster file down to a legal value without asking.",
       "max dwell does not delete long events — it keeps them in the table marked rejected — and it also right-truncates the dwell sample the fits use.",
-      "Forcing the wrong direction with the polarity override reports no error: the run finds few events or, where blockades last about 50 ms or longer, short pieces of the open current beside them. The Summary then says that the recording measures the other direction.",
-      "The ML tab runs its own preprocessing pipeline; the general Preprocess filter chain does not tune its model input. This does not make measurement references irrelevant: accepted Automatic reference windows can still feed event characterization. Check the saved model pipeline and measurement-reference provenance separately.",
-      "The open-pore baseline is a separate Preprocess section. Detector runs consume the explicitly configured reference/window settings; changing a draft does not retroactively rewrite an existing table. Preview a supported manual reference, then press Detect explicitly to apply it.",
+      "Forcing the wrong direction with the Direction setting reports no error: the run finds few events or, where blockades last about 50 ms or longer, short pieces of the open current beside them. The Summary then says that the recording measures the other direction.",
+      "The ML model runs its own preprocessing pipeline; the filters on Signal do not tune its model input. This does not make measurement references irrelevant: accepted Automatic reference windows can still feed event characterization. Check the saved model pipeline and measurement-reference provenance separately.",
+      "The open-pore baseline is a separate part of the Signal page. Detector runs consume the explicitly configured reference/window settings; changing a draft does not retroactively rewrite an existing table. Preview a supported manual reference, then press Detect explicitly to apply it.",
       "Baseline health can reveal ambiguity but cannot certify which occupied level is physically open pore. A majority-blocked or multilevel trace can make an automatic occupancy-based reference misleading even when other checks are quiet. Use defensible recording-specific evidence and retain it in reference notes.",
       "Schmitt default minimum dwell is 0.0000200 s; CUSUM default is 0.001 s. Max dwell=0 disables that upper limit. Detector merge gap defaults to 0 ms for Schmitt and 0.5 ms for CUSUM; user-edited values may be preserved when switching.",
       "Manual references are supported for new Schmitt/CUSUM detection on calibrated pA. High-pass, runtime baseline subtraction and normalization are incompatible and are refused, not silently disabled. Do not assume those references are supported by ML, batch, threshold sweep, null control or recovery-map workflows."
     ],
     "controls": [
       {
-        "label": "Preprocess",
+        "label": "Signal",
         "kind": "tab",
-        "group": "DetectionPanel tab strip",
-        "what_it_does": "Shows a Preprocess section selector. Signal chain holds the compact chain card (comparison with the table on screen, warnings, protocol, scope and execution order), the pinned Open Preprocess workspace… button and the processed-trace preview toggle — the eight stage forms themselves live in the Preprocess workspace; Open-pore baseline contains the quantitative reference estimator.",
-        "notes": "This is the tab that is showing when the app opens. Every page of every tab stays alive, so a filter you enabled here is still applied when you are looking at the Detection tab."
+        "group": "Inspector",
+        "what_it_does": "The filters in the order they run (Notch, High-pass, Baseline drift, Low-pass and Normalize always in view, the rest under More filters), each with its switch and its value, and the open-pore baseline under them. A value opens that filter in the Preprocess workspace."
       },
       {
         "label": "Preprocess section:",
         "kind": "combo",
-        "group": "Preprocess",
-        "what_it_does": "Choose Signal chain or Open-pore baseline within Preprocess.",
+        "group": "Signal",
+        "what_it_does": "Only in a window that shows the filter editor inside the page: choose Signal chain or Open-pore baseline.",
         "notes": "This changes the visible control page only, not which conditioning stages are active."
       },
       {
-        "label": "Detection",
+        "label": "Detect",
         "kind": "tab",
-        "group": "DetectionPanel tab strip",
-        "what_it_does": "Shows the detector choice (Schmitt or CUSUM) with its threshold and dwell parameters, the polarity readout/override, and the Detect / Sweep threshold… / Null control… / Recovery map… / Suggest settings… buttons. Sweep threshold… and Recovery map… are Schmitt only and are disabled with CUSUM selected; Null control… and Suggest settings… run the selected detector."
+        "group": "Inspector",
+        "what_it_does": "The detector list (Schmitt, CUSUM or the Machine-learning model), the main settings of the picked one, More settings, and Check these settings (Suggest settings…, Sweep threshold…, Null control…, Recovery map…). The run button stays at the foot of the page with a line saying what it runs on."
       },
       {
-        "label": "ML",
-        "kind": "tab",
-        "group": "DetectionPanel tab strip",
+        "label": "Machine-learning model",
+        "kind": "combo item",
+        "group": "Detect ▸ Detector",
         "what_it_does": "A separate detector: a runtime-loaded Keras model with its own preprocessing and decode settings.",
-        "notes": "Out of scope for this section. Important interaction: 'The ML detector runs THIS pipeline, not the Preprocess tab' — nothing you set on Preprocess or Detection affects an ML run."
+        "notes": "Out of scope for this section. Important interaction: 'The model prepares the trace with THIS pipeline; the Signal page's filters do not reach it.' Nothing you set on the Signal tab, or for Schmitt and CUSUM on the Detect tab, affects an ML run."
       },
       {
-        "label": "Measure",
+        "label": "Manual",
         "kind": "tab",
-        "group": "DetectionPanel tab strip",
+        "group": "Inspector",
         "what_it_does": "Hosts the cursor-based manual measurement tool (built elsewhere and installed into this page).",
         "notes": "A bare DetectionPanel has this tab blank; in the running app the measurement tool is installed into it. Raising the tab never turns the cursors on or off."
       },
@@ -1454,7 +1446,7 @@
         "kind": "list",
         "group": "Preprocess workspace",
         "what_it_does": "The eight signal-chain stages in the order they RUN: 1 Notch, 2 Median, 3 High-pass, 4 Baseline drift, 5 Running mean, 6 Savitzky-Golay, 7 Normalize, 8 Low-pass (applied inside detection). Each row shows the stage's current setting; tick a row to enable or disable that stage, select it to edit it in the form below. Up/Down move between stages and Space toggles the current one.",
-        "notes": "objectName signalConditioningStages. The list is a view of the form: ticking a row writes the stage's own enable checkbox, and a protocol recall or project restore re-renders every row. With a sample rate, the low-pass row's tooltip gives its true -3 dB corner. The old stage-selector combo of the Preprocess tab is hidden while the editor lives in this window; keyboard focus lands on this list whenever the window opens."
+        "notes": "objectName signalConditioningStages. The list is a view of the form: ticking a row writes the stage's own enable checkbox, and a protocol recall or project restore re-renders every row. With a sample rate, the low-pass row's tooltip gives its true -3 dB corner. The in-page stage selector is hidden while the editor lives in this window; keyboard focus lands on this list whenever the window opens."
       },
       {
         "label": "Follow main trace",
@@ -1480,7 +1472,7 @@
         "label": "ML chain…",
         "kind": "toolbar action",
         "group": "Preprocess workspace ▸ toolbar",
-        "what_it_does": "Shows the ML detector's own model preprocessing (Inspector ▸ Analysis ▸ ML): the ML detector does not use this chain."
+        "what_it_does": "Shows the ML detector's own model preprocessing (Inspector ▸ Detect ▸ Machine-learning model): the ML detector does not use this chain."
       },
       {
         "label": "Import protocols…",
@@ -1513,9 +1505,9 @@
       {
         "label": "Active execution order: raw calibrated signal (no stages enabled)",
         "kind": "label",
-        "group": "Preprocess ▸ Signal chain",
+        "group": "Signal",
         "what_it_does": "Read-only summary of the actual kernel execution order, not merely the editor order. With high-pass on it reads Candidate-localization order and states that quantitative measurement omits high-pass.",
-        "notes": "This is the only place the whole recipe is visible at once in the dock: it is the last line of the Preprocess ▸ Signal chain card (objectName chainOrderNote) while the stage forms live in the Preprocess workspace, whose stage list shows the same order row by row."
+        "notes": "It stands under the filter rows of the Signal tab (objectName chainOrderNote); the Preprocess workspace's stage list shows the same order row by row."
       },
       {
         "label": "enable Low-pass",
@@ -1798,135 +1790,135 @@
       {
         "label": "show processed trace on the plot",
         "kind": "checkbox",
-        "group": "Preprocess ▸ Signal chain",
+        "group": "Signal",
         "what_it_does": "Overlays the candidate-localization signal — every enabled stage, then low-pass — on the main trace. With high-pass on, classical detector event-table amplitudes use a companion branch with high-pass omitted.",
         "notes": "The toggle is disabled until at least one stage is enabled and clears when every stage is off or the selected recording/channel changes."
       },
       {
         "label": "processed-trace preview unavailable: …",
         "kind": "label",
-        "group": "Preprocess ▸ Signal chain",
+        "group": "Signal",
         "what_it_does": "Orange warning that appears when the preview could not be computed. It carries the kernel's own reason for a misconfigured stage (an over-Nyquist cutoff, a detrend window longer than the trace, a segment too short for the filter's padding, or a drift window so long the baseline is constant and tracks nothing), and the panel's own reason otherwise — \"sample rate unknown — the filter stages are designed in Hz and seconds, so the processed trace cannot be computed for this recording (detection is disabled for the same reason).\" It also reports what the PLOT could not do, so a ticked box over a plot with no orange curve is never silent.",
         "notes": "Without it the preview curve would simply vanish with the box still ticked."
       },
       {
         "label": "Open Preprocess workspace…",
         "kind": "button",
-        "group": "Preprocess ▸ Signal chain",
-        "what_it_does": "Opens the Preprocess workspace (also Analysis ▸ Preprocess workspace…, Ctrl+Shift+F, and the workflow strip's Filter step) on the stage the editor last showed. Pinned above the card with 'show processed trace on the plot', so it stays visible whatever the scroll position or stale banner.",
+        "group": "Signal",
+        "what_it_does": "Opens the Preprocess workspace (also Analysis ▸ Preprocess workspace…, Ctrl+Shift+F, and the workflow strip's Preprocess step) on the stage the editor last showed. It stands under the filter rows; a row's value opens the workspace on that row's stage.",
         "notes": "objectName openSignalConditioningButton. There is one window: it is built on first open, closing it only hides it, and every setting stays on the form."
       },
       {
-        "label": "chain status (card line 1)",
+        "label": "chain status",
         "kind": "label",
-        "group": "Preprocess ▸ Signal chain",
+        "group": "Signal",
         "what_it_does": "Two fixed lines comparing the form's chain with the chain the event table on screen was detected with: 'The form's chain is the one the Schmitt detection on screen ran with.', or '⚠ The form differs from the chain the Schmitt detection on screen ran with: low-pass 10000 → 5000 Hz; … Revert, or run detection to apply it.' (orange), or that an ML or reconciled table was not produced by this chain.",
         "notes": "objectName chainStatusNote. Fixed height: a change of verdict never moves the rows below."
       },
       {
-        "label": "chain warning (card line 2)",
+        "label": "chain warning",
         "kind": "label",
-        "group": "Preprocess ▸ Signal chain",
-        "what_it_does": "Bold orange, two reserved lines: 'NORMALIZE ON: current-derived values are dimensionless', 'high-pass affects localization and boundaries', or the headline of a refused detrend method. Empty (but reserved) when there is nothing to say.",
+        "group": "Signal",
+        "what_it_does": "Bold orange, two reserved lines: 'Normalize is on: depths are not in pA.', 'high-pass affects localization and boundaries', or the headline of a refused detrend method. Empty (but reserved) when there is nothing to say.",
         "notes": "objectName chainWarningNote."
       },
       {
-        "label": "Protocol: … (card)",
+        "label": "Protocol: …",
         "kind": "label",
-        "group": "Preprocess ▸ Signal chain",
+        "group": "Signal",
         "what_it_does": "One line naming the protocol the form currently equals, or 'Protocol: — manual —'.",
         "notes": "objectName chainProtocolNote. The protocol combo itself is in the Preprocess workspace."
       },
       {
-        "label": "Used by Schmitt/CUSUM detection, Export processed trace and the Noise page's Processed signal — not by the ML detector (ML tab ▸ Model preprocessing).",
+        "label": "Used by Schmitt/CUSUM detection, Export processed trace and the Noise page's Processed signal — not by the ML detector (Detect tab ▸ Machine-learning model).",
         "kind": "label",
-        "group": "Preprocess ▸ Signal chain",
+        "group": "Signal",
         "what_it_does": "Grey scope line: which analyses read this chain. The same sentence heads the Preprocess workspace and the stage list's tooltip.",
         "notes": "objectName chainScopeNote. The Noise spectrum page reads this chain only when its Signal is Processed (Preprocess chain), and leaves the Normalize stage out."
       },
       {
-        "label": "Start (k_in)",
+        "label": "Start threshold",
         "kind": "spinbox",
-        "group": "Detection ▸ Detection",
+        "group": "Detect ▸ settings",
         "what_it_does": "How far the current must depart from the open-pore baseline before an event is declared to start, in multiples of the trace's own noise RMS. Raise it to keep only deep, unambiguous events (fewer false positives, shallow events lost); lower it to catch shallower events at the cost of noise being counted as events.",
         "notes": "Range 0.50–50.00, step 0.5, default 5.00. The Sweep threshold… dialog writes its recommended value straight into this box. Raising it drags k_out's ceiling up with it; lowering it can clamp k_out down (see below)."
       },
       {
-        "label": "End (k_out)",
+        "label": "End threshold",
         "kind": "spinbox",
-        "group": "Detection ▸ Detection",
+        "group": "Detect ▸ settings",
         "what_it_does": "How far back toward the baseline the current must return before the event is declared over, again in noise-RMS units. The gap between k_in and k_out is what stops noise at the crossing from shattering one event into many. Raise it (toward k_in) for tighter, shorter event boundaries; lower it to keep slow tails and recovery inside the measured dwell.",
         "notes": "Range 0.10–49.50, step 0.5, default 2.00. It is clamped LIVE to stay strictly below k_in: its maximum becomes k_in − 0.01, and if it ever reaches k_in it is knocked down to k_in − 0.5. So lowering k_in can move k_out without you touching it."
       },
       {
         "label": "Min dwell",
         "kind": "spinbox",
-        "group": "Detection ▸ Detection",
+        "group": "Detect ▸ settings",
         "what_it_does": "Events shorter than this are dropped outright as sub-resolution. Raise it to suppress noise spikes and filter-limited blips; lower it to keep the fastest translocations — along with more false positives.",
-        "notes": "Range 0.0000000–1.0000000 s, step 0.00001, default 0.0000200 s (20 µs). Compare it with the rise-time readout on the Preprocess tab: anything below about twice the rise time is filter-limited anyway. Current duration controls display ms and convert to stored seconds; historical scientific values in s above are equivalent quantities, not the current widget suffix."
+        "notes": "Range 0.0000000–1.0000000 s, step 0.00001, default 0.0000200 s (20 µs). Compare it with the rise-time readout in the Preprocess workspace: anything below about twice the rise time is filter-limited anyway. Current duration controls display ms and convert to stored seconds; historical scientific values in s above are equivalent quantities, not the current widget suffix."
       },
       {
         "label": "Max dwell",
         "kind": "spinbox",
-        "group": "Detection ▸ Detection",
+        "group": "Detect ▸ settings",
         "what_it_does": "Tooltip: \"Events longer than this are KEPT but marked rejected (a clog is real signal you must see, not something to disappear). It also truncates the dwell sample on the right: the fits read this limit from provenance and condition the likelihood on it, because a left-truncation-only fit of a right-cut sample biases tau SHORT (-24% when the limit sits at 2.5 tau).\" Lower it to flag clogs and stuck events; leave it at 0 to impose no upper limit.",
         "notes": "Range 0.000000–100.000000 s, step 0.001, default 0.000000 s, and the suffix says it: \" s  (0 = off)\". Must exceed min dwell or the run is rejected. Events over the limit stay in the table with flag 'dwell>max_dwell_s' and accepted = false. Current duration controls display ms and convert to stored seconds; historical scientific values in s above are equivalent quantities, not the current widget suffix."
       },
       {
         "label": "Merge gap",
         "kind": "spinbox",
-        "group": "Detection ▸ Detection",
+        "group": "Detect ▸ settings",
         "what_it_does": "Two events separated by less than this gap are joined into one, transitively along a chain — the same rule and the same unit as the Merge panel's Window. Raise it to stitch a flickering or multi-level blockade back into a single translocation; leave it at 0 to count every excursion separately.",
         "notes": "Range 0.0000–1000.0000 ms, step 0.01, default 0.0000 ms, suffix \" ms  (0 = off)\". It reads MILLISECONDS: 15 ms is 15, not 0.015. The value is stored in provenance in SECONDS, and set_params converts, so a project written before this field changed unit still reads back correctly (a stored 0.015 s shows as 15 ms). This is the ONE merge control where 0 genuinely means off: merging is an optional step inside a detection run, and 0 maps to the detector's None sentinel. The Merge panel has no such state — its window sits beside a button whose only meaning is merge — which is why it floors at 0.01 ms instead. A run whose merged span would be mostly open pore is REFUSED rather than merged here too: 40 clean 0.4 ms events 8 ms apart are not one 312 ms translocation, so they are left as separate events."
       },
       {
-        "label": "Found in data",
+        "label": "Found",
         "kind": "label",
-        "group": "Detection ▸ Polarity",
+        "group": "Detect ▸ direction",
         "what_it_does": "Read-only result of the polarity measurement from the last run, e.g. \"blockade (down): 412 down / 7 up (confidence 0.98, measured)\", or \"undetermined: 0 down / 0 up — no clear excursions\".",
         "notes": "Starts as \"not yet measured\", fills in after a detection has run, and goes back to \"not yet measured\" the moment you point at a recording or channel that has no detection of its own — it never keeps another recording's line on screen. The direction shown is a readout, never a signed feature — depths reported elsewhere are always positive magnitudes."
       },
       {
-        "label": "Override",
+        "label": "Direction",
         "kind": "combo",
-        "group": "Detection ▸ Polarity",
-        "what_it_does": "Tells the detector which way events go instead of letting it measure. \"auto (measure)\" reads the direction from the data; the other two force it. Use a forced value when a run stops and asks for it: a recording can read as well one way as the other, for instance where the current is raised for a large part of the time or the pore is blocked most of the time.",
-        "notes": "Items in order: \"auto (measure)\", \"events down (−1)\", \"events up (+1)\". The rows name only the direction on the trace as drawn (down: the current falls during an event; up: it rises), and the combo's tooltip says so. Whether that is a blockade or an enhancement depends on the sign of the open-pore current: on a negative-bias recording an ordinary blockade is an UPWARD excursion in the signed current, so it is \"events up\". Careful: forcing the wrong direction does not raise an error — brief events are then missing, and where blockades last about 50 ms or longer, short pieces of the open current beside them are listed instead; when the detector's own measurement votes decisively the other way, the Summary's advisory block (\"⚠ About these numbers\") carries one sentence that names the Override, e.g. \"Override is forcing events down (polarity=-1), but the recording measures events up (87 up against 0 down coherent runs, confidence 1.00); if that is not intended, set Override to auto (measure).\""
+        "group": "Detect ▸ direction",
+        "what_it_does": "Tells the detector which way events go instead of letting it measure. \"Automatic\" reads the direction from the data; the other two force it. Use a forced value when a run stops and asks for it: a recording can read as well one way as the other, for instance where the current is raised for a large part of the time or the pore is blocked most of the time.",
+        "notes": "Items in order: \"Automatic\", \"Down\", \"Up\". The rows name only the direction on the trace as drawn (down: the current falls during an event; up: it rises), and the combo's tooltip says so. Whether that is a blockade or an enhancement depends on the sign of the open-pore current: on a negative-bias recording an ordinary blockade is an UPWARD excursion in the signed current, so it is \"Up\". Careful: forcing the wrong direction does not raise an error — brief events are then missing, and where blockades last about 50 ms or longer, short pieces of the open current beside them are listed instead; when the detector's own measurement votes decisively the other way, the Summary's advisory block (\"⚠ About these numbers\") carries one sentence that names the Direction setting, e.g. \"The Direction setting is forcing events down (polarity=-1), but the recording measures events up (87 up against 0 down coherent runs, confidence 1.00); if that is not intended, set Direction to Automatic.\""
       },
       {
         "label": "Detect",
         "kind": "button",
-        "group": "Detection ▸ buttons",
-        "what_it_does": "Runs the selected detector (Schmitt or CUSUM) on the selected current channel using everything on the Preprocess and Detection tabs plus the open-pore baseline block, and replaces the event table below with the result.",
-        "notes": "This is the panel's DEFAULT button, so pressing Enter in the panel fires it. Also available as Analysis ▸ Run detection (Ctrl+D), and Ctrl/⌘+Return or Ctrl/⌘+keypad Enter anywhere in the Preprocess or Detection tab or the Preprocess workspace commits the field being typed in and presses it (not in the ML or Measure tab or the workspace's list of spectral lines). Reads \"Detect ●\" while the form differs from the run of the Schmitt or CUSUM table on screen (the verdict behind the table's \"⚠ Settings changed\" / \"⚠ Chain changed\" chip), with a tooltip starting \"The form differs from the table on screen; Detect runs it.\"; plain \"Detect\" with no table, an ML or Manual table, or while greyed out. The Preprocess workspace's \"Run detection…\" reads \"Run detection… ●\" on the same verdict. Greyed out with a banner unless a CURRENT channel with a known sample rate is selected. It runs in the background and can be cancelled; a cancelled run returns nothing rather than a half-built table. A CUSUM run also records how many detections the same settings give in the opposite direction, and the Summary shows an advisory when that count is material."
+        "group": "Detect ▸ run button",
+        "what_it_does": "Runs the selected detector (Schmitt or CUSUM) on the selected current channel using everything on the Signal and Detect tabs plus the open-pore baseline block, and replaces the event table below with the result.",
+        "notes": "This is the panel's DEFAULT button, so pressing Enter in the panel fires it. Also available as Analysis ▸ Run detection (Ctrl+D), and Ctrl/⌘+Return or Ctrl/⌘+keypad Enter anywhere on the Signal or Detect tab or in the Preprocess workspace commits the field being typed in and presses it (not on the Manual tab or in the workspace's list of spectral lines; with Machine-learning model picked it presses Run ML detection). Reads \"Detect ●\" while the form differs from the run of the Schmitt or CUSUM table on screen (the verdict behind the table's \"⚠ Settings changed\" / \"⚠ Chain changed\" chip), with a tooltip starting \"The form differs from the table on screen; Detect runs it.\"; plain \"Detect\" with no table, an ML or Manual table, or while greyed out. The Preprocess workspace's \"Run detection…\" reads \"Run detection… ●\" on the same verdict. Greyed out with a banner unless a CURRENT channel with a known sample rate is selected. It runs in the background and can be cancelled; a cancelled run returns nothing rather than a half-built table. A CUSUM run also records how many detections the same settings give in the opposite direction, and the Summary shows an advisory when that count is material."
       },
       {
         "label": "Sweep threshold…",
         "kind": "button",
-        "group": "Detection ▸ buttons",
-        "what_it_does": "Re-runs Schmitt detection at a whole range of enter thresholds (k_in) and opens the Threshold sweep dialog: events-vs-k plotted with the plateau shaded and a surrogate (false-positive) curve overlaid — the evidence that replaces guessing at k_in. Tooltip (verbatim): \"Counts events across a range of the Schmitt enter threshold k_in. Schmitt only.\"",
+        "group": "Detect ▸ Check these settings",
+        "what_it_does": "Re-runs Schmitt detection at a whole range of start thresholds (k_in) and opens the Threshold sweep dialog: events-vs-k plotted with the plateau shaded and a surrogate (false-positive) curve overlaid — the evidence that replaces guessing at k_in. Tooltip (verbatim): \"Counts events across a range of the Schmitt start threshold (k_in). Schmitt only.\"",
         "notes": "Same enable gate as Detect, and Schmitt only: with CUSUM selected the button is disabled and the note under the detector box says why. Runs off-thread. On some recordings the dialog itself warns that the surrogate is \"NOT a null here\", meaning that curve is not a false-positive count for this trace."
       },
       {
         "label": "Null control…",
         "kind": "button",
-        "group": "Detection ▸ buttons",
+        "group": "Detect ▸ Check these settings",
         "what_it_does": "Runs the selected detector (Schmitt or CUSUM) with the current detection settings against a surrogate (event-free) version of this trace to estimate how many of your events could be false positives, and fills in the false-discovery readout in the summary panel below. Tooltip (verbatim): \"Counts what the selected detector finds on this recording's own noise with the events removed.\"",
-        "notes": "Same enable gate as Detect; runs off-thread. It looks for events in the direction a Detect run with the same form measures, or in the one set under Override, and stops with the same question where Detect asks for the Override. With CUSUM selected it runs CUSUM with the form's CUSUM settings and the Baseline panel's settings, and the result also carries the real run's opposite-direction count. With CUSUM selected it needs High-pass off: with High-pass enabled nothing starts and the status bar says \"Null control with CUSUM needs High-pass off: with it on, the far edge of each event also fires in the opposite direction. Turn High-pass off and run it again.\" This holds on Auto polarity and with an override; the Schmitt control runs as before. A detector other than Schmitt or CUSUM is refused with \"Null control works with the Schmitt and CUSUM detectors only.\" The result is tagged with its detector and thresholds (for CUSUM also the low-pass cutoff) and is shown only under a table of that detector. If it finishes while another detector's table is on screen it is kept, and the status bar says, for a CUSUM run, \"Null control finished for CUSUM; it is shown with a CUSUM table.\" The readout then reads, for example, \"false-positive rate: measured for CUSUM (k 0.75, h 28, low-pass 5 kHz, events down); shown with a CUSUM table.\" It is not saved in the project."
+        "notes": "Same enable gate as Detect; runs off-thread. It looks for events in the direction a Detect run with the same form measures, or in the one set under Direction, and stops with the same question where Detect asks for it. With CUSUM selected it runs CUSUM with the form's CUSUM settings and the Baseline panel's settings, and the result also carries the real run's opposite-direction count. With CUSUM selected it needs High-pass off: with High-pass enabled nothing starts and the status bar says \"Null control with CUSUM needs High-pass off: with it on, the far edge of each event also fires in the opposite direction. Turn High-pass off and run it again.\" This holds with Direction on Automatic and with it forced; the Schmitt control runs as before. A detector other than Schmitt or CUSUM is refused with \"Null control works with the Schmitt and CUSUM detectors only.\" The result is tagged with its detector and thresholds (for CUSUM also the low-pass cutoff) and is shown only under a table of that detector. If it finishes while another detector's table is on screen it is kept, and the status bar says, for a CUSUM run, \"Null control finished for CUSUM; it is shown with a CUSUM table.\" The readout then reads, for example, \"false-positive rate: measured for CUSUM (k 0.75, h 28, low-pass 5 kHz, events down); shown with a CUSUM table.\" It is not saved in the project."
       },
       {
         "label": "Recovery map…",
         "kind": "button",
-        "group": "Detection ▸ buttons",
+        "group": "Detect ▸ Check these settings",
         "what_it_does": "Measures how efficiently the current Schmitt settings recover injected events as a function of dwell time, and makes the resulting efficiency curve available to the dwell-time fits of a Schmitt table in the summary panel. Tooltip (verbatim): \"Measures how many injected events the Schmitt detector recovers, for the dwell-fit efficiency correction. Schmitt only.\"",
         "notes": "Same enable gate as Detect, and Schmitt only: with CUSUM selected the button is disabled and the note under the detector box says why. Runs off-thread. Once it has run, the summary panel's \"use measured efficiency\" option becomes meaningful for this recording/channel while a Schmitt table is on screen. If the map finishes while the table on screen is not a Schmitt table it is kept, and the status bar says \"Recovery map finished for Schmitt; it is used for fits of a Schmitt table.\" The map is not saved in the project."
       },
       {
         "label": "Suggest settings…",
         "kind": "button",
-        "group": "Detection ▸ buttons",
+        "group": "Detect ▸ Check these settings",
         "what_it_does": "Opens the Suggest settings window, which proposes the most sensitive thresholds that keep false events under a rate you name, measured on this recording's own noise, and shows the evidence. It works for the selected detector, Schmitt or CUSUM, with the Preprocess chain, the Detection form and the Baseline panel's settings as Detect would use them. Tooltip (verbatim): \"Suggests the most sensitive thresholds that keep false events under a rate you choose, measured on this recording's own noise. Nothing in the form changes until you press Use these values.\"",
-        "notes": "Same enable gate as Detect and Null control, and enabled for both detectors. It sits in the pinned button row under Null control… and Recovery map…, is one of the Advanced-level study buttons (hidden at Essential, back at Advanced) and is not a validation study. Pressing it opens the window and measures nothing: Measure does. The refusals are checked when it is pressed (the sentence goes to the status bar and the window does not open) and again at Measure (in the status bar and in the window): no recording or channel (\"Select a current recording and channel first.\"), no sample rate or no current channel (the run gate's own sentence), an open-pore reference other than Automatic (the same sentence as the three studies), High-pass on, for either detector (\"Suggest settings needs High-pass off: with it on, the far edge of each event also crosses the baseline the other way, and this measurement counts its false events on that side. Turn High-pass off and measure again.\"), a detector that is neither Schmitt nor CUSUM (\"Suggest settings works with the Schmitt and CUSUM detectors only.\"), and a Shortest event to keep that is not below the maximum dwell. Two of these are asked at Measure only: Shortest event to keep, and a Batch detect already running (the button still opens the window; at Measure the run gate refuses and names the batch); a Detect, a study or a probe running in the same window is not refused, Measure takes its place (\"A settings suggestion\" when it is the one in the way). It measures nothing until Measure and changes nothing until Use these values."
+        "notes": "Same enable gate as Detect and Null control, and enabled for both detectors. It is the first of the four buttons folded under Check these settings, and is not a validation study. Pressing it opens the window and measures nothing: Measure does. The refusals are checked when it is pressed (the sentence goes to the status bar and the window does not open) and again at Measure (in the status bar and in the window): no recording or channel (\"Select a current recording and channel first.\"), no sample rate or no current channel (the run gate's own sentence), an open-pore reference other than Automatic (the same sentence as the three studies), High-pass on, for either detector (\"Suggest settings needs High-pass off: with it on, the far edge of each event also crosses the baseline the other way, and this measurement counts its false events on that side. Turn High-pass off and measure again.\"), a detector that is neither Schmitt nor CUSUM (\"Suggest settings works with the Schmitt and CUSUM detectors only.\"), and a Shortest event to keep that is not below the maximum dwell. Two of these are asked at Measure only: Shortest event to keep, and a Batch detect already running (the button still opens the window; at Measure the run gate refuses and names the batch); a Detect, a study or a probe running in the same window is not refused, Measure takes its place (\"A settings suggestion\" when it is the one in the way). It measures nothing until Measure and changes nothing until Use these values."
       },
       {
         "label": "Suggest settings — Schmitt",
@@ -1981,7 +1973,7 @@
         "label": "Setting | Now | Suggested",
         "kind": "table",
         "group": "Suggest settings dialog (opened by Suggest settings…)",
-        "what_it_does": "Under the title \"Settings\": one row per setting this detector's suggestion covers, with its value in the form now and suggested, and \"changed\" or \"same\" in words in the last column (a changed value is also bold). Schmitt: \"Start (k_in)\", \"End (k_out)\" in sigma and \"Merge gap\" in ms (\"off\" for 0). CUSUM: \"Drift (k)\" in sigma, \"Threshold (h)\" in sigma·samples and \"Min dwell\" in ms. For Schmitt there is a \"Min dwell\" row too when Shortest event to keep is not the form's Min dwell: Now is the form's value, Suggested the shortest event.",
+        "what_it_does": "Under the title \"Settings\": one row per setting this detector's suggestion covers, with its value in the form now and suggested, and \"changed\" or \"same\" in words in the last column (a changed value is also bold). Schmitt: \"Start threshold\", \"End threshold\" in sigma and \"Merge gap\" in ms (\"off\" for 0). CUSUM: \"Drift (k)\" in sigma, \"Threshold (h)\" in sigma·samples and \"Min dwell\" in ms. For Schmitt there is a \"Min dwell\" row too when Shortest event to keep is not the form's Min dwell: Now is the form's value, Suggested the shortest event.",
         "notes": "Values are shown as the form will hold them, rounded to the digits its box keeps."
       },
       {
@@ -2002,7 +1994,7 @@
         "label": "Notes",
         "kind": "label",
         "group": "Suggest settings dialog (opened by Suggest settings…)",
-        "what_it_does": "The suggestion's own notes, one bullet each, as whole sentences. Three are always there: which way the events were taken to run and whether the detector measured it or the polarity Override says so, how the false events were counted (the opposite direction, and what was left out within 2 ms of the deepest events), and the planted-event caveat. The others appear when they apply: a limit that was not reached, settings that already meet it, a setting at the sensitive end of its ladder that already meets it, a recording shorter than the limit needs, a limit that needs more than the minutes measured, a Merge gap that was raised (and how many of the recording's own events the larger gap joins, when that is 2 % or more), a noise level that differs between stretches, splitting that remains (for Schmitt a low-pass in the Preprocess tab or a larger Merge gap reduces it, for CUSUM a larger Merge gap; this tool never changes the Preprocess chain or CUSUM's Merge gap), a low-pass that made CUSUM's Drift (k) rise, and Baseline drift on the Savitzky-Golay baseline, which can make the suggestion stricter than the recording needs. The last line reads \"Measured in N s, seed S. This result is not saved in the project.\"",
+        "what_it_does": "The suggestion's own notes, one bullet each, as whole sentences. Three are always there: which way the events were taken to run and whether the detector measured it or the Direction setting says so, how the false events were counted (the opposite direction, and what was left out within 2 ms of the deepest events), and the planted-event caveat. The others appear when they apply: a limit that was not reached, settings that already meet it, a setting at the sensitive end of its ladder that already meets it, a recording shorter than the limit needs, a limit that needs more than the minutes measured, a Merge gap that was raised (and how many of the recording's own events the larger gap joins, when that is 2 % or more), a noise level that differs between stretches, splitting that remains (for Schmitt a low-pass on the Signal tab or a larger Merge gap reduces it, for CUSUM a larger Merge gap; this tool never changes the Preprocess chain or CUSUM's Merge gap), a low-pass that made CUSUM's Drift (k) rise, and Baseline drift on the Savitzky-Golay baseline, which can make the suggestion stricter than the recording needs. The last line reads \"Measured in N s, seed S. This result is not saved in the project.\"",
         "notes": "The result is not saved in the project: closing the window or the recording discards it. Copy summary first if you want a record."
       },
       {
@@ -2027,17 +2019,17 @@
         "notes": "Closing the window does not change the form."
       },
       {
-        "label": "gate banner (top of the panel)",
+        "label": "run gate (over the run button)",
         "kind": "label",
-        "group": "Detection ▸ run gate",
-        "what_it_does": "Orange line above the tab strip that explains why the run buttons are greyed out — either \"Detection runs on CURRENT channels; this is a <kind> channel.\" or \"Sample rate unknown — dwell time is undefined without a time base, so detection is disabled for this recording.\" or \"Select a CURRENT channel to run detection.\"",
-        "notes": "It sits above the tabs deliberately, so the reason is visible no matter which tab is showing."
+        "group": "Detect ▸ run gate",
+        "what_it_does": "Orange lines over the run button that explain why the run buttons are greyed out — either \"Detection runs on CURRENT channels; this is a <kind> channel.\" or \"Sample rate unknown — dwell time is undefined without a time base, so detection is disabled for this recording.\" or \"Select a CURRENT channel to run detection.\"",
+        "notes": "It stands at the foot of the Detect tab, over the greyed-out button, in place of the line that says what a run will use."
       },
       {
         "label": "Use recommended k",
         "kind": "button",
         "group": "Threshold sweep dialog (opened by Sweep threshold…)",
-        "what_it_does": "Accepts the sweep's recommended enter threshold and writes it straight into the Start (k_in) box on the Detection tab.",
+        "what_it_does": "Accepts the sweep's recommended start threshold and writes it straight into the Start threshold box on the Detect tab.",
         "notes": "DISABLED when the sweep found no plateau — the dialog then says \"No plateau found — the event count never stabilised. Widen the k range.\" Committing k does not re-run detection; press Detect afterwards."
       },
       {
@@ -2049,7 +2041,7 @@
       {
         "label": "Signal chain",
         "kind": "group",
-        "group": "Preprocess tab",
+        "group": "Preprocess workspace",
         "what_it_does": "The Preprocess section holding the chain card. The stage forms (all eight pre-detection stages) are in the Preprocess workspace, where the stage list picks which stage's controls are shown; every stage stays active whether or not its form is the one on screen, so a stage you cannot see is still being applied.",
         "from_crosscheck": true
       },
@@ -2105,169 +2097,162 @@
       {
         "label": "Gaussian",
         "kind": "combo item",
-        "group": "Preprocess tab > Low-pass 'type' combo",
+        "group": "Preprocess workspace ▸ Low-pass 'type' combo",
         "what_it_does": "Third choice of the low-pass type combo (the others are 'Bessel', the default, and 'Butterworth'). Picking Gaussian greys out the 'order' spinbox, which then reads the tooltip 'Gaussian is a symmetric kernel and has no order.'; switching back to Bessel or Butterworth re-enables it.",
         "from_crosscheck": true
       },
       {
         "label": "block median",
         "kind": "combo item",
-        "group": "Preprocess tab > Baseline drift 'method' combo",
+        "group": "Preprocess workspace ▸ Baseline drift 'method' combo",
         "what_it_does": "Default baseline estimator. Selecting it shows only the grey note 'Block median has no shape parameters — the window above is all it takes.' — the percentile and ASLS spinboxes are hidden.",
         "from_crosscheck": true
       },
       {
         "label": "ASLS",
         "kind": "combo item",
-        "group": "Preprocess tab > Baseline drift 'method' combo",
+        "group": "Preprocess workspace ▸ Baseline drift 'method' combo",
         "what_it_does": "Selecting this method is what reveals the four ASLS shape spinboxes (smoothness (lam), asymmetry (p), iterations, knot spacing); they are hidden under the other two methods.",
-        "from_crosscheck": true
-      },
-      {
-        "label": "Polarity",
-        "kind": "group",
-        "group": "Detection tab",
-        "what_it_does": "Group box holding the measured-polarity readout and the manual override.",
         "from_crosscheck": true
       },
       {
         "label": "not yet measured",
         "kind": "label",
-        "group": "Detection tab > Polarity",
-        "what_it_does": "The 'Found in data' readout before any detection has run. After a run it reports the evidence, e.g. 'blockade (down): 128 down / 3 up (confidence 0.98, measured)', or 'undetermined: 0 down / 0 up — no clear excursions' when the trace gives no clear excursions. The last field is the verdict and is one of 'measured', 'tie' or 'undetermined' — never 'decisive'.",
+        "group": "Detect ▸ direction",
+        "what_it_does": "The 'Found' readout before any detection has run. After a run it reports the evidence, e.g. 'blockade (down): 128 down / 3 up (confidence 0.98, measured)', or 'undetermined: 0 down / 0 up — no clear excursions' when the trace gives no clear excursions. The last field is the verdict and is one of 'measured', 'tie' or 'undetermined' — never 'decisive'.",
         "from_crosscheck": true
       },
       {
-        "label": "auto (measure)",
+        "label": "Automatic",
         "kind": "combo item",
-        "group": "Detection tab > Polarity 'Override' combo",
+        "group": "Detect ▸ direction",
         "what_it_does": "Default override choice: let the detector measure the event direction from the data instead of forcing it.",
         "from_crosscheck": true
       },
       {
-        "label": "events down (−1)",
+        "label": "Down",
         "kind": "combo item",
-        "group": "Detection tab > Polarity 'Override' combo",
+        "group": "Detect ▸ direction",
         "what_it_does": "Force events that go down on the trace as drawn (the current falls during an event), ignoring the measurement. On a positive baseline that is a blockade, on a negative baseline an enhancement.",
         "from_crosscheck": true
       },
       {
-        "label": "events up (+1)",
+        "label": "Up",
         "kind": "combo item",
-        "group": "Detection tab > Polarity 'Override' combo",
+        "group": "Detect ▸ direction",
         "what_it_does": "Force events that go up on the trace as drawn (the current rises during an event), ignoring the measurement. On a negative baseline that is a blockade, on a positive baseline an enhancement.",
         "from_crosscheck": true
       },
       {
         "label": "Load model…",
         "kind": "button",
-        "group": "ML tab > ML detector",
+        "group": "Detect ▸ Machine-learning model ▸ ML detector",
         "what_it_does": "Opens a file picker (titled 'Load Keras model', starting in your Downloads folder, filter 'Keras model (*.keras)') to choose an event-detector model; it is run on the current channel and only loaded off the GUI thread when you run detection. The button is greyed out entirely when TensorFlow is not installed. The same action is on MainWindow's 'Load ML model…' menu item.",
         "from_crosscheck": true
       },
       {
         "label": "Student models only",
         "kind": "dialog",
-        "group": "ML tab > ML detector",
+        "group": "Detect ▸ Machine-learning model ▸ ML detector",
         "what_it_does": "Pop-up shown when the file you picked is a 12-feature TEACHER model: it explains that this app runs STUDENT models only and asks you to load the matching student export. Nothing is loaded when this appears.",
         "from_crosscheck": true
       },
       {
         "label": "none",
         "kind": "label",
-        "group": "ML tab > ML detector",
+        "group": "Detect ▸ Machine-learning model ▸ ML detector",
         "what_it_does": "The 'model' row readout: shows the file name of the loaded model, or 'none' until one is loaded. Loading also reads the model's input width and may re-default the preprocessing preset (see the note in Model preprocessing).",
         "from_crosscheck": true
       },
       {
         "label": "range",
         "kind": "combo",
-        "group": "ML tab > ML detector",
+        "group": "Detect ▸ Machine-learning model ▸ ML detector",
         "what_it_does": "Where to run the model: 'Visible view' (default) or 'Whole recording'. Inference is slow (~0.24x realtime on CPU), so whole recording can take minutes. This is a separate choice from the normalization scale in Model preprocessing.",
         "from_crosscheck": true
       },
       {
         "label": "Run ML detection",
         "kind": "button",
-        "group": "ML tab > ML detector",
+        "group": "Detect ▸ Machine-learning model ▸ ML detector",
         "what_it_does": "Runs the loaded model over the chosen range and puts its events into the same event table as the threshold detector. Enabled only when TensorFlow is installed AND a model is loaded AND the selected channel is a CURRENT channel with a known sample rate.",
         "from_crosscheck": true
       },
       {
         "label": "TensorFlow is not installed, so ML detection is unavailable. Install tensorflow (2.15) to enable it.",
         "kind": "label",
-        "group": "ML tab > ML detector",
+        "group": "Detect ▸ Machine-learning model ▸ ML detector",
         "what_it_does": "Amber gate message under the Run button naming the first unmet condition. The other two texts are 'Select a CURRENT channel with a known sample rate to run ML detection.' and 'Load a .keras model to run ML detection.'; the line disappears once the Run button is live.",
         "from_crosscheck": true
       },
       {
         "label": "Model preprocessing",
         "kind": "group",
-        "group": "ML tab",
+        "group": "Detect ▸ Machine-learning model",
         "what_it_does": "The editable preprocessing pipeline fed to the loaded ML model, separate from the general Preprocess signal chain. A shipped or user-saved preset populates these controls; editing them produces a CUSTOM deviation indicator rather than locking the pipeline.",
         "from_crosscheck": true,
         "notes": "Match the model’s actual training contract. Save as… stores this tab’s preprocessing and decode settings as a user preset; Delete cannot remove shipped presets. Automatic-estimator measurement windows confirmed in Preprocess are merged separately into ML characterization provenance. Known-current and selected-interval user references are not supported for ML and are refused rather than silently substituted. Sources: nanoscope/gui/panels.py, ml_params and _build_ml_preprocess_group; nanoscope/gui/analysis_panel.py, _run_ml_detection and _launch_ml."
       },
       {
-        "label": "The ML detector runs THIS pipeline, not the Preprocess tab. Pick the preset the model was trained with — the Ferritin presets and the Apo-ferritin ones are different MOLECULES, not just different settings.",
+        "label": "The model prepares the trace with THIS pipeline; the Signal page's filters do not reach it. Pick the preset the model was trained with — the Ferritin presets and the Apo-ferritin ones are different MOLECULES, not just different settings.",
         "kind": "label",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Standing note at the top of the group. It is rewritten when a model is loaded: it appends the model's input width, warns in capitals if the width says one molecule and the selected preset says the other, and says so explicitly when loading a model changed the preset for you.",
         "from_crosscheck": true
       },
       {
         "label": "preset",
         "kind": "combo",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Picks the training pipeline the model was built under; choosing one rewrites every ML parameter below. Items, separated into two molecule blocks: 'Ferritin — nb1 (steady baseline, ferritin_data1)', 'Ferritin — nb2 (spiky, masked baseline, ferritin_data2)', 'Ferritin — nb3 (gating pore, 30 ms baseline, ferritin_data3)', 'Apo-ferritin — −500 mV (notebook, thr 0.20 / min 15 ms)', 'Apo-ferritin — −600 mV (notebook, thr 0.10 / min 1 ms)' (the default), 'Apo-ferritin — −700 mV (notebook, thr 0.20 / min 1 ms)', 'Apo-ferritin — raw-global model (student_raw_global_raw_best, W=3072)'. Once you pick a preset by hand, or hand-edit any ML parameter, loading a model will never overrule your choice again.",
         "from_crosscheck": true
       },
       {
         "label": "molecule",
         "kind": "label",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "States the molecule of the selected preset outright, e.g. 'APO-FERRITIN — a model trained on the other molecule will not behave as measured on this one.'",
         "from_crosscheck": true
       },
       {
         "label": "matches Apo-ferritin — −600 mV (notebook, thr 0.10 / min 1 ms)",
         "kind": "label",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Deviation indicator under the preset row. Reads 'matches <preset>' in grey while every value is the preset's; turns amber and reads 'CUSTOM — N change(s) from <preset>: <first four fields>, …' as soon as you edit one, or 'custom (values not yet valid)' while the form is momentarily inconsistent (e.g. exit above enter mid-edit).",
         "from_crosscheck": true
       },
       {
         "label": "notch lines",
         "kind": "line-edit",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Comma-separated notch frequencies in Hz, applied in this order; training used 60, 120, 180. Unparseable or non-positive entries are dropped, and an empty result falls back to 60, 120, 180 so a typo can never hand the model an un-notched signal. Capped at 32 lines — each is one filtfilt pass over the analysed range — and an over-cap paste is refused by name (\"…capped at 32\") rather than silently freezing the run.",
         "from_crosscheck": true
       },
       {
         "label": "notch Q",
         "kind": "spinbox",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Quality factor of each notch line (higher Q is a narrower notch).",
         "from_crosscheck": true
       },
       {
         "label": "round to float32 after notch",
         "kind": "checkbox",
-        "group": "ML tab > Model preprocessing (row 'notch dtype')",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing (row 'notch dtype')",
         "what_it_does": "Reproduces the apo notebook, which rounds to float32 after notching so the baseline stage runs in float32; the ferritin chain keeps float64. The measured difference is 3e-05 pA — but it is the difference between bit-exact and not.",
         "from_crosscheck": true
       },
       {
         "label": "baseline",
         "kind": "combo",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Baseline estimator for the model's chain: 'robust median' (outlier-resistant rolling median, notebook 1), 'event-masked median' (events exposed, masked, interpolated over, then a short median tracks drift — notebooks 2 and 3), 'Savitzky-Golay' (polynomial envelope, apo legacy only; it overshoots around deep/long events) or 'none'. Your choice decides which of the seven rows below stay visible.",
         "from_crosscheck": true
       },
       {
         "label": "decimation",
         "kind": "spinbox",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Calculation decimation for the model’s median baseline estimate. It changes the estimator’s sampling resolution and must match the training pipeline; it is not universally lossless.",
         "from_crosscheck": true,
         "notes": "For example, decimation 50 at 50 kHz leaves 1 ms between estimator samples. Short windows and rapid baseline features require particular care. The setting is visible for robust-median and event-masked-median model baselines. Source: nanoscope/gui/panels.py and MLPreprocessConfig."
@@ -2275,7 +2260,7 @@
       {
         "label": "rough window",
         "kind": "spinbox",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Masked-median only: the rough window that exposes events before they are masked. Visible only when the baseline is 'event-masked median'.",
         "from_crosscheck": true,
         "notes": " Current duration controls display ms and convert to stored seconds; historical scientific values in s above are equivalent quantities, not the current widget suffix."
@@ -2283,7 +2268,7 @@
       {
         "label": "base window",
         "kind": "spinbox",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Masked-median only: the short window that tracks drift after events have been masked and interpolated over. Visible only when the baseline is 'event-masked median'.",
         "from_crosscheck": true,
         "notes": " Current duration controls display ms and convert to stored seconds; historical scientific values in s above are equivalent quantities, not the current widget suffix."
@@ -2291,119 +2276,119 @@
       {
         "label": "mask sigma",
         "kind": "spinbox",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Samples deeper than median − sigma × MAD noise are masked as events (the MAD is global over the preprocessed span). Visible only for 'event-masked median'.",
         "from_crosscheck": true
       },
       {
         "label": "mask dilate",
         "kind": "spinbox",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Widens the event mask by this many milliseconds before the baseline is re-fitted. Visible only for 'event-masked median'.",
         "from_crosscheck": true
       },
       {
         "label": "de-spike",
         "kind": "spinbox",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Post-detrend median filter that removes 1-2 sample spike artifacts. 0 displays as 'off' and is the default; only notebook 2 uses it, at size 3.",
         "from_crosscheck": true
       },
       {
         "label": "divide by max|x| + 1e-8",
         "kind": "checkbox",
-        "group": "ML tab > Model preprocessing (row 'normalize')",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing (row 'normalize')",
         "what_it_does": "Global normalization applied before the signal is cut into windows; on by default. (The 12-feature teacher contract standardizes internally and never uses this.)",
         "from_crosscheck": true
       },
       {
         "label": "subtract the mean first",
         "kind": "checkbox",
-        "group": "ML tab > Model preprocessing (row 'mean-centre')",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing (row 'mean-centre')",
         "what_it_does": "Uses the apo notebook's (x − mean) / (max|x − mean| + 1e-8) instead of the ferritin chain's pure rescale. On real apo data it shifted 0 of 236 events, but it is what the apo code executes.",
         "from_crosscheck": true
       },
       {
         "label": "norm scope",
         "kind": "combo",
-        "group": "ML tab > Model preprocessing",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing",
         "what_it_does": "Where the mean and max|x| are measured: 'Whole recording' (default — what both notebooks did, so the model's input scale does not depend on your zoom) or 'Analysed range' (the older behaviour, where a sub-range run silently rescaled the input).",
         "from_crosscheck": true
       },
       {
         "label": "cover the tail",
         "kind": "checkbox",
-        "group": "ML tab > Model preprocessing (row 'tail window')",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing (row 'tail window')",
         "what_it_does": "Adds a final window anchored at the end of the data so the last partial stride is still scored. Neither notebook does this — with it off their tails sit at probability zero.",
         "from_crosscheck": true
       },
       {
         "label": "starts may reach n − W",
         "kind": "checkbox",
-        "group": "ML tab > Model preprocessing (row 'start bound')",
+        "group": "Detect ▸ Machine-learning model ▸ Model preprocessing (row 'start bound')",
         "what_it_does": "Chooses which notebook's window-start loop to reproduce when the tail is not anchored (off = ferritin's, on = apo's). They differ only when the recording length makes the ferritin loop stop one window early and leave a whole stride unscored. Ignored when 'cover the tail' is ticked.",
         "from_crosscheck": true
       },
       {
         "label": "Model decode",
         "kind": "group",
-        "group": "ML tab",
+        "group": "Detect ▸ Machine-learning model",
         "what_it_does": "Group box turning the model's per-sample probability trace into events: smoothing, the two hysteresis thresholds, merging/duration limits and the onset/offset snapping.",
         "from_crosscheck": true
       },
       {
         "label": "smoothing",
         "kind": "spinbox",
-        "group": "ML tab > Model decode",
+        "group": "Detect ▸ Machine-learning model ▸ Model decode",
         "what_it_does": "Median-filter kernel applied to the probability trace before thresholding (forced odd). 1 means no smoothing at all, which is what the apo notebook does.",
         "from_crosscheck": true
       },
       {
         "label": "enter",
         "kind": "spinbox",
-        "group": "ML tab > Model decode",
+        "group": "Detect ▸ Machine-learning model ▸ Model decode",
         "what_it_does": "Enter threshold on the per-sample event probability: a run of samples is an event only if the probability reaches this. Shows 0.10 on a fresh panel — the default preset (Apo-ferritin — −600 mV) writes it; the kernel's own default of 0.5 is never what is on screen.",
         "from_crosscheck": true
       },
       {
         "label": "exit",
         "kind": "spinbox",
-        "group": "ML tab > Model decode",
+        "group": "Detect ▸ Machine-learning model ▸ Model decode",
         "what_it_does": "Exit threshold: the event stays alive until the probability falls below this. Clamped live to at most 'enter' — raising enter/lowering exit is done for you rather than failing the run. Shows 0.10 on a fresh panel, from the default preset.",
         "from_crosscheck": true
       },
       {
         "label": "min duration",
         "kind": "spinbox",
-        "group": "ML tab > Model decode",
+        "group": "Detect ▸ Machine-learning model ▸ Model decode",
         "what_it_does": "Drops ML events shorter than this, in milliseconds. Applied last, so the test uses the final merged and trimmed extent.",
         "from_crosscheck": true
       },
       {
         "label": "onset snap",
         "kind": "spinbox",
-        "group": "ML tab > Model decode",
+        "group": "Detect ▸ Machine-learning model ▸ Model decode",
         "what_it_does": "Walks each onset back to where the current really entered the blockade (below median − sigma × MAD noise), correcting the model's onset latency. 0 displays as 'off'; notebook 3 uses 2.0.",
         "from_crosscheck": true
       },
       {
         "label": "onset lookback",
         "kind": "spinbox",
-        "group": "ML tab > Model decode",
+        "group": "Detect ▸ Machine-learning model ▸ Model decode",
         "what_it_does": "How far back, in milliseconds, the onset snap is allowed to walk.",
         "from_crosscheck": true
       },
       {
         "label": "onset gap tol",
         "kind": "spinbox",
-        "group": "ML tab > Model decode",
+        "group": "Detect ▸ Machine-learning model ▸ Model decode",
         "what_it_does": "How many consecutive shallow samples the backward onset walk tolerates before it stops.",
         "from_crosscheck": true
       },
       {
         "label": "offset trim",
         "kind": "spinbox",
-        "group": "ML tab > Model decode",
+        "group": "Detect ▸ Machine-learning model ▸ Model decode",
         "what_it_does": "Snaps each event end to the last sample deeper than median − sigma × MAD noise, removing shallow recovery tails. 0 displays as 'off'; notebook 3 uses 3.0.",
         "from_crosscheck": true
       },
@@ -2418,7 +2403,7 @@
         "label": "false-positive rate: not measured (run Null control)",
         "kind": "label",
         "group": "Stats panel (same file — check overlap with any 'stats' area)",
-        "what_it_does": "FDR readout under the summary. After a null control it names the detector and thresholds the control ran with and then the result, for example 'Schmitt (k_in 5, k_out 2, events down): estimated false-positive rate: 4.2% (AAFT, 20 surrogates) — individual surrogates gave 1.9–11.3%'; the trailing clause is dropped only when every surrogate lands on the same printed percentage. The printed rate is the MEAN of independent draws, so the run is seeded from the recording and the settings and the tooltip carries the per-surrogate counts and that seed — press it again and the same number comes back. When the surrogates are not a valid null it refuses to give a rate and instead reports 'false-positive rate NOT estimated — N detection(s) on this recording's own event-free noise (a lower bound, measured with no surrogate).' A CUSUM result names its low-pass too and leads with the real run's opposite-direction count, which is the number to read for CUSUM: 'CUSUM (k 0.75, h 28, low-pass 5 kHz, events down): N opposite-direction detection(s) against M on the recording. F on its event-free noise, a weak lower bound for CUSUM.' The label says 'no low-pass' when the low-pass is off, and an 'Estimated false-positive rate: …' sentence follows only when a surrogate rate was estimated. It reads 'not measured' whenever you point at a recording that has no null control of its own. With a result on file and a table from another detector on screen it says where the result shows instead, for example 'false-positive rate: measured for CUSUM (k 0.75, h 28, low-pass 5 kHz, events down); shown with a CUSUM table.'",
+        "what_it_does": "FDR readout under the summary. After a null control it names the detector and thresholds the control ran with and then the result, for example 'Schmitt (start 5, end 2, events down): estimated false-positive rate: 4.2% (AAFT, 20 surrogates) — individual surrogates gave 1.9–11.3%'; the trailing clause is dropped only when every surrogate lands on the same printed percentage. The printed rate is the MEAN of independent draws, so the run is seeded from the recording and the settings and the tooltip carries the per-surrogate counts and that seed — press it again and the same number comes back. When the surrogates are not a valid null it refuses to give a rate and instead reports 'false-positive rate NOT estimated — N detection(s) on this recording's own event-free noise (a lower bound, measured with no surrogate).' A CUSUM result names its low-pass too and leads with the real run's opposite-direction count, which is the number to read for CUSUM: 'CUSUM (k 0.75, h 28, low-pass 5 kHz, events down): N opposite-direction detection(s) against M on the recording. F on its event-free noise, a weak lower bound for CUSUM.' The label says 'no low-pass' when the low-pass is off, and an 'Estimated false-positive rate: …' sentence follows only when a surrogate rate was estimated. It reads 'not measured' whenever you point at a recording that has no null control of its own. With a result on file and a table from another detector on screen it says where the result shows instead, for example 'false-positive rate: measured for CUSUM (k 0.75, h 28, low-pass 5 kHz, events down); shown with a CUSUM table.'",
         "from_crosscheck": true
       },
       {
@@ -2446,7 +2431,7 @@
         "label": "use measured efficiency (needs recovery map)",
         "kind": "checkbox",
         "group": "Stats panel > Fits",
-        "what_it_does": "Corrects the fit with the detector efficiency actually measured for this recording. Greyed out until a recovery map exists — run 'Recovery map…' on the Detection tab; if the map goes away the box is unticked for you. The map is measured with the Schmitt detector, so the box is also greyed under any table that is not a Schmitt table; there it keeps its tick, so the choice is back under the Schmitt table. Tooltip (verbatim): 'Weights the dwell fit by the detection efficiency the Recovery map measured with the Schmitt detector. Used only for fits of a Schmitt table.' Under another table the tooltip adds: 'This recording's recovery map was measured with Schmitt, so it is not used for this table.'",
+        "what_it_does": "Corrects the fit with the detector efficiency actually measured for this recording. Greyed out until a recovery map exists — run 'Recovery map…' on the Detect tab; if the map goes away the box is unticked for you. The map is measured with the Schmitt detector, so the box is also greyed under any table that is not a Schmitt table; there it keeps its tick, so the choice is back under the Schmitt table. Tooltip (verbatim): 'Weights the dwell fit by the detection efficiency the Recovery map measured with the Schmitt detector. Used only for fits of a Schmitt table.' Under another table the tooltip adds: 'This recording's recovery map was measured with Schmitt, so it is not used for this table.'",
         "from_crosscheck": true
       },
       {
@@ -2506,7 +2491,7 @@
         "from_crosscheck": true
       },
       {
-        "label": "Threshold sweep (Schmitt k_in)",
+        "label": "Threshold sweep (Schmitt)",
         "kind": "dialog",
         "group": "Sweep threshold… dialog",
         "what_it_does": "Window title of the dialog opened by 'Sweep threshold…'. The sweep is Schmitt only. It plots the event count against k with the plateau shaded, marks the recommended k with a dotted 'k*=…' line, and overlays the surrogate count as a dashed series named either 'surrogate (false +)' or, when the surrogates are not a valid null for this recording, 'surrogate — NOT a null here (see below)' drawn in grey.",
@@ -2550,7 +2535,7 @@
       {
         "label": "loaded (model combo)",
         "kind": "combo",
-        "group": "ML detector",
+        "group": "Detect ▸ Machine-learning model",
         "what_it_does": "Every model loaded THIS SESSION, switchable without re-browsing. Loading a model adds it here; picking one makes it the active detector (path, label and input-width preset all follow).",
         "notes": "Session-scoped on purpose — a persisted list would accumulate dead paths. Re-loading a model already listed selects it rather than duplicating it. Disabled and reading 'none loaded' until the first load."
       },
@@ -2562,16 +2547,9 @@
         "notes": "Stored per user (QSettings JSON), so protocols survive restarts and apply to any recording. The combo shows a protocol's name only while the form still equals that protocol's complete chain; any difference — a hand edit, or a value the form clamps on this recording (a cutoff above its Nyquist limit), which the status bar then names — shows '— manual —'. Detection thresholds (k_in/k_out/min dwell…) are deliberately NOT captured: a protocol conditions the signal, it must not change what an event is. A stored protocol that cannot be read is skipped by Export and named."
       },
       {
-        "label": "Controls",
+        "label": "Edit baseline…",
         "kind": "control",
-        "group": "Detect tab",
-        "what_it_does": "Choose Essential or Advanced visibility.",
-        "notes": "Visibility only; hidden controls keep their values. The first time NanoScope runs, with no saved preferences, it starts in Essential and stays there until a view is chosen; an installation used before this version with no saved choice starts in Advanced. Source: nanoscope/gui/panels.py."
-      },
-      {
-        "label": "Event reference…",
-        "kind": "control",
-        "group": "Detect tab",
+        "group": "Signal ▸ Open-pore baseline",
         "what_it_does": "Open the recording-specific reference controls.",
         "notes": "Does not apply a reference or rerun detection. Source: nanoscope/gui/panels.py."
       },
@@ -2580,7 +2558,7 @@
         "kind": "control",
         "group": "Detect tab",
         "what_it_does": "Choose Schmitt trigger (hysteresis) or Sequential CUSUM.",
-        "notes": "Each detector has separate stored results/settings. Selecting an existing result does not itself run detection. With Sequential CUSUM selected the Sweep threshold… and Recovery map… buttons are disabled. At the Advanced control level, where the three study buttons are visible, the grey note under the box then adds \"Sweep threshold and Recovery map work with Schmitt only. Null control runs CUSUM.\" At Essential the buttons are hidden and that line is left out. Source: nanoscope/gui/panels.py."
+        "notes": "Each detector has separate stored results/settings. Selecting an existing result does not itself run detection. With Sequential CUSUM selected the Sweep threshold… and Recovery map… buttons are disabled. The grey note beside them, under Check these settings, then says \"Sweep threshold and Recovery map work with Schmitt only. Null control runs CUSUM.\" Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Schmitt trigger (hysteresis)",
@@ -2594,7 +2572,7 @@
         "kind": "control",
         "group": "Detect tab",
         "what_it_does": "Locate excursions using a sequential cumulative-sum change detector.",
-        "notes": "Defaults k=0.750 σ and h=28.00 σ·samples; not the same operation as fitting substates inside detected events. h assumes independent samples, so a low-pass filter or 1/f noise raises the noise firings. Every run records its opposite-direction count (n_opposite_events, n_opposite_isolated) beside what it found in the event direction (n_opposite_reference), and the Summary shows an advisory when the count away from detected events is at least 5 and at least 10% of that: \"N opposite-direction detection(s) against M in the event direction. CUSUM fires that often where no events are expected, so unless events really run both ways many of the shallow rows here may be noise. Raise h or k and re-run.\" When the count is at least three times M the sentence is instead \"N opposite-direction detection(s) against M in the event direction: check the polarity setting. If it is right, noise alone is firing CUSUM at these settings.\" When that rule is not met, the advisory is still raised if the count before the 2 ms rule (n_opposite_events) is at least 5 and at least half of M, which covers a very low h where the rows are too dense for anything to be away from one; the number shown is then that count. With High-pass on the far edge of each event also fires in the opposite direction, so the count is not a noise estimate; such a run gets none of those sentences and, when the count is large enough, this one: \"N opposite-direction detection(s) with High-pass on. The far edge of each event also fires in the opposite direction there, so this count is not a noise estimate; turn High-pass off to check for noise firings.\" The numbers are fixed at detection time, so later merges or hand edits do not change the sentence. Source: nanoscope/gui/panels.py."
+        "notes": "Defaults k=0.750 σ and h=28.00 σ·samples; not the same operation as fitting substates inside detected events. h assumes independent samples, so a low-pass filter or 1/f noise raises the noise firings. Every run records its opposite-direction count (n_opposite_events, n_opposite_isolated) beside what it found in the event direction (n_opposite_reference), and the Summary shows an advisory when the count away from detected events is at least 5 and at least 10% of that: \"N opposite-direction detection(s) against M in the event direction. CUSUM fires that often where no events are expected, so unless events really run both ways many of the shallow rows here may be noise. Raise h or k and re-run.\" When the count is at least three times M the sentence is instead \"N opposite-direction detection(s) against M in the event direction: check the Direction setting. If it is right, noise alone is firing CUSUM at these settings.\" When that rule is not met, the advisory is still raised if the count before the 2 ms rule (n_opposite_events) is at least 5 and at least half of M, which covers a very low h where the rows are too dense for anything to be away from one; the number shown is then that count. With High-pass on the far edge of each event also fires in the opposite direction, so the count is not a noise estimate; such a run gets none of those sentences and, when the count is large enough, this one: \"N opposite-direction detection(s) with High-pass on. The far edge of each event also fires in the opposite direction there, so this count is not a noise estimate; turn High-pass off to check for noise firings.\" The numbers are fixed at detection time, so later merges or hand edits do not change the sentence. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "Drift (k)",
@@ -2611,11 +2589,11 @@
         "notes": "Default 28.00 σ·samples. Depends on sample rate and the recording, not a universal amplitude cutoff. Assumes independent samples: raise it (or k) when the run's opposite-direction advisory appears. Source: nanoscope/gui/panels.py."
       },
       {
-        "label": "Advanced detection settings",
+        "label": "More settings",
         "kind": "control",
         "group": "Detect tab",
-        "what_it_does": "Reveal maximum dwell and detector merge gap.",
-        "notes": "May require this disclosure even when Controls is Advanced. Maximum dwell is seconds; merge gap is milliseconds. Source: nanoscope/gui/panels.py."
+        "what_it_does": "Unfold the noise estimate (Schmitt) or the edges (CUSUM), maximum dwell, merge gap and the range the run covers. Folded, a line says what they are set to.",
+        "notes": "Maximum dwell is seconds; merge gap is milliseconds. Source: nanoscope/gui/panels.py."
       },
       {
         "label": "event-masked median",
@@ -2679,7 +2657,7 @@
       "Filter-limited events are EXCLUDED from fits by default — check the count line above the Fit button, or the fit's n will not match \"n accepted\" in the summary.",
       "Toggling \"include filter-limited events\" does not re-run the fit; it only rewrites the count line. Press Fit again.",
       "\"use measured efficiency\" stays greyed out until you run Recovery map… for THIS target — a map from another recording will not enable it. It is also greyed under any table that is not a Schmitt table, because the map is measured with the Schmitt detector; greyed for that reason it keeps its tick.",
-      "The false-positive-rate line only ever fills in after running Null control…, and it reads \"not measured\" when you switch to a recording with no result of its own. With a result on file and a table from a detector other than the one the control ran with, it reads, for example, \"false-positive rate: measured for Schmitt (k_in 5, k_out 2, events down); shown with a Schmitt table.\" Null control and recovery-map results are not saved in the project.",
+      "The false-positive-rate line only ever fills in after running Null control…, and it reads \"not measured\" when you switch to a recording with no result of its own. With a result on file and a table from a detector other than the one the control ran with, it reads, for example, \"false-positive rate: measured for Schmitt (start 5, end 2, events down); shown with a Schmitt table.\" Null control and recovery-map results are not saved in the project.",
       "Merge edits are undone through Edit → Undo, not by redetecting. An explicit replacement detection can replace curation and prompts when applicable; save a project before intentionally replacing reviewed results.",
       "\"Merge all\" acts on the whole detection in one click with no per-event confirmation; check the before/after counts in the status bar.",
       "A merge can be REFUSED rather than performed, and \"nothing merged\" is not the same sentence as \"nothing to merge\": a run of events the window really did catch is left alone when the span it would make is mostly open pore (the fragments covering less than 50% of it), because that is several translocations glued to the gaps between them, not one repaired. The status bar names the count and says to try a smaller window. Read a refusal as \"this window is too wide for this recording\", never as \"the merge is not working\".",
@@ -2705,8 +2683,8 @@
         "label": "false-positive rate: not measured (run Null control)",
         "kind": "readout",
         "group": "Stats panel — Summary",
-        "what_it_does": "The false-discovery-rate line under the summary table. Once a null control has been run it reads, for example, \"Schmitt (k_in 5, k_out 2): estimated false-positive rate: N.N% (AAFT, N surrogates)\": the detector and thresholds the control ran with, then the result.",
-        "notes": "Only populated by the \"Null control…\" button on the Detection tab — it is not part of this box. The FDR belongs to the recording it was measured on, so switching to another target resets this line to \"not measured\" rather than leaving the previous recording's number on screen. It also belongs to the detector it was measured with, so it is not shown under a table from any other detector; the line then reads, for example, \"false-positive rate: measured for Schmitt (k_in 5, k_out 2); shown with a Schmitt table.\" When the null control refuses to stand behind a rate it instead reads \"false-positive rate NOT estimated — N detection(s) on this recording's own event-free noise (a lower bound, measured with no surrogate)\", and the reason is in the tooltip. A CUSUM result leads with the real run's opposite-direction count instead: \"CUSUM (k 0.75, h 28, low-pass 5 kHz): N opposite-direction detection(s) against M on the recording. F on its event-free noise, a weak lower bound for CUSUM.\" For CUSUM read that count, because its event-free count is a weak lower bound."
+        "what_it_does": "The false-discovery-rate line under the summary table. Once a null control has been run it reads, for example, \"Schmitt (start 5, end 2): estimated false-positive rate: N.N% (AAFT, N surrogates)\": the detector and thresholds the control ran with, then the result.",
+        "notes": "Only populated by the \"Null control…\" button on the Detect tab, under Check these settings — it is not part of this box. The FDR belongs to the recording it was measured on, so switching to another target resets this line to \"not measured\" rather than leaving the previous recording's number on screen. It also belongs to the detector it was measured with, so it is not shown under a table from any other detector; the line then reads, for example, \"false-positive rate: measured for Schmitt (start 5, end 2); shown with a Schmitt table.\" When the null control refuses to stand behind a rate it instead reads \"false-positive rate NOT estimated — N detection(s) on this recording's own event-free noise (a lower bound, measured with no surrogate)\", and the reason is in the tooltip. A CUSUM result leads with the real run's opposite-direction count instead: \"CUSUM (k 0.75, h 28, low-pass 5 kHz): N opposite-direction detection(s) against M on the recording. F on its event-free noise, a weak lower bound for CUSUM.\" For CUSUM read that count, because its event-free count is a weak lower bound."
       },
       {
         "label": "⚠ About these numbers",
@@ -2741,7 +2719,7 @@
         "kind": "checkbox",
         "group": "Fits",
         "what_it_does": "Correct the dwell fit for the detector's measured recovery efficiency η(t) instead of assuming every event was found.",
-        "notes": "DISABLED until you run \"Recovery map…\" (on the Detection tab) FOR THIS target — a map run on a different recording/channel does not enable it. Also disabled under any table that is not a Schmitt table: the map is measured with the Schmitt detector and is used only for fits of a Schmitt table. Disabled for that reason, the box keeps its tick and its tooltip says why. Unchecking happens automatically only when the map itself goes away. Even if checked, the fit only uses it while the box is enabled."
+        "notes": "DISABLED until you run \"Recovery map…\" (on the Detect tab, under Check these settings) FOR THIS target — a map run on a different recording/channel does not enable it. Also disabled under any table that is not a Schmitt table: the map is measured with the Schmitt detector and is used only for fits of a Schmitt table. Disabled for that reason, the box keeps its tick and its tooltip says why. Unchecking happens automatically only when the map itself goes away. Even if checked, the fit only uses it while the box is enabled."
       },
       {
         "label": "include filter-limited events",
@@ -2792,7 +2770,7 @@
         "kind": "spinbox",
         "group": "Merge sub-events",
         "what_it_does": "Merge window: detected events whose gap (next start − current end) is within this many milliseconds are stitched into one (transitively along a chain).",
-        "notes": "Range 0.01–100 ms, default 0.15 ms, two decimals, arrow step 0.5 ms. ~0.15 ms is a few samples at 50 kHz — long enough to bridge a brief threshold recrossing, short enough to leave genuinely separate events alone. There is NO 0: the minimum is 0.01 ms, a fifth of a sample at 50 kHz, which still stitches fragments that touch exactly. 0 LOOKED like the \"0 = off\" sentinel the Detection tab's merge gap really has and was not one — at 0 the window is 0 samples, gap <= 0 is true for exactly-touching rows, and Merge all still merged them — so the field floors at the smallest window that is honestly a window. A 0 restored from an older session comes back as that minimum rather than as a window that reads off and is not. This spinbox stays ENABLED even with no detection so you can dial it in ahead of time. It also supplies the window for the Event Inspector's \"Merge with next\"."
+        "notes": "Range 0.01–100 ms, default 0.15 ms, two decimals, arrow step 0.5 ms. ~0.15 ms is a few samples at 50 kHz — long enough to bridge a brief threshold recrossing, short enough to leave genuinely separate events alone. There is NO 0: the minimum is 0.01 ms, a fifth of a sample at 50 kHz, which still stitches fragments that touch exactly. 0 LOOKED like the \"0 = off\" sentinel the Detect tab's merge gap really has and was not one — at 0 the window is 0 samples, gap <= 0 is true for exactly-touching rows, and Merge all still merged them — so the field floors at the smallest window that is honestly a window. A 0 restored from an older session comes back as that minimum rather than as a window that reads off and is not. This spinbox stays ENABLED even with no detection so you can dial it in ahead of time. It also supplies the window for the Event Inspector's \"Merge with next\"."
       },
       {
         "label": "Merge all",
@@ -2929,7 +2907,7 @@
         "kind": "menu-action",
         "group": "Analysis menu (drives this panel)",
         "what_it_does": "Hand-select an event with cursors and measure its dwell, amplitude and full statistics (incl. kurtosis) live; add measurements to a saveable table.",
-        "notes": "Checkable, and kept in exact sync with the panel's own \"Measure event (cursors)\" toggle — one source of truth. Turning it on also RAISES the Measure tab, because a menu item that silently arms an invisible tool is what made this panel hard to find. Disabled until there is a live channel to select on."
+        "notes": "Checkable, and kept in exact sync with the panel's own \"Measure event (cursors)\" toggle — one source of truth. Turning it on also RAISES the Manual tab, because a menu item that silently arms an invisible tool is what made this panel hard to find. Disabled until there is a live channel to select on."
       },
       {
         "label": "Add measurement to list",
@@ -2937,7 +2915,7 @@
         "group": "Analysis menu (drives this panel)",
         "what_it_does": "Append the region currently selected on the trace to the measurement table. Works from any tab — turn on Measure event and drag a region first.",
         "shortcut": "Ctrl+M",
-        "notes": "This is where Ctrl+M actually lives (not on the panel), so it fires no matter which tab or dock page is raised — that is the point, since the cursors stay live when the Measure tab is hidden. Tells you the first real blocker in the status bar instead of failing silently: \"Nothing to measure — select a recording first.\", \"Measure is off. Turn on Analysis ▸ Measure event…\", or \"No region is selected on the trace — drag one across the event you want to measure, then press Ctrl+M.\""
+        "notes": "This is where Ctrl+M actually lives (not on the panel), so it fires no matter which tab or dock page is raised — that is the point, since the cursors stay live when the Manual tab is hidden. Tells you the first real blocker in the status bar instead of failing silently: \"Nothing to measure — select a recording first.\", \"Measure is off. Turn on Analysis ▸ Measure event…\", or \"No region is selected on the trace — drag one across the event you want to measure, then press Ctrl+M.\""
       },
       {
         "label": "Fits",
@@ -2951,7 +2929,7 @@
         "label": "estimated false-positive rate: {pct}% (AAFT, {n} surrogates)",
         "kind": "readout",
         "group": "Statistics panel (panels.py StatsPanel)",
-        "what_it_does": "The measured state of the false-positive line: after a Null control run it replaces \"false-positive rate: not measured (run Null control)\" with the percentage and how many AAFT surrogates it came from. Verbatim source: f\"estimated false-positive rate: {100.0 * fdr:.1f}% (AAFT, {n} surrogates)\". A result measured from the panel is prefixed with the detector and thresholds it ran with, for example \"Schmitt (k_in 5, k_out 2, events down): \". In a CUSUM result this sentence comes after the opposite-direction lead and takes a capital: \"… a weak lower bound for CUSUM. Estimated false-positive rate: …\". It is reset back to \"not measured\" whenever you select a recording that has no null control of its own, and under a table from another detector it is replaced by \"false-positive rate: measured for {label}; shown with a {name} table.\", so it never reports another pore's or another detector's number.",
+        "what_it_does": "The measured state of the false-positive line: after a Null control run it replaces \"false-positive rate: not measured (run Null control)\" with the percentage and how many AAFT surrogates it came from. Verbatim source: f\"estimated false-positive rate: {100.0 * fdr:.1f}% (AAFT, {n} surrogates)\". A result measured from the panel is prefixed with the detector and thresholds it ran with, for example \"Schmitt (start 5, end 2, events down): \". In a CUSUM result this sentence comes after the opposite-direction lead and takes a capital: \"… a weak lower bound for CUSUM. Estimated false-positive rate: …\". It is reset back to \"not measured\" whenever you select a recording that has no null control of its own, and under a table from another detector it is replaced by \"false-positive rate: measured for {label}; shown with a {name} table.\", so it never reports another pore's or another detector's number.",
         "from_crosscheck": true
       },
       {
@@ -6001,7 +5979,7 @@
     "key": "noise-iv-vdep-eventplots",
     "area": "Noise spectrum, I-V, voltage dependence, event waveforms and Subpopulations",
     "summary": "Analysis Explorer recording-level pages include Noise spectrum (Welch PSD, FFT, spectrogram and all-points histogram), I-V / conductance, Voltage dependence and Event waveforms (event-count heatmap and aligned ensemble). Noise uses a selected raw calibrated recording span by default, not the detector filter chain; its Signal choice can analyse the trace after the Detect tab's Preprocess chain instead. I-V estimates conductance from current/voltage observations; voltage dependence summarizes stored event metrics. Subpopulations is an explicit exploratory waveform-feature/clustering/mixture report, not molecular identification. Open-pore reference controls live in Preprocess and are documented here together with their detailed automatic-estimator probe controls. In the Explorer these pages use the common toolbar and right inspector: I-V has Estimator; Voltage dependence Sources/Plot/Fit; Events Sources plus the visible Plot group; Noise Sources/View/Estimator; Subpopulations Sources/View/Report.",
-    "opened_by": "Analysis → Noise spectrum… / I-V / conductance… / Voltage dependence… / Event waveforms… opens the corresponding Explorer page. Noise spectrum of the measured region transfers the trace selection by sample index. Generate Subpopulations… computes a report; Open saved Subpopulations… reopens it without analysis. Reference controls: Inspector → Analysis → Preprocess → Open-pore baseline. Sources: nanoscope/gui/psd_panel.py, iv_panel.py, voltage_dep_panel.py, event_plot_panel.py, subpop_window.py, baseline_panel.py and main_window.py.",
+    "opened_by": "Analysis → Noise spectrum… / I-V / conductance… / Voltage dependence… / Event waveforms… opens the corresponding Explorer page. Noise spectrum of the measured region transfers the trace selection by sample index. Generate Subpopulations… computes a report; Open saved Subpopulations… reopens it without analysis. Reference controls: Inspector → Signal → Edit baseline…. Sources: nanoscope/gui/psd_panel.py, iv_panel.py, voltage_dep_panel.py, event_plot_panel.py, subpop_window.py, baseline_panel.py and main_window.py.",
     "gotchas": [
       "By default the Noise spectrum page ignores your filter chain and your detection — Signal: Raw (calibrated) transforms the RAW calibrated trace, so a spectrum will not match a filtered view of the same recording. Signal: Processed (Preprocess chain) analyses the trace after the Detect tab's Preprocess chain as it is set now (the one detection and Export processed trace use, with Normalize left out), and the result says so in its title, details and CSV.",
       "A Preprocess chain edited after a Processed noise result marks the figure Stale and adds 'Preprocess chain changed' to the Update plot tooltip; nothing recomputes until Update plot. Selecting another event table can do it too, because each table has its own form. Editing the Normalize settings marks nothing, and the mark itself is not an unsaved change to the project. A Raw result is never affected.",
@@ -6076,7 +6054,7 @@
         "kind": "menu-action",
         "group": "Analysis menu (above 'Explore this recording')",
         "what_it_does": "Shows what re-measuring this detection against the configured open-pore estimator would change: old vs new depth per event, the ratio distribution, and how many events have a stamped baseline that moves more than 10 in the channel's own unit (10 pA on a recording in pA). Nothing is re-measured until you say so.",
-        "notes": "Disabled until there is a stored detection. Refuses with a plain sentence if another analysis is running, if there is no detection, if the recording has no sample rate, or if the open-pore baseline controls are not set ('open the Preprocess tab and choose (or probe for) a window'). Opening the report installs nothing."
+        "notes": "Disabled until there is a stored detection. Refuses with a plain sentence if another analysis is running, if there is no detection, if the recording has no sample rate, or if the open-pore baseline controls are not set ('on the Signal tab, press Edit baseline… and choose (or probe for) a window.'). Opening the report installs nothing."
       },
       {
         "label": "Noise spectrum",
@@ -6543,7 +6521,7 @@
       {
         "label": "Event reference · open-pore baseline",
         "kind": "group",
-        "group": "Analysis panel ▸ Preprocess tab (Inspector dock)",
+        "group": "Preprocess workspace ▸ Event reference",
         "what_it_does": "Configure how open-pore current is estimated or supplied for this recording/channel.",
         "notes": "Preprocess section → Open-pore baseline; choose Automatic, Known open-pore current or Selected open-pore intervals. Automatic windows and the recording probe remain available in their appropriate context."
       },

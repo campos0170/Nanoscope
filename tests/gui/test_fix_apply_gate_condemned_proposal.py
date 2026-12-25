@@ -706,7 +706,7 @@ def test_on_the_owners_seven_hundred_millivolt_recording_through_a_real_window(
     w.resize(1600, 900)
     w.show()
     w._inspector.show()
-    w._inspector_tabs.setCurrentWidget(w._analysis_panel)
+    w._reveal_detection_panel()
     qapp.processEvents()
 
     with qtbot.waitSignal(w._session.documentOpened, timeout=300_000):

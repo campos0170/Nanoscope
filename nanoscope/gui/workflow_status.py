@@ -268,7 +268,7 @@ def _overridden_away_note(session: "Session", doc_id: str) -> str:
 #: Worded exactly as ``MeasurePanel._non_current_export_refusal`` names it, because they are the
 #: same instruction about the same combo and a user who met both should not have to work out
 #: that they are.
-DECLARE_THE_CURRENT = ('Set “Treat this channel as: current” on the Calibration tab to say '
+DECLARE_THE_CURRENT = ('Set “Treat this channel as: current” on the Recording tab to say '
                        'which channel it is.')
 
 

@@ -305,7 +305,7 @@ def test_a_rate_the_recording_no_longer_knows_is_declared_before_the_re_run(wind
 
     text = _details(window)
 
-    assert ("• Sample rate: 50 kHz → unknown — Declare the rate (Inspector ▸ File info ▸ "
+    assert ("• Sample rate: 50 kHz → unknown — Declare the rate (Inspector ▸ Recording ▸ "
             "Sample rate / time unit…), then Re-run") in text, text
 
 
@@ -359,7 +359,7 @@ def test_the_list_is_read_again_each_time_details_opens(window, tmp_path):
 
     text = _details(window)
     thresholds = next(line for line in text.splitlines() if "Thresholds:" in line)
-    assert "k_in" in thresholds and "→" in thresholds, thresholds
+    assert "start threshold" in thresholds and "→" in thresholds, thresholds
     assert thresholds.endswith("— Revert, or re-run to apply"), thresholds
 
 

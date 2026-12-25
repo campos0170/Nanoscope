@@ -15,7 +15,7 @@ Phase 1) driven by the :class:`~nanoscope.gui.trace_view.TraceView` Measure regi
 3. The **amplitude method** combo (median/mean/min/max/mode) recomputes live.
 4. **Add event** (or ``Ctrl+M``) ASKS the owner to file the cursor region as an event
    (``addRequested``); the owner's door measures it under the chosen table's provenance. The
-   saved-measurement list this panel used to add to is now the **Old measurements** group,
+   saved-measurement list this panel used to add to is now the folded **Old measurements** list,
    shown only while it holds rows: :meth:`add_current` still stamps the current measurement —
    a running ``measurement_id``, the recording + channel names AND the durable identity pair
    ``doc_key``/``channel_index`` — into a :class:`_MeasurementsModel` over
@@ -258,6 +258,7 @@ from ..core.types import ChannelKind, quiet_last
 from .busy_cursor import begin_wait_cursor, end_wait_cursor
 from .export_paths import ask_export_path
 from .hand_row_preview import HandRowPreview
+from .inspector_widgets import Disclosure
 from .trace_view import MEASURE_MAX_VIEW_FRACTION, TraceView
 
 __all__ = ["MeasurePanel"]
@@ -343,8 +344,8 @@ _ROW_RATE_LAPSED = "rate_lapsed"  # WAS so when last checked; no longer checkabl
 # File Info ▸ Sample rate / time unit…) leaves every seconds column of such a row a record
 # of the old clock — marked, never rescaled, exactly as the event table's time columns are.
 _RATE_STALE_ROW_TIP = (
-    "Measured under a time base that has since been re-declared (File info ▸ Sample rate / "
-    "time unit…). The row's t_start_s, dwell_s and area_ecd were computed at the recording's "
+    "Measured under a time base that has since been re-declared (Recording tab ▸ Sample "
+    "rate / time unit…). The row's t_start_s, dwell_s and area_ecd were computed at the recording's "
     "previous sample rate (and its t0_s was read before the column's unit was re-declared, "
     "when that is what changed); its start_idx / end_idx span is still right. Saved numbers "
     "are the record of what was measured and are never rescaled. Events ▸ "
@@ -500,7 +501,7 @@ def processed_units_label(units: str | None, params: Mapping[str, Any] | None) -
     written by this build is byte-identical to one written before it.
 
     Commas are stripped and whitespace collapsed for the header reason in
-    :data:`_DIMENSIONLESS`: units are free text on the Calibration tab, and a label typed
+    :data:`_DIMENSIONLESS`: units are free text on the Recording tab, and a label typed
     as ``"pA, corrected"`` would otherwise write a three-field header over two-column
     rows.
     """
@@ -1138,10 +1139,6 @@ class MeasurePanel(QtWidgets.QWidget):
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(8)
 
-        title = QtWidgets.QLabel("Cursors (add events by hand)")
-        title.setStyleSheet("font-weight:600; font-size:13px;")
-        root.addWidget(title)
-
         # -- Annotate mode: the one-gesture add ----------------------------
         # The window's own Annotate action (`set_annotate_action`), so this button, the one on
         # the Scan strip, View ▸ Annotate, E and the trace menu are one state. Hidden on a panel
@@ -1150,7 +1147,8 @@ class MeasurePanel(QtWidgets.QWidget):
         self._annotate_button.setObjectName("measureAnnotateButton")
         self._annotate_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self._annotate_button.setVisible(False)
-        root.addWidget(self._annotate_button)
+        self._annotate_button.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                            QtWidgets.QSizePolicy.Fixed)
         self._key_legend = QtWidgets.QLabel(
             "On the trace: drag across an event, or double-click it, to add it (Add events on) · "
             "Shift at release keeps it · C catch · D add · X discard · ⌥-drag zooms · "
@@ -1210,11 +1208,12 @@ class MeasurePanel(QtWidgets.QWidget):
         add_cell.setSpacing(0)
         add_cell.addWidget(self._add_button, 1)
         add_cell.addWidget(self._add_target_label, 1)
-        tools.addWidget(self._toggle, 0, 0, 1, 2)
-        tools.addWidget(self._snap_view_btn, 1, 0)
-        tools.addWidget(self._snap_event_btn, 1, 1)
-        tools.addLayout(add_cell, 2, 0)
-        tools.addWidget(self._clear_mask_btn, 2, 1)
+        tools.addWidget(self._annotate_button, 0, 0, 1, 2)
+        tools.addWidget(self._toggle, 1, 0, 1, 2)
+        tools.addWidget(self._snap_view_btn, 2, 0)
+        tools.addWidget(self._snap_event_btn, 2, 1)
+        tools.addLayout(add_cell, 3, 0)
+        tools.addWidget(self._clear_mask_btn, 3, 1)
         tools.setColumnStretch(0, 1)
         tools.setColumnStretch(1, 1)
         root.addWidget(self.action_widget)
@@ -1247,7 +1246,7 @@ class MeasurePanel(QtWidgets.QWidget):
         # frame the debounce still had pending, which would recompute the same thing).
         self._method_combo.currentTextChanged.connect(
             lambda *_a: (self._stop_pending_recompute(), self._recompute()))
-        method_row.addRow("amplitude method", self._method_combo)
+        method_row.addRow("Amplitude method", self._method_combo)
 
         # -- WHICH SIGNAL the numbers describe -----------------------------
         # An EXPLICIT choice, never a silent switch. With the processed curve on the plot
@@ -1263,7 +1262,7 @@ class MeasurePanel(QtWidgets.QWidget):
             "Which signal to measure:\n"
             "Raw — the calibrated channel exactly as loaded (the app's behaviour "
             "before this control existed, and still the default).\n"
-            "Processed — the conditioned trace: the Preprocess tab's filter chain, the "
+            "Processed — the conditioned trace: the Signal tab's filter chain, the "
             "same array the on-trace preview curve draws. Available once a chain is "
             "configured; every saved row records which of the two it was measured on.")
         # Same "one discrete gesture, settle at once" wiring as the amplitude method: a
@@ -1271,7 +1270,7 @@ class MeasurePanel(QtWidgets.QWidget):
         self._basis_combo.currentIndexChanged.connect(
             lambda *_a: (self._stop_pending_recompute(),
                          self._render_basis_note(), self._recompute()))
-        method_row.addRow("measure on", self._basis_combo)
+        method_row.addRow("Measure on", self._basis_combo)
         self._method_form = method_row
         root.addLayout(method_row)
 
@@ -1291,7 +1290,7 @@ class MeasurePanel(QtWidgets.QWidget):
         self._sync_basis_controls()
 
         # -- live readout of every stat -----------------------------------
-        readout_box = QtWidgets.QGroupBox("Statistics (not stored)")
+        readout_box = QtWidgets.QGroupBox("Selected region (not stored)")
         readout_box.setToolTip(
             "Statistics of the span under the cursors, measured on the signal and against the "
             "baseline and noise of the table the next event goes to. Nothing here is stored: "
@@ -1332,17 +1331,19 @@ class MeasurePanel(QtWidgets.QWidget):
 
         # -- the old measurement list ---------------------------------------
         # Measurements saved before an event could be added by hand. Shown only while the list
-        # is not empty, labelled old, and no longer added to from here: Ctrl+M files an event.
+        # is not empty, folded, labelled old, and no longer added to from here: Ctrl+M files an
+        # event.
         # Go to, Remove, Export CSV and Events ▸ Convert old measurements to
         # events stay.
         # A GRID, not one long row: the un-wrappable 3-button row is exactly what used to
         # floor the whole Inspector dock's width.
-        self._legacy_box = QtWidgets.QGroupBox("Old measurements (0)")
-        self._legacy_box.setToolTip(
+        legacy_content = QtWidgets.QWidget()
+        self._legacy_box = Disclosure("Old measurements (0)", legacy_content)
+        self._legacy_box.toggle.setToolTip(
             "Measurements saved before events could be added by hand. They are kept and can "
             "be exported or removed; Events ▸ Convert old measurements to events "
             "turns them into events.")
-        legacy_lay = QtWidgets.QVBoxLayout(self._legacy_box)
+        legacy_lay = QtWidgets.QVBoxLayout(legacy_content)
         legacy_lay.setContentsMargins(6, 6, 6, 6)
         btn_grid = QtWidgets.QGridLayout()
         btn_grid.setContentsMargins(0, 0, 0, 0)
@@ -1439,7 +1440,8 @@ class MeasurePanel(QtWidgets.QWidget):
         # A typed annotation is unsaved work exactly like an added row.
         self._model.dataChanged.connect(lambda *_a: self.measurementsChanged.emit())
         legacy_lay.addWidget(self._table_view, 1)
-        root.addWidget(self._legacy_box, 1)
+        root.addWidget(self._legacy_box)
+        root.addStretch(1)
         self._model.rowsInserted.connect(lambda *_a: self._sync_legacy_box())
         self._model.modelReset.connect(self._sync_legacy_box)
         self._sync_legacy_box()
@@ -1779,7 +1781,7 @@ class MeasurePanel(QtWidgets.QWidget):
                     + ("this recording has no sample rate, and every stage is designed "
                        "in Hz and seconds."
                        if conditioning_enabled(params)
-                       else "no filter stage is enabled on the Preprocess tab, and no "
+                       else "no filter stage is enabled on the Signal tab, and no "
                             "stored detection on this channel ran under one."))
         else:
             text = f"Measuring the PROCESSED trace: {chain}{whose}."
@@ -1886,7 +1888,7 @@ class MeasurePanel(QtWidgets.QWidget):
     def _sync_legacy_box(self) -> None:
         """The old list shows only while it holds something, and says how much."""
         n = len(self._model.df)
-        self._legacy_box.setTitle(f"Old measurements ({n})")
+        self._legacy_box.toggle.setText(f"Old measurements ({n})")
         self._legacy_box.setVisible(n > 0)
 
     def _signal_for_basis(self, doc_id: str, channel: int, chan: Any) -> np.ndarray | None:
@@ -1913,7 +1915,7 @@ class MeasurePanel(QtWidgets.QWidget):
                 + ("this recording has no sample rate, so the filter stages (all designed "
                    "in Hz and seconds) cannot run."
                    if conditioning_enabled(params)
-                   else "no filter stage is enabled on the Preprocess tab. Enable one, "
+                   else "no filter stage is enabled on the Signal tab. Enable one, "
                         "or switch “measure on” back to the raw signal."))
             return None
         raw = np.asarray(chan.data)
@@ -3268,7 +3270,7 @@ class MeasurePanel(QtWidgets.QWidget):
 
     # -- getting the PROCESSED SAMPLES out ---------------------------------------------------
     #: How each non-current effective kind is named in the export refusal. Spelled here
-    #: rather than from the enum value so the sentence reads like the Calibration tab's
+    #: rather than from the enum value so the sentence reads like the Recording tab's
     #: own combo and not like a field name.
     _KIND_PHRASE: Mapping[str, str] = MappingProxyType({
         ChannelKind.VOLTAGE.value: "a VOLTAGE channel",
@@ -3323,7 +3325,7 @@ class MeasurePanel(QtWidgets.QWidget):
         # tooltip and this method’s docstring, neither of which is on the layout.
         return (f"“{name}” is {phrase}, not a current trace — this export would head its "
                 f"column “{self._would_write_header()}”. Pick the current channel, or set "
-                f"“Treat this channel as: current” on the Calibration tab.")
+                f"“Treat this channel as: current” on the Recording tab.")
 
     def processed_export_gate(self) -> str:
         """``''`` when *Export processed trace…* can run; otherwise the reason it cannot.
@@ -3340,7 +3342,7 @@ class MeasurePanel(QtWidgets.QWidget):
         that file is individually true and the file as a whole is a lie: a reader pooling
         it with real exports gets millivolts in a picoamp column. The header cannot be
         made honest from here, so the honest move is the refusal, and the refusal names
-        both ways out (pick the current channel, or say on the Calibration tab that this
+        both ways out (pick the current channel, or say on the Recording tab that this
         one IS the current — the same ``effective_kind`` override every other surface in
         the app already honours).
         """
@@ -3350,7 +3352,7 @@ class MeasurePanel(QtWidgets.QWidget):
         if kind_refusal:
             return kind_refusal
         if not conditioning_enabled(self._active_conditioning()):
-            return ("No filter stage is enabled on the Preprocess tab and no stored "
+            return ("No filter stage is enabled on the Signal tab and no stored "
                     "detection on this channel ran under one, so there is no processed "
                     "trace to export — the raw channel is already on disk.")
         if self._target_sample_rate() is None:

@@ -23,6 +23,7 @@ ADVISORIES = [B.UNPROBED_DEFAULT_WARNING,
 def test_the_advisory_names_the_way_to_the_button_it_asks_for(qapp, qtbot, advisory):
     tab, reference_page = DetectionPanel(), BaselinePanel()
     qtbot.addWidget(tab)
+    tab.set_preprocess_workspace_hosted(True)       # as the main window has it
     qtbot.addWidget(reference_page)
     named = re.findall("“([^”]*)”", advisory)
     assert named == [tab.baseline_reference_button.text(),

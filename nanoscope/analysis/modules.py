@@ -1285,8 +1285,8 @@ def highpass_measurement_warning(prov: Mapping[str, Any]) -> str:
         else:
             polarity_clause = (
                 f" The high-pass trace itself voted {int(detection_pol):+d}, opposite "
-                f"the user's {int(measurement_pol):+d} polarity override; localization "
-                "honored the user's direction. Inspect these candidates closely."
+                f"the direction you set ({int(measurement_pol):+d}); localization "
+                "honored your setting. Inspect these candidates closely."
             )
     return (
         f"Preprocess ▸ High-pass was ON ({cutoff_text}) for CANDIDATE LOCALIZATION ONLY. "
@@ -1360,9 +1360,9 @@ def opposite_direction_warning(
        of each real event also fires in the opposite direction, outside the 2 ms
        guard (see `detect_cusum.OPPOSITE_GUARD_S`). The sentence says that and names
        no noise remedy, whatever the two numbers are.
-    2. nothing in the event direction -- check the polarity setting.
+    2. nothing in the event direction -- check the Direction setting.
     3. the count shown is at least `OPPOSITE_POLARITY_FACTOR` times the reference --
-       check the polarity setting, with both numbers.
+       check the Direction setting, with both numbers.
     4. otherwise -- the noise sentence, with its caveat.
 
     ``lowpass`` is accepted and ignored. The sentence used to offer "turn the
@@ -1387,13 +1387,13 @@ def opposite_direction_warning(
     if n_reference <= 0:
         return (
             f"{n_opposite} opposite-direction detection(s) and none in the event "
-            "direction: check the polarity setting. If it is right, noise alone is "
+            "direction: check the Direction setting. If it is right, noise alone is "
             "firing CUSUM at these settings."
         )
     if n_opposite >= OPPOSITE_POLARITY_FACTOR * n_reference:
         return (
             f"{n_opposite} opposite-direction detection(s) against {n_reference} in "
-            "the event direction: check the polarity setting. If it is right, noise "
+            "the event direction: check the Direction setting. If it is right, noise "
             "alone is firing CUSUM at these settings."
         )
     return (

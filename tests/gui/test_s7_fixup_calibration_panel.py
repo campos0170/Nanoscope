@@ -69,6 +69,7 @@ def panel(qapp, qtbot):
     p = CalibrationPanel(s)
     qtbot.addWidget(p)
     p.show()
+    p.checks.set_expanded(True)            # the statistics and the partner boxes are folded
     return p
 
 
@@ -222,7 +223,7 @@ def test_a_channel_holding_an_infinity_says_its_extremes_are_not_computable(
     coverage = panel._coverage_row.text()
     assert "exact over all" not in coverage, coverage
     assert "not computable" in coverage and "non-finite" in coverage, coverage
-    assert "File info" in coverage, "and points at the surface that names where"
+    assert "Issues below" in coverage, "and points at the surface that names where"
     for key in ("min", "max", "span"):
         for tip in (panel._stat_names[key].toolTip(),
                     panel._stat_labels[key][0].toolTip(),

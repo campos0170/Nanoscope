@@ -97,7 +97,7 @@ def test_an_undeclared_channel_set_back_to_voltage_locks_the_rail_with_the_overr
     assert st.stage(Stage.DETECT).reason == (
         "No current channel on this recording to detect on (the file says Untitled is "
         "unknown and your Calibration-panel override treats it as voltage). "
-        "Set “Treat this channel as: current” on the Calibration tab to say which channel it is.")
+        "Set “Treat this channel as: current” on the Recording tab to say which channel it is.")
 
     strip = WorkflowStrip()
     qtbot.addWidget(strip)
@@ -123,7 +123,7 @@ def test_the_no_channel_status_carries_the_same_override_sentence_as_the_calibra
     assert st.calibration.state is CalibrationState.NO_CHANNEL
     expected = ("No current channel on this recording to calibrate (IN15 is declared current "
                 "by the file but your Calibration-panel override treats it as voltage). "
-                "Set “Treat this channel as: current” on the Calibration tab to say which channel it is.")
+                "Set “Treat this channel as: current” on the Recording tab to say which channel it is.")
     assert st.stage(Stage.CALIBRATE).reason == expected
     assert st.calibration.issue == expected
 

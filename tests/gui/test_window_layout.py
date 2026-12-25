@@ -128,7 +128,7 @@ def test_no_inspector_page_imposes_a_width_floor(win):
     """The structural invariant, and the one that catches a regression before a user does: a
     page added to the Inspector unwrapped would floor the whole dock at its content width."""
     tabs = win._inspector_tabs
-    assert tabs.count() == 3
+    assert tabs.count() == 4
     for i in range(tabs.count()):
         page = tabs.widget(i)
         assert page.minimumSizeHint().width() <= _SMALL_ENOUGH_TO_SHRINK, (
@@ -155,7 +155,7 @@ def test_the_inspector_can_be_dragged_back_out_again(shown_win):
 def test_a_narrow_inspector_scrolls_its_content_instead_of_resisting(shown_win):
     """Where the width went: the panels keep their natural size and the scroll areas hand the
     user a horizontal scrollbar, rather than the panels squeezing the dock back open."""
-    shown_win._inspector_tabs.setCurrentWidget(shown_win._analysis_panel)
+    shown_win._reveal_detection_panel()
     _set_dock_width(shown_win, shown_win._inspector, _NARROW)
 
     areas = shown_win._analysis_panel.findChildren(QtWidgets.QScrollArea)

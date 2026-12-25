@@ -57,7 +57,7 @@ def _trace(case: str) -> np.ndarray:
 
 
 def _sentences(prov, df) -> list[str]:
-    return [w for w in _build_warnings(prov, df) if "Override" in w]
+    return [w for w in _build_warnings(prov, df) if "The Direction setting" in w]
 
 
 def _template(sentence: str) -> str:
@@ -93,10 +93,10 @@ def test_a_forced_direction_against_a_decisive_measurement_says_so_once(case):
     n_forced = ev["n_down"] if wrong == -1 else ev["n_up"]
     n_measured = ev["n_down"] if right == -1 else ev["n_up"]
     assert sentence == (
-        f"Override is forcing events {WORD[wrong]} (polarity={wrong:+d}), but the recording "
+        f"The Direction setting is forcing events {WORD[wrong]} (polarity={wrong:+d}), but the recording "
         f"measures events {WORD[right]} ({n_measured} {WORD[right]} against {n_forced} "
         f"{WORD[wrong]} coherent runs, confidence {ev['confidence']:.2f}); if that is not "
-        "intended, set Override to auto (measure).")
+        "intended, set Direction to Automatic.")
     # One plain sentence: the headline cutter keeps all of it, and it says no physics.
     assert advisory_headline(sentence) == sentence
     assert sentence.count(". ") == 0 and "blockade" not in sentence and "enhancement" not in sentence
@@ -173,9 +173,9 @@ def test_a_decisive_sample_mass_counts_and_is_quoted_as_samples():
     assert ev["confidence"] >= _RUN_VOTE_DECISIVE and ev["reported_vote"] == "coherent_samples"
     df, prov = detect_events(x, FS, baseline=0.0, polarity=+1)
     assert prov["polarity_warning"] == (
-        "Override is forcing events up (polarity=+1), but the recording measures events "
+        "The Direction setting is forcing events up (polarity=+1), but the recording measures events "
         f"down ({ev['n_down']} down against {ev['n_up']} up coherent samples, confidence "
-        f"{ev['confidence']:.2f}); if that is not intended, set Override to auto (measure).")
+        f"{ev['confidence']:.2f}); if that is not intended, set Direction to Automatic.")
     df, prov = detect_events(x, FS, baseline=0.0, polarity=-1)         # agreeing: nothing
     assert prov["polarity_warning"] is None
 
@@ -193,7 +193,7 @@ def test_cusum_says_it_in_the_same_words(case):
     ev = prov["polarity_evidence"]
     assert ev["verdict"] == "measured" and ev["confidence"] >= _RUN_VOTE_DECISIVE
     [sentence] = _sentences(prov, df)
-    assert sentence.startswith(f"Override is forcing events {WORD[-right]} (polarity={-right:+d}), "
+    assert sentence.startswith(f"The Direction setting is forcing events {WORD[-right]} (polarity={-right:+d}), "
                                f"but the recording measures events {WORD[right]} (")
     schmitt_df, schmitt_prov = detect_events(x, FS, polarity=-right)
     assert _template(sentence) == _template(schmitt_prov["polarity_warning"])
@@ -210,11 +210,11 @@ def test_the_result_carries_the_sentence_with_and_without_high_pass(
     params = {"min_dwell_s": 5e-4, **extra}
     ok = module_cls().run(context_factory(x.astype(np.float32), fs=FS,
                                           params={**params, "polarity": right}))
-    assert [w for w in ok.warnings if "Override" in w] == []
+    assert [w for w in ok.warnings if "The Direction setting" in w] == []
     bad = module_cls().run(context_factory(x.astype(np.float32), fs=FS,
                                            params={**params, "polarity": -right}))
-    [sentence] = [w for w in bad.warnings if "Override" in w]
-    assert f"Override is forcing events {WORD[-right]} (polarity={-right:+d})" in sentence
+    [sentence] = [w for w in bad.warnings if "The Direction setting" in w]
+    assert f"The Direction setting is forcing events {WORD[-right]} (polarity={-right:+d})" in sentence
     assert bad.payload.provenance["polarity_warning"] == sentence
 
 
@@ -222,7 +222,7 @@ def test_the_high_passed_candidate_vote_never_says_the_override_sentence(
         context_factory, monkeypatch):
     """With High-pass on, the candidate run votes on the HIGH-PASSED trace, where the far edge
     of every event rings the other way and can reverse the vote, and its polarity may be one the
-    path itself provided on a retry. Its "Override is forcing ..." sentence used to be kept in
+    path itself provided on a retry. Its "The Direction setting is forcing ..." sentence used to be kept in
     two exported provenance keys although the Override was right. The Override is judged once,
     on the trace without the High-pass; the candidate vote's evidence is still recorded."""
     from nanoscope.analysis import modules as modules_mod
@@ -248,12 +248,12 @@ def test_the_high_passed_candidate_vote_never_says_the_override_sentence(
         x.astype(np.float32), fs=FS,
         params={"min_dwell_s": 5e-4, "hp_enabled": True, "hp_cutoff_hz": 40.0,
                 "polarity": right}))
-    assert said and all("Override is forcing" in s for s in said), "the premise: it was said"
+    assert said and all("The Direction setting is forcing" in s for s in said), "the premise: it was said"
     prov = result.payload.provenance
-    assert [w for w in result.warnings if "Override" in w] == []
+    assert [w for w in result.warnings if "The Direction setting" in w] == []
     for key in ("polarity_warning", "candidate_signal_polarity_warning",
                 "detection_polarity_warning"):
-        assert "Override" not in str(prov.get(key)), key
+        assert "The Direction setting" not in str(prov.get(key)), key
     assert prov["candidate_signal_polarity_evidence"]["polarity"] == -right, "evidence kept"
 
 
@@ -261,9 +261,9 @@ def test_the_adapter_advisory_for_a_provided_polarity_is_the_same_sentence():
     ev = {"verdict": "measured", "polarity": +1, "confidence": 1.0, "n_down": 0, "n_up": 87}
     sentence = _polarity_warning_from_evidence(ev, -1, measured=False)
     assert sentence == (
-        "Override is forcing events down (polarity=-1), but the recording measures events up "
+        "The Direction setting is forcing events down (polarity=-1), but the recording measures events up "
         "(87 up against 0 down coherent runs, confidence 1.00); if that is not intended, set "
-        "Override to auto (measure).")
+        "Direction to Automatic.")
     assert _polarity_warning_from_evidence(ev, +1, measured=False) is None       # agreeing
     weak = {**ev, "confidence": 0.2, "n_down": 4, "n_up": 6}
     assert _polarity_warning_from_evidence(weak, -1, measured=False) is None     # not decisive

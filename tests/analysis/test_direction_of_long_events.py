@@ -436,7 +436,7 @@ def test_a_given_direction_is_not_doubted_where_the_recording_itself_agrees():
     followed = characterisation_baseline(x, FS, polarity=1).baseline
     vote, evidence = detect_polarity(x.astype(np.float64), followed, k=5.0)
     assert (vote, evidence["verdict"]) == (-1, "measured")
-    assert "Override is forcing events up" in forced_polarity_warning(evidence, 1)
+    assert "The Direction setting is forcing events up" in forced_polarity_warning(evidence, 1)
     # ... and the recording itself does not
     assert forced_polarity_warning(evidence, 1, x, FS) is None
     for detect in DETECTORS:
@@ -457,19 +457,19 @@ def test_the_wrong_direction_is_pointed_out_at_any_length(detect, dwell_s, share
                 info = detect(x, FS, min_dwell_s=5e-3, polarity=-sign)[1]
             assert info["polarity"] == -sign
             assert info["polarity_warning"].startswith(
-                f"Override is forcing events {'down' if sign > 0 else 'up'}")
+                f"The Direction setting is forcing events {'down' if sign > 0 else 'up'}")
 
 
 # -- where the trace reads either way, the run asks --------------------------------------------------
 
 GIVE_THE_CURRENT = (
-    " If the pore is blocked most of the time, also choose Known open-pore current under Event "
-    "reference and enter that current in pA: without it most events are missed.")
+    " If the pore is blocked most of the time, also choose Known open-pore current under Edit "
+    "baseline… on the Signal tab and enter that current in pA: without it most events are missed.")
 BLOCKED_OR_RAISED = ("the current is further from zero than the level it is on most of the time. "
-                     "Set Override, under Polarity, to events {} if the events are blockades, or to "
-                     "events {} if they raise the current.")
-TWO_LEVELS = ("and it has no zero to tell the open pore by. Set Override, under Polarity, to events "
-              "down if the upper level is the open pore, or to events up if the lower one is.")
+                     "Set Direction, on the Detect tab, to {} if the events are blockades, or to {} "
+                     "if they raise the current.")
+TWO_LEVELS = ("and it has no zero to tell the open pore by. Set Direction, on the Detect tab, to "
+              "Down if the upper level is the open pore, or to Up if the lower one is.")
 
 
 def _openings_of_every_length():
@@ -496,18 +496,18 @@ def _brief_against_long():
 
 @pytest.mark.parametrize("trace, says", [
     # further from zero for a fifth of the time: a pore blocked for four fifths, or raises
-    (lambda: _pore(0.15, 0.2, -DEPTH)[0], BLOCKED_OR_RAISED.format("up", "down")),
-    (lambda: _pore(0.15, 0.6)[0], BLOCKED_OR_RAISED.format("up", "down")),
+    (lambda: _pore(0.15, 0.2, -DEPTH)[0], BLOCKED_OR_RAISED.format("Up", "Down")),
+    (lambda: _pore(0.15, 0.6)[0], BLOCKED_OR_RAISED.format("Up", "Down")),
     # the same of brief excursions, from a quarter of the time on
-    (lambda: _pore(0.003, 0.33, -DEPTH)[0], BLOCKED_OR_RAISED.format("up", "down")),
+    (lambda: _pore(0.003, 0.33, -DEPTH)[0], BLOCKED_OR_RAISED.format("Up", "Down")),
     # level steps of 20 ms, a third of the time: as well the openings of a pore blocked for the rest
-    (lambda: _gating(np.random.default_rng(8), -350.0, 0.02, 0.06), BLOCKED_OR_RAISED.format("up", "down")),
+    (lambda: _gating(np.random.default_rng(8), -350.0, 0.02, 0.06), BLOCKED_OR_RAISED.format("Up", "Down")),
     # openings of 5 ms on average and of every length: no one window sees them all
-    (lambda: _openings_of_every_length(), BLOCKED_OR_RAISED.format("up", "down")),
+    (lambda: _openings_of_every_length(), BLOCKED_OR_RAISED.format("Up", "Down")),
     # a trace around zero has nothing to tell the open pore by
     (lambda: _pore(0.15, 0.47, level=0.0)[0], TWO_LEVELS),
     (lambda: _brief_against_long(), "long excursions run down and the brief ones within them run up. "
-     "Set Override, under Polarity, to events down if the long ones are the events, or to events up "
+     "Set Direction, on the Detect tab, to Down if the long ones are the events, or to Up "
      "if the brief ones are."),
 ], ids=["raised or blocked", "blocked most of the time", "brief", "level steps", "of every length",
         "no zero", "brief against long"])
@@ -553,7 +553,7 @@ def test_with_the_open_pore_current_given_a_run_needs_no_override(detect, dwell_
     # over that current the run knows which Override is right, whatever the recording looks like
     assert not run(baseline_config=given, polarity=sign)[0].get("polarity_warning")
     assert run(baseline_config=given, polarity=-sign)[0]["polarity_warning"].startswith(
-        f"Override is forcing events {'down' if sign > 0 else 'up'}")
+        f"The Direction setting is forcing events {'down' if sign > 0 else 'up'}")
     assert _contract(x, config=given).polarity == sign
 
 
@@ -654,7 +654,7 @@ def test_with_the_high_pass_on_a_direction_is_explained_and_doubted_alike(module
     x = _f32(_pore(0.07, 0.45)[0])
     assert said(x).startswith("events up were measured on the recording itself")
     assert not said(x, polarity=1)
-    assert "Override is forcing events down" in said(_f32(_pore(0.01, 0.1)[0]), polarity=-1)
+    assert "The Direction setting is forcing events down" in said(_f32(_pore(0.01, 0.1)[0]), polarity=-1)
 
 
 # -- the callers that cannot ask ---------------------------------------------------------------------

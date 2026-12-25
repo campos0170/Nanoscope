@@ -68,9 +68,7 @@ def _add(win, tmp_path, name, arr):
 
 def _panel(win):
     det = win._analysis_panel.detection_panel
-    for index in range(det.mode_tabs.count()):
-        if det.mode_tabs.tabText(index) == "Detection":
-            det.mode_tabs.setCurrentIndex(index)
+    det.show_detection_tab()
     return det
 
 

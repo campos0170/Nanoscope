@@ -70,7 +70,7 @@ def test_the_setting_is_still_undoable_once_the_run_is_undone_again(window, qtbo
     qtbot.wait(20)
     window._act_undo.trigger()                              # the first run taken back
     det.k_in.setValue(k_in + 2.0)
-    named = (f"Undo Change k_in {k_in:g} → {k_in + 2.0:g}", True)
+    named = (f"Undo Change start threshold {k_in:g} → {k_in + 2.0:g}", True)
     assert _row(window, window._act_undo) == named
 
     window._act_redo.trigger()                              # the run back

@@ -676,7 +676,7 @@ class SignalConditioningWindow(QtWidgets.QWidget):
         self.act_ml_chain = self.toolbar.addAction("ML chain…")
         self.act_ml_chain.setToolTip(
             "The ML detector does not use this chain: it runs its own model preprocessing. "
-            "Show it (Inspector ▸ Detect ▸ ML).")
+            "Show it (Inspector ▸ Detect ▸ Machine-learning model).")
         self.act_ml_chain.triggered.connect(lambda *_: self.mlChainRequested.emit())
         self.toolbar.addSeparator()
         self.act_import = self.toolbar.addAction("Import protocols…")

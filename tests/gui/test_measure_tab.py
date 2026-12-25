@@ -61,7 +61,7 @@ from nanoscope.gui.workflow_status import Stage
 FS = 100_000.0
 N = 100_000
 
-TAB_TITLES = ["Preprocess", "Detection", "ML", "Manual"]
+TAB_TITLES = ["Recording", "Signal", "Detect", "Manual"]
 MEASURE_TAB_INDEX = 3
 
 # Five clean 30 pA-deep squares the detector finds at a 1 ms dwell floor...
@@ -190,7 +190,7 @@ def shown_window(window):
 def _raise_measure_tab(window: MainWindow) -> MeasurePanel:
     """Bring the measure tab genuinely to the front and assert it really is visible."""
     window._inspector.show()
-    window._inspector_tabs.setCurrentWidget(window._analysis_panel)
+    window._reveal_detection_panel()
     window._analysis_panel.detection_panel.show_measure_tab()
     QtWidgets.QApplication.processEvents()
     mp = window._analysis_panel.measure_panel
@@ -210,14 +210,14 @@ def _raise_other_tab(window: MainWindow, which: str = "detection") -> None:
 # 1. placement: the fourth tab, and the table left where it was
 # ================================================================================================
 
-def test_manual_measurement_is_the_fourth_mode_tab(window):
-    """The request, literally: its own tab in the Detect tab, beside the other three. It is
+def test_manual_measurement_is_the_fourth_tab(window):
+    """The request, literally: a tab of its own in the Inspector, beside the other three. It is
     titled Manual, after the table its events go to; its tooltip still says what it is for."""
     tabs = _mode_tabs(window)
     assert tabs.count() == 4
     assert [tabs.tabText(i) for i in range(4)] == TAB_TITLES
     assert tabs.tabText(MEASURE_TAB_INDEX) == "Manual"
-    assert "Manual measurement" in tabs.tabToolTip(MEASURE_TAB_INDEX)
+    assert "by hand" in tabs.tabToolTip(MEASURE_TAB_INDEX)
     assert tabs.widget(MEASURE_TAB_INDEX) is _measure_page(window)
 
 
@@ -263,14 +263,14 @@ def test_the_event_table_stayed_below_the_tabs(window):
 
 
 def test_the_other_three_tabs_are_unaffected(window):
-    """The measure page is a sibling, not a rearrangement: the detector's own controls are
-    exactly where they were, and Preprocess is still the tab that opens."""
+    """The measure page is a sibling, not a rearrangement: the detector's own controls are on
+    their pages, and Detect is the tab that opens."""
     dp = window._analysis_panel.detection_panel
     tabs = _mode_tabs(window)
-    assert tabs.currentIndex() == 0
-    assert tabs.widget(0) is dp._preprocess_page
-    assert tabs.widget(1) is dp._detection_page
-    assert tabs.widget(2) is dp._ml_page
+    assert tabs.currentWidget() is dp._detection_page
+    assert tabs.widget(0) is window._cal_scroll
+    assert tabs.widget(1) is dp._preprocess_page
+    assert tabs.widget(2) is dp._detection_page
     page = _measure_page(window)
     for widget in (dp.filter_cutoff_hz, dp.detect_button, dp.ml_detect_button,
                    dp.k_in, dp.polarity_override, dp.ml_range):
@@ -328,7 +328,7 @@ def test_the_inspector_dock_still_shrinks_after_the_move(window):
 
 def test_dragging_the_inspector_narrow_still_sticks_with_the_measure_tab_raised(shown_window):
     """And it holds with the widest page actually shown — the real user gesture."""
-    shown_window._inspector_tabs.setCurrentWidget(shown_window._analysis_panel)
+    shown_window._reveal_detection_panel()
     shown_window._analysis_panel.detection_panel.show_measure_tab()
     QtWidgets.QApplication.processEvents()
 
@@ -576,14 +576,11 @@ def test_measure_menu_action_raises_the_manual_measurement_tab(window, tmp_path)
     """``Analysis ▸ Measure event`` arms a tool whose readout, Add button and table are on
     this tab; it must bring the user there instead of arming something invisible."""
     doc_id, channel = _install(window, _doc(tmp_path))
-    # Park somewhere else entirely: a different Inspector tab AND a different inner tab.
-    window._inspector_tabs.setCurrentWidget(window._cal_scroll)
-    window._analysis_panel.detection_panel.show_preprocess_tab()
+    window._inspector_tabs.setCurrentWidget(window._cal_scroll)     # park somewhere else
 
     assert window._act_measure.isEnabled()
     window._act_measure.setChecked(True)
 
-    assert window._inspector_tabs.currentWidget() is window._analysis_panel
     assert _mode_tabs(window).currentIndex() == MEASURE_TAB_INDEX
     assert _mode_tabs(window).currentWidget() is _measure_page(window)
     # ...and it really did turn the tool on, not just move furniture.
@@ -599,12 +596,10 @@ def test_unchecking_the_menu_action_does_not_move_the_tabs(window, tmp_path):
     window._act_measure.setChecked(True)
     assert _mode_tabs(window).currentIndex() == MEASURE_TAB_INDEX
 
-    window._analysis_panel.detection_panel.show_ml_tab()
     window._inspector_tabs.setCurrentWidget(window._cal_scroll)
     window._act_measure.setChecked(False)
 
     assert not window._analysis_panel.measure_panel.is_active()
-    assert _mode_tabs(window).currentIndex() == 2
     assert window._inspector_tabs.currentWidget() is window._cal_scroll
 
 
@@ -618,7 +613,6 @@ def test_the_panels_own_toggle_does_not_yank_the_tab(window, tmp_path):
     window._analysis_panel.measure_panel.set_active(True)
 
     assert window._act_measure.isChecked()
-    assert _mode_tabs(window).currentIndex() == 1
     assert window._inspector_tabs.currentWidget() is window._cal_scroll
 
 
@@ -694,22 +688,18 @@ def test_detection_still_runs_after_visiting_the_measure_tab(window, qtbot, tmp_
 
 
 def test_strip_filter_and_detect_still_route_from_the_measure_tab(window, tmp_path):
-    """The workflow strip's two inner-tab reveals still land on index 0 / 1 — adding a
-    fourth page did not shift them, and being parked on it is no obstacle."""
+    """The workflow strip's two reveals still land on Signal and Detect, and being parked on
+    Manual is no obstacle."""
     doc_id, _ch = _install(window, _doc(tmp_path))
     dp = window._analysis_panel.detection_panel
 
     dp.show_measure_tab()
-    window._inspector_tabs.setCurrentWidget(window._cal_scroll)
     window._workflow_strip.stageActivated.emit(Stage.FILTER.value)
-    assert window._inspector_tabs.currentWidget() is window._analysis_panel
-    assert _mode_tabs(window).currentIndex() == 0
+    assert _mode_tabs(window).currentWidget() is dp._preprocess_page
 
     dp.show_measure_tab()
-    window._inspector_tabs.setCurrentWidget(window._cal_scroll)
     window._workflow_strip.stageActivated.emit(Stage.DETECT.value)
-    assert window._inspector_tabs.currentWidget() is window._analysis_panel
-    assert _mode_tabs(window).currentIndex() == 1
+    assert _mode_tabs(window).currentWidget() is dp._detection_page
 
 
 def test_panels_module_still_imports_no_sibling_gui_panel():

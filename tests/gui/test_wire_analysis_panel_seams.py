@@ -65,8 +65,7 @@ def window(qapp):
     assert _wait(lambda: len(win._session.layers()) > 0, 30_000), "the recording never loaded"
     _pump(300)
     panel = win._analysis_panel
-    win._inspector_tabs.setCurrentWidget(panel)
-    panel._detection.mode_tabs.setCurrentIndex(0)
+    panel._detection.show_preprocess_tab()
     _pump(100)
     panel._detection.detectRequested.emit(dict(panel._detection.params()))
     assert _wait(lambda: panel.current_detection() is not None, 60_000), "detection never landed"

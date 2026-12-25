@@ -223,7 +223,7 @@ def test_the_export_refuses_a_command_voltage_channel_instead_of_heading_it_curr
     assert gate, "a voltage channel must not be exportable as a processed CURRENT trace"
     assert "current_mV" in gate, "the refusal quotes the false header it would have written"
     assert "IN15" in gate and "VOLTAGE" in gate
-    assert "Calibration tab" in gate          # the sentence names a way out
+    assert "Recording tab" in gate          # the sentence names a way out
 
     out = mp.export_processed_trace(str(tmp_path / "volt.csv"))
     assert out is None
@@ -236,7 +236,7 @@ def test_the_calibration_override_decides_the_kind_both_ways(qapp, qtbot, tmp_pa
     """``effective_kind``, not the header — the resolver every other surface asks.
 
     A file that declared its analyte channel a voltage is exportable once the user has
-    corrected it on the Calibration tab, and a real current channel the user has just
+    corrected it on the Recording tab, and a real current channel the user has just
     declared a command voltage stops being exportable at the same instant.
     """
     session = Session()
@@ -339,7 +339,7 @@ def test_the_real_window_offers_the_processed_basis_and_the_numbers_move(qapp, q
     qtbot.wait(100)
 
     ap = win._analysis_panel
-    win._inspector_tabs.setCurrentWidget(ap)
+    ap.detection_panel.show_measure_tab()
     qtbot.wait(50)
     mp = ap.measure_panel
     doc_id, channel = mp._target

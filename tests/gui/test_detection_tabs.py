@@ -47,7 +47,9 @@ from nanoscope.gui.workflow_status import Stage
 FS = 50_000.0
 N = 20_000
 
-TAB_TITLES = ["Preprocess", "Detection", "ML", "Manual"]
+TAB_TITLES = ["Signal", "Detect", "Manual"]
+#: ...and with the page the main window puts in front of them.
+WINDOW_TAB_TITLES = ["Recording", *TAB_TITLES]
 
 # The three groups of widget attributes, keyed by the tab page they must live on.
 PREPROCESS_ATTRS = [
@@ -124,7 +126,7 @@ ML_PARAMS_KEYS = {
 def _page_of(panel: DetectionPanel, attr: str) -> QWidget | None:
     """Walk up from ``panel.<attr>`` to whichever of the four tab pages contains it
     (None if it hangs off the panel root instead of any page)."""
-    pages = {panel._preprocess_page, panel._detection_page, panel._ml_page,
+    pages = {panel._preprocess_page, panel._threshold_page, panel._ml_page,
              panel._measure_page}
     w = getattr(panel, attr)
     node = w
@@ -186,18 +188,29 @@ def win(qapp, qtbot):
 
 
 # ================================================================================================
-# structure: a four-tab QTabWidget, Preprocess / Detection / ML detector / Manual measurement
+# structure: a QTabWidget, Signal / Detect / Manual, with two forms on Detect
 # ================================================================================================
 
-def test_mode_tabs_is_a_four_tab_qtabwidget_titled_in_order(qtbot):
+def test_mode_tabs_is_one_row_of_tabs_titled_in_working_order(qtbot):
     panel = DetectionPanel()
     qtbot.addWidget(panel)
     assert isinstance(panel.mode_tabs, QTabWidget)
-    assert panel.mode_tabs.count() == 4
-    assert [panel.mode_tabs.tabText(i) for i in range(4)] == TAB_TITLES
-    # Preprocess is the default active tab (index 0) — its filter widgets are the ones
-    # shown when the panel opens, which a couple of pre-existing tests rely on.
+    assert [panel.mode_tabs.tabText(i) for i in range(panel.mode_tabs.count())] == TAB_TITLES
+    # Signal is the panel's own default (index 0) — its filter widgets are the ones shown when
+    # a bare panel opens, which a couple of tests rely on. The main window opens on Detect.
     assert panel.mode_tabs.currentIndex() == 0
+
+
+def test_the_main_windows_inspector_is_that_row_with_recording_in_front(win):
+    tabs = win._inspector_tabs
+    panel = win._analysis_panel.detection_panel
+    assert tabs is panel.mode_tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == WINDOW_TAB_TITLES
+    assert tabs.widget(0) is win._cal_scroll
+    assert tabs.currentWidget() is panel._detection_page
+    assert not [t for t in win._inspector.findChildren(QTabWidget)
+                if t is not tabs and any(t.tabText(i) in WINDOW_TAB_TITLES + ["Preprocess", "ML"]
+                                         for i in range(t.count()))], "no second row of tabs"
 
 
 def test_the_measure_page_is_an_empty_container_until_an_owner_fills_it(qtbot):
@@ -207,15 +220,15 @@ def test_the_measure_page_is_an_empty_container_until_an_owner_fills_it(qtbot):
     importing a sibling gui panel."""
     panel = DetectionPanel()
     qtbot.addWidget(panel)
-    assert panel.mode_tabs.widget(3) is panel._measure_page
+    assert panel.mode_tabs.widget(2) is panel._measure_page
     assert panel._measure_actions.layout().count() == 0
     assert panel._measure_page not in panel.page_scrolls
 
     installed = QWidget()
     panel.set_measure_widget(installed)
     assert panel.page_scrolls[panel._measure_page].widget() is installed
-    assert panel.mode_tabs.count() == 4          # installed INTO the page, not as a 5th tab
-    assert [panel.mode_tabs.tabText(i) for i in range(4)] == TAB_TITLES
+    # installed INTO the page, not as one more tab
+    assert [panel.mode_tabs.tabText(i) for i in range(panel.mode_tabs.count())] == TAB_TITLES
 
 
 @pytest.mark.parametrize("attr", PREPROCESS_ATTRS)
@@ -229,7 +242,7 @@ def test_filter_widgets_live_under_the_preprocess_tab(qtbot, attr):
 def test_schmitt_polarity_and_run_buttons_live_under_the_detection_tab(qtbot, attr):
     panel = DetectionPanel()
     qtbot.addWidget(panel)
-    assert _page_of(panel, attr) is panel._detection_page
+    assert _page_of(panel, attr) is panel._threshold_page
 
 
 @pytest.mark.parametrize("attr", ML_ATTRS)
@@ -245,13 +258,13 @@ def test_the_three_groups_do_not_bleed_across_tabs(qtbot):
     panel = DetectionPanel()
     qtbot.addWidget(panel)
     for attr in PREPROCESS_ATTRS:
-        assert _page_of(panel, attr) not in (panel._detection_page, panel._ml_page,
+        assert _page_of(panel, attr) not in (panel._threshold_page, panel._ml_page,
                                              panel._measure_page)
     for attr in DETECTION_ATTRS:
         assert _page_of(panel, attr) not in (panel._preprocess_page, panel._ml_page,
                                              panel._measure_page)
     for attr in ML_ATTRS:
-        assert _page_of(panel, attr) not in (panel._preprocess_page, panel._detection_page,
+        assert _page_of(panel, attr) not in (panel._preprocess_page, panel._threshold_page,
                                              panel._measure_page)
 
 
@@ -294,21 +307,21 @@ def test_active_tab_shows_only_its_own_widgets_when_panel_shown(qtbot):
 # show_*_tab() raises the matching page
 # ================================================================================================
 
-def test_show_tab_helpers_raise_the_right_index(qtbot):
+def test_show_tab_helpers_raise_the_right_page(qtbot):
     panel = DetectionPanel()
     qtbot.addWidget(panel)
+    tabs = panel.mode_tabs
     panel.show_detection_tab()
-    assert panel.mode_tabs.currentIndex() == 1
-    assert panel.mode_tabs.currentWidget() is panel._detection_page
+    assert tabs.currentWidget() is panel._detection_page and not panel.ml_selected()
     panel.show_ml_tab()
-    assert panel.mode_tabs.currentIndex() == 2
-    assert panel.mode_tabs.currentWidget() is panel._ml_page
+    assert tabs.currentWidget() is panel._detection_page and panel.ml_selected()
+    assert not panel._ml_page.isHidden() and panel._threshold_page.isHidden()
+    panel.show_detection_tab()                      # Detect as it is, not another detector
+    assert panel.ml_selected()
     panel.show_measure_tab()
-    assert panel.mode_tabs.currentIndex() == 3
-    assert panel.mode_tabs.currentWidget() is panel._measure_page
+    assert tabs.currentWidget() is panel._measure_page
     panel.show_preprocess_tab()
-    assert panel.mode_tabs.currentIndex() == 0
-    assert panel.mode_tabs.currentWidget() is panel._preprocess_page
+    assert tabs.currentWidget() is panel._preprocess_page
 
 
 def test_preprocess_section_helpers_are_progressive_and_plain_navigation_preserves_state(qtbot):
@@ -422,7 +435,7 @@ def test_filter_setters_land_in_params_with_a_non_preprocess_tab_active(qtbot):
     assert p["savgol_enabled"] is True and p["savgol_polyorder"] == 5
     assert p["detrend_enabled"] is True
     # The active tab never moved.
-    assert panel.mode_tabs.currentIndex() == 2
+    assert panel.ml_selected()
 
 
 def test_ml_setters_land_in_ml_params_with_a_non_ml_tab_active(qtbot, monkeypatch):
@@ -520,35 +533,61 @@ def test_contract_off_sentinels_and_gate(qtbot):
 # workflow-strip routing to the inner tabs (wired through a real MainWindow)
 # ================================================================================================
 
-def test_a_project_keeps_the_word_measure_for_the_manual_tab(win):
-    """The fourth tab reads Manual. A project stores which tab was in front by its name, and
-    for this one the stored word stays "Measure", the name it had: a project saved before the
-    rename opens with its tab in front, and one saved now reads the same in an older build."""
+def test_a_project_keeps_the_words_of_the_older_tabs(win):
+    """A project stores which page was in front by a word, and the words stay the tab names of
+    older builds: a project saved before the Inspector had one row of tabs opens on the page it
+    was saved on, and one saved now does the same in an older build."""
     from nanoscope.core import analysis_workspace as workspace
 
     panel = win._analysis_panel
-    tabs = panel.detection_panel.mode_tabs
-    assert [tabs.tabText(i) for i in range(tabs.count())] == TAB_TITLES
-    tabs.setCurrentIndex(3)
+    detection = panel.detection_panel
+    tabs = detection.mode_tabs
+    pages = {"Preprocess": (detection._preprocess_page, False), "Detection": (detection._detection_page, False),
+             "ML": (detection._detection_page, True), "Measure": (detection._measure_page, None)}
     artifact = workspace.capture_analysis_panel(panel)
-    assert artifact.payload["mode_tab"] == "Measure"
-
-    for stored in ("Measure", "Manual"):                  # the kept word, and the tab's own
+    for word, (page, ml) in pages.items():
         saved = copy.deepcopy(artifact)
-        saved.payload["mode_tab"] = stored
-        tabs.setCurrentIndex(0)
+        saved.payload["mode_tab"] = word
+        tabs.setCurrentIndex(0)                          # Recording
+        detection.pick_detector(detection.ML_CHOICE if ml is False else "detect.schmitt")
         report = workspace.restore_analysis_panel(panel, saved)
-        assert tabs.currentIndex() == 3, stored
         assert not [w for w in report.warnings if "not available in this build" in w], report.warnings
+        assert tabs.currentWidget() is page, word
+        if page is detection._detection_page:
+            assert detection.ml_selected() is ml, word
+        assert workspace.capture_analysis_panel(panel).payload["mode_tab"] == word
+        tabs.setCurrentIndex(0)                          # looking at the recording's own page
+        assert workspace.capture_analysis_panel(panel).payload["mode_tab"] == word
 
-    unknown = copy.deepcopy(artifact)                     # a page this build does not have
+    unknown = copy.deepcopy(artifact)                    # a page this build does not have
     unknown.payload["mode_tab"] = "No such page"
     report = workspace.restore_analysis_panel(panel, unknown)
-    assert "Detect tab page 'No such page' is not available in this build" in report.warnings
+    assert "Inspector page 'No such page' is not available in this build" in report.warnings
 
-    for index, title in enumerate(TAB_TITLES[:3]):        # the others: the name on the tab
-        tabs.setCurrentIndex(index)
-        assert workspace.capture_analysis_panel(panel).payload["mode_tab"] == title
+
+def test_a_look_at_the_recording_page_is_not_work_to_save(win, qtbot):
+    detection = win._analysis_panel.detection_panel
+    detection.show_detection_tab()
+    qtbot.wait(20)
+    win._dirty = False
+    win._reveal_calibration_panel()
+    win._reveal_detection_panel()
+    detection.show_detection_tab()
+    qtbot.wait(20)
+    assert not win._dirty
+
+
+def test_a_table_names_the_detector_on_the_list_and_a_pick_shows_that_detectors_table(win, tmp_path):
+    """The list and the "Show" selector of the results are one question: which detector."""
+    panel = win._analysis_panel
+    detection = panel.detection_panel
+    doc_id = _install(win, _current_doc(tmp_path))
+    win._on_selection(doc_id, 0)
+    detection.pick_detector("detect.cusum")
+    assert detection.params()["detector"] == "detect.cusum"
+    detection.pick_detector(detection.ML_CHOICE)
+    detection.detectorPicked.emit(detection.ML_CHOICE)
+    assert detection.ml_selected(), "with no table of the picked detector the form simply stays"
 
 
 def test_strip_filter_reveals_analysis_tab_and_raises_the_preprocess_inner_tab(win, tmp_path):
@@ -562,8 +601,7 @@ def test_strip_filter_reveals_analysis_tab_and_raises_the_preprocess_inner_tab(w
 
     win._workflow_strip.stageActivated.emit(Stage.FILTER.value)
 
-    assert win._inspector_tabs.currentWidget() is win._analysis_panel
-    assert panel.mode_tabs.currentIndex() == 0
+    assert panel.mode_tabs.currentWidget() is panel._preprocess_page
     assert panel.preprocess_sections.currentIndex() == 0
 
 
@@ -575,5 +613,5 @@ def test_strip_detect_reveals_analysis_tab_and_raises_the_detection_inner_tab(wi
 
     win._workflow_strip.stageActivated.emit(Stage.DETECT.value)
 
-    assert win._inspector_tabs.currentWidget() is win._analysis_panel
-    assert win._analysis_panel.detection_panel.mode_tabs.currentIndex() == 1
+    detection = win._analysis_panel.detection_panel
+    assert detection.mode_tabs.currentWidget() is detection._detection_page

@@ -145,8 +145,7 @@ def test_the_pane_says_what_to_do_about_it(window):
     window.set_plot_type("Histogram")
     window.set_histogram_column("frac_depth")
     text = window.details_text()
-    assert "Re-detect them under ONE baseline window" in text
-    assert "Preprocess" in text
+    assert "Re-detect them under ONE baseline window (Signal tab ▸ Edit baseline…)" in text
 
 
 def test_one_common_window_goes_quiet(window):

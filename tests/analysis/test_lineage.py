@@ -207,7 +207,7 @@ def test_the_detrend_polarity_is_part_of_the_chain_as_the_chain_judge_has_it():
     compares it there; leaving it out of the record would invent or hide a difference."""
     run = _form(detrend_enabled=True, polarity=-1)
     flipped = _judge(_table(params=run), _live(chain=_form(detrend_enabled=True, polarity=1)))
-    assert flipped["chain"].state == "changed" and "polarity" in flipped["chain"].sentence
+    assert flipped["chain"].state == "changed" and "direction Down → Up" in flipped["chain"].sentence
 
     # Without a detrend the polarity conditions nothing, so it is not a chain difference.
     plain = _judge(_table(params=_form(polarity=-1)), _live(chain=_form(polarity=1)))
@@ -222,8 +222,8 @@ def test_each_detector_is_judged_on_its_own_thresholds():
     k_in = _form(k_in=6.0)
     moved = judge_inputs(schmitt, _live(thresholds=k_in))[4]
     assert (moved.name, moved.state, moved.action) == ("thresholds", "changed", "revert")
-    assert moved.sentence == "Thresholds: k_in 5 → 6. Revert, or re-run to apply them."
-    assert (moved.was, moved.now) == ("k_in 5", "k_in 6")
+    assert moved.sentence == "Thresholds: start threshold 5 → 6. Revert, or re-run to apply them."
+    assert (moved.was, moved.now) == ("start threshold 5", "start threshold 6")
     # The chain notice's own judge and words, so the notice and this list cannot disagree.
     assert describe_differences(
         threshold_differences(k_in, schmitt.thresholds, "detect.schmitt")) in moved.sentence

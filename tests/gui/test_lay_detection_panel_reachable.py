@@ -31,8 +31,10 @@ def window(qtbot):
 
 
 @pytest.mark.parametrize('width', [320, 460, 560])
-@pytest.mark.parametrize('page', ['Preprocess', 'Detection', 'ML', 'Manual'])
+@pytest.mark.parametrize('page', ['Recording', 'Signal', 'Detect', 'ML', 'Manual'])
 def test_current_parameter_pages_have_no_horizontal_scrollbar(window, width, page):
+    if page == 'Recording' and width < 420:
+        pytest.skip('the two columns of the calibration check need about 370 px')
     window.resizeDocks([window._inspector], [width], QtCore.Qt.Horizontal)
     area = show_page(window, page)
     assert area.viewport().width() > 0
@@ -51,7 +53,7 @@ def test_the_preprocess_overview_scrolls_in_a_viewport_that_floors_nothing(windo
     floor of its own and holds the door, whole."""
     window.resizeDocks([window._inspector], [width], QtCore.Qt.Horizontal)
     detection = window._analysis_panel.detection_panel
-    area = show_page(window, 'Preprocess')
+    area = show_page(window, 'Signal')
     assert area is detection.preprocess_overview_scroll, (
         'the rig must hand back the scroller on screen')
     assert area.isVisible() and area.viewport().width() > 0
@@ -76,7 +78,7 @@ def test_the_preprocess_overview_keeps_the_tab_panes_colour(window, qapp):
     margin. The suite runs without the app's theme, where pane and window colours are closer
     but still apart, which the last assertion requires so that the comparison can tell."""
     detection = window._analysis_panel.detection_panel
-    area = show_page(window, 'Preprocess')
+    area = show_page(window, 'Signal')
     overview, viewport = area.widget(), area.viewport()
     assert not overview.autoFillBackground()
     assert not viewport.autoFillBackground()
@@ -99,7 +101,7 @@ def test_the_preprocess_overview_keeps_the_tab_panes_colour(window, qapp):
 
 def test_protocol_verbs_are_reachable_in_the_real_conditioning_workspace(window):
     detection = window._analysis_panel.detection_panel
-    show_page(window, 'Preprocess')
+    show_page(window, 'Signal')
     # 2026-11-11: the Preprocess page's door is preprocess_open_button since 8661d35 (the old
     # open_conditioning_button is a hidden legacy widget); the workspace is what it opens.
     assert_whole(detection.preprocess_open_button, detection._preprocess_page)
@@ -120,6 +122,8 @@ def test_ml_preset_verbs_are_reachable_and_left_aligned(window, width):
     window.resizeDocks([window._inspector], [width], QtCore.Qt.Horizontal)
     show_page(window, 'ML')
     detection = window._analysis_panel.detection_panel
+    detection.ml_advanced.set_expanded(True)
+    settle(window)
     for name in ('ml_preset_save_btn', 'ml_preset_delete_btn'):
         area = reveal(window, getattr(detection, name))
         assert rectangle(getattr(detection, name), area.viewport()).left() < area.viewport().width()
@@ -130,14 +134,16 @@ def test_ml_preset_verbs_are_reachable_and_left_aligned(window, width):
 @pytest.mark.parametrize('width', [320, 460, 560])
 def test_detection_noise_and_advanced_controls_remain_reachable(window, width):
     window.resizeDocks([window._inspector], [width], QtCore.Qt.Horizontal)
-    show_page(window, 'Detection')
+    show_page(window, 'Detect')
     detection = window._analysis_panel.detection_panel
     detection.detection_advanced.set_expanded(True)
+    detection.detection_checks.set_expanded(True)
     settle(window)
     for name in ('noise_policy', 'noise_window_s', 'k_in', 'k_out', 'min_dwell_s',
-                 'polarity_override', 'max_dwell_s', 'merge_gap_ms'):
+                 'polarity_override', 'max_dwell_s', 'merge_gap_ms',
+                 'suggest_button', 'sweep_button', 'null_button', 'recovery_button'):
         reveal(window, getattr(detection, name))
-    for name in ('detect_button', 'sweep_button', 'null_button', 'recovery_button'):
+    for name in ('detector_list', 'detect_button'):
         assert_whole(getattr(detection, name), detection._detection_page)
 
 
@@ -167,7 +173,7 @@ def test_preset_combo_does_not_size_itself_to_its_longest_label(window):
     assert combo.minimumSizeHint().width() <= 260
 
 
-@pytest.mark.parametrize('name', ['ml_norm_method', 'normalize_mode', 'detector_combo',
+@pytest.mark.parametrize('name', ['ml_norm_method', 'normalize_mode', 'detector_list',
                                    'detrend_method', 'noise_policy'])
 def test_scientific_combos_do_not_floor_their_viewport(window, name):
     combo = getattr(window._analysis_panel.detection_panel, name)
@@ -187,7 +193,7 @@ def test_long_checkbox_labels_keep_their_words_without_forcing_a_wide_dock(windo
 
 def test_state_changes_keep_pinned_actions_fixed_and_parameter_pages_accessible(window):
     detection = window._analysis_panel.detection_panel
-    area = show_page(window, 'Detection')
+    area = show_page(window, 'Detect')
     before = rectangle(detection.detect_button, window)
     edits = [lambda: detection.ml_preset.setCurrentIndex(detection.ml_preset.count() - 1),
              lambda: detection.detector_combo.setCurrentIndex(detection.detector_combo.count() - 1),

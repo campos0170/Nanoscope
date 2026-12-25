@@ -80,7 +80,7 @@ SCHMITT = "detect.schmitt"
 CUSUM = "detect.cusum"
 
 NOTE_LINE = "Sweep threshold and Recovery map work with Schmitt only. Null control runs CUSUM."
-SWEEP_TIP = "Counts events across a range of the Schmitt enter threshold k_in. Schmitt only."
+SWEEP_TIP = "Counts events across a range of the Schmitt start threshold (k_in). Schmitt only."
 NULL_TIP = ("Counts what the selected detector finds on this recording's own noise with the "
             "events removed.")
 RECOVERY_TIP = ("Measures how many injected events the Schmitt detector recovers, for the "
@@ -98,7 +98,7 @@ NULL_HIGHPASS_REFUSAL = (
     "also fires in the opposite direction. Turn High-pass off and run it again.")
 NULL_DETECTOR_REFUSAL = "Null control works with the Schmitt and CUSUM detectors only."
 RECOVERY_LANDED = "Recovery map finished for Schmitt; it is used for fits of a Schmitt table."
-SCHMITT_LABEL = "Schmitt (k_in 5, k_out 2)"
+SCHMITT_LABEL = "Schmitt (start 5, end 2)"
 CUSUM_LABEL = "CUSUM (k 0.75, h 28, no low-pass)"
 
 #: A null result that prints a percentage, as `truth.null_control` returns it.
@@ -368,16 +368,15 @@ def test_the_study_dict_is_the_selected_detectors(qtbot):
 
 
 def test_sweep_and_recovery_are_disabled_with_cusum_and_say_why(qtbot):
-    """Two of the three buttons go grey with CUSUM, and the reason is under the combo.
+    """Two of the three buttons go grey with CUSUM, and the reason is said with them.
 
     ``set_runnable(True)`` is re-pushed by the owner whenever the run gate moves; it used
     to enable all four buttons, so it must not bring the two Schmitt-only ones back.
     """
     panel = DetectionPanel()
     qtbot.addWidget(panel)
-    panel.set_control_level("advanced")         # where the three study buttons are shown
-    tabs = panel.mode_tabs
-    tabs.setCurrentIndex([tabs.tabText(i) for i in range(tabs.count())].index("Detection"))
+    panel.show_detection_tab()
+    panel.detection_checks.set_expanded(True)   # where the three study buttons are
     sweep, null, recovery = panel.sweep_button, panel.null_button, panel.recovery_button
 
     assert sweep.toolTip() == SWEEP_TIP
@@ -390,8 +389,7 @@ def test_sweep_and_recovery_are_disabled_with_cusum_and_say_why(qtbot):
     assert not sweep.isEnabled() and not recovery.isEnabled()
     assert null.isEnabled(), "Null control runs CUSUM; it must stay live"
     note = panel.detector_note.text()
-    assert NOTE_LINE in note, f"nothing under the combo says why two buttons are grey: {note!r}"
-    assert "DIMENSIONLESS" in note, "the existing CUSUM sentence went missing"
+    assert note == NOTE_LINE, f"nothing beside the buttons says why two are grey: {note!r}"
     assert panel.detector_note.isVisibleTo(panel), "the reason is not on screen"
 
     panel.set_runnable(True)
@@ -419,57 +417,23 @@ def test_sweep_and_recovery_are_disabled_with_cusum_and_say_why(qtbot):
 
 
 def test_the_schmitt_only_line_is_shown_only_where_the_buttons_are(qtbot):
-    """At the Essential control level the three study buttons are hidden, and the note
-    under the detector combo must not name them.
-
-    The combo and the note stay on screen at Essential. The line "Sweep threshold and
-    Recovery map work with Schmitt only. Null control runs CUSUM." was written whenever
-    CUSUM was selected, so an Essential user read a sentence about three controls that
-    were not there.
-    """
+    """The line "Sweep threshold and Recovery map work with Schmitt only. Null control runs
+    CUSUM." folds away with the buttons it is about, and Schmitt has nothing to say."""
     panel = DetectionPanel()
     qtbot.addWidget(panel)
-    tabs = panel.mode_tabs
-    tabs.setCurrentIndex([tabs.tabText(i) for i in range(tabs.count())].index("Detection"))
-    buttons = (panel.sweep_button, panel.null_button, panel.recovery_button)
-    note = panel.detector_note
+    panel.show_detection_tab()
+    parts = (panel.sweep_button, panel.null_button, panel.recovery_button, panel.detector_note)
 
-    def on_screen() -> list[bool]:
-        return [b.isVisibleTo(panel) for b in buttons]
-
-    panel.set_control_level("advanced")
     panel.set_detector(CUSUM)
-    assert on_screen() == [True, True, True]
-    assert note.text().endswith("\n" + NOTE_LINE), note.text()
-
-    # The level changes: the line goes with the buttons, the rest of the note stays.
-    panel.set_control_level("essential")
-    assert on_screen() == [False, False, False], "fixture: Essential hides the study buttons"
-    assert note.isVisibleTo(panel) and panel.detector_combo.isVisibleTo(panel)
-    assert NOTE_LINE not in note.text(), (
-        f"the note names three buttons that are not on screen: {note.text()!r}")
-    assert "Sweep threshold" not in note.text() and "Null control" not in note.text()
-    assert "DIMENSIONLESS" in note.text() and "\n" not in note.text(), note.text()
-
-    # The detector changes while at Essential: still no line, for either detector.
-    panel.set_detector(SCHMITT)
-    assert note.text() == "k_in and k_out are DIMENSIONLESS — multiples of the MAD noise sigma."
-    panel.set_detector(CUSUM)
-    assert NOTE_LINE not in note.text() and "DIMENSIONLESS" in note.text()
-
-    # Back at Advanced the buttons and the line return together, without a detector change.
-    panel.set_control_level("advanced")
-    assert on_screen() == [True, True, True]
-    assert note.text().endswith("\n" + NOTE_LINE), note.text()
-    # The level never touched the buttons' gates.
+    assert panel.detector_note.text() == NOTE_LINE
+    assert not any(w.isVisibleTo(panel) for w in parts), "folded until it is asked for"
+    panel.detection_checks.toggle.click()
+    assert all(w.isVisibleTo(panel) for w in parts)
     assert not panel.sweep_button.isEnabled() and not panel.recovery_button.isEnabled()
     assert panel.null_button.isEnabled()
 
     panel.set_detector(SCHMITT)
-    for level in ("essential", "advanced"):
-        panel.set_control_level(level)
-        assert note.text() == (
-            "k_in and k_out are DIMENSIONLESS — multiples of the MAD noise sigma.")
+    assert panel.detector_note.text() == ""
 
 
 def test_the_sweep_dialog_says_which_threshold_it_sweeps(qtbot):
@@ -479,7 +443,7 @@ def test_the_sweep_dialog_says_which_threshold_it_sweeps(qtbot):
     df.attrs["k_recommended"] = 3.5
     dlg = SweepDialog(df)
     qtbot.addWidget(dlg)
-    assert dlg.windowTitle() == "Threshold sweep (Schmitt k_in)"
+    assert dlg.windowTitle() == "Threshold sweep (Schmitt)"
 
 
 # ================================================================================================
@@ -657,7 +621,7 @@ def test_a_dict_that_names_schmitt_runs_the_schmitt_study(window, qtbot, tmp_pat
     assert named["detect_kwargs"] == button["detect_kwargs"]
     assert set(named["detect_kwargs"]) <= set(inspect.signature(detect_events).parameters)
     assert panel._fdr[sel]["detector"] == SCHMITT
-    assert _readout(window)[0].startswith("Schmitt (k_in "), _readout(window)
+    assert _readout(window)[0].startswith("Schmitt (start "), _readout(window)
 
 
 def test_cusum_null_is_called_like_a_cusum_run(window, qtbot, tmp_path, monkeypatch):
@@ -773,7 +737,7 @@ def test_cusum_null_counts_what_cusum_detect_counts(window, qtbot, tmp_path, low
     stored = panel._fdr[sel]
     assert stored["detector"] == SCHMITT and stored["n_real"] == schmitt_rows
     assert "n_opposite" not in stored
-    assert text.startswith("Schmitt (k_in "), text
+    assert text.startswith("Schmitt (start "), text
 
 
 # ================================================================================================
@@ -803,7 +767,7 @@ def test_the_readout_names_the_detector_and_thresholds(window, qtbot, tmp_path, 
     # The Schmitt stamp is the two thresholds it always was.
     _choose(window, qtbot, SCHMITT)
     text, _tip = _click_null(window, qtbot)
-    assert text.startswith("Schmitt (k_in "), text
+    assert text.startswith("Schmitt (start "), text
     assert set(panel._fdr[sel]["thresholds"]) == {"k_in", "k_out"}
 
 
@@ -865,7 +829,7 @@ def test_the_readout_wording_by_branch(qtbot):
 
     stats.set_fdr(_tagged(_RATE_SHAPE, SCHMITT))
     assert stats.fdr_label.text().startswith(
-        "Schmitt (k_in 5, k_out 2): estimated false-positive rate: 5.0% (AAFT, 5 ")
+        "Schmitt (start 5, end 2): estimated false-positive rate: 5.0% (AAFT, 5 ")
     assert "opposite-direction" not in stats.fdr_label.toolTip()
     assert stats.fdr_label.toolTip().startswith(
         "The mean of 5 independent AAFT surrogates, over 200 real detections. "
@@ -873,7 +837,7 @@ def test_the_readout_wording_by_branch(qtbot):
 
     stats.set_fdr(_tagged(_REFUSAL_SHAPE, SCHMITT))
     assert stats.fdr_label.text() == (
-        "Schmitt (k_in 5, k_out 2): false-positive rate NOT estimated — 12 detection(s) "
+        "Schmitt (start 5, end 2): false-positive rate NOT estimated — 12 detection(s) "
         "on this recording's own event-free noise (a lower bound, measured with no "
         "surrogate).")
 
@@ -941,7 +905,7 @@ def test_the_readout_wording_by_branch(qtbot):
         "with a CUSUM table.", "")
     stats.set_fdr(None, measured_for=_tagged(_REFUSAL_SHAPE, SCHMITT))
     assert (stats.fdr_label.text(), stats.fdr_label.toolTip()) == (
-        "false-positive rate: measured for Schmitt (k_in 5, k_out 2); shown with a "
+        "false-positive rate: measured for Schmitt (start 5, end 2); shown with a "
         "Schmitt table.", "")
     assert _hidden(SCHMITT_LABEL, "Schmitt")[0] == stats.fdr_label.text()
     # A result with no tag was made by Schmitt and has no label of its own.
@@ -952,7 +916,7 @@ def test_the_readout_wording_by_branch(qtbot):
     stats.set_fdr(None, measured_for=None)
     assert stats.fdr_label.text() == stats._NO_FDR_TEXT
     stats.set_fdr(_tagged(_RATE_SHAPE, SCHMITT), measured_for=_tagged(_RATE_SHAPE, CUSUM))
-    assert stats.fdr_label.text().startswith("Schmitt (k_in 5, k_out 2): estimated ")
+    assert stats.fdr_label.text().startswith("Schmitt (start 5, end 2): estimated ")
 
 
 def test_a_result_is_shown_only_under_its_detectors_table(window, qtbot, tmp_path):
@@ -971,7 +935,7 @@ def test_a_result_is_shown_only_under_its_detectors_table(window, qtbot, tmp_pat
     assert _readout(window) == unmeasured, "nothing is on file yet"
     _deliver(panel, "null", sel, _tagged(_RATE_SHAPE, SCHMITT))
     shown = _readout(window)
-    assert shown[0].startswith("Schmitt (k_in 5, k_out 2): ") and shown[1]
+    assert shown[0].startswith("Schmitt (start 5, end 2): ") and shown[1]
 
     # 1. The combo moves to a detector that has no table here: nothing is on screen, and
     #    the form's detector decides.
@@ -1059,7 +1023,7 @@ def test_the_form_decides_when_no_table_is_shown_whatever_was_shown_last(
     assert _shown(window) is None and panel.detection_panel.detector_choice() == SCHMITT
     _deliver(panel, "null", b, _tagged(_RATE_SHAPE, SCHMITT))
     shown = _readout(window)
-    assert shown[0].startswith("Schmitt (k_in 5, k_out 2): ")
+    assert shown[0].startswith("Schmitt (start 5, end 2): ")
 
     _choose(window, qtbot, CUSUM)
     assert _shown(window) is None
@@ -1092,7 +1056,7 @@ def test_a_study_that_lands_after_a_detector_switch_is_filed_not_shown(
         f"nothing says where the answer went: {said}")
 
     _choose(window, qtbot, SCHMITT)
-    assert _readout(window)[0].startswith("Schmitt (k_in 5, k_out 2): ")
+    assert _readout(window)[0].startswith("Schmitt (start 5, end 2): ")
 
     # An answer that lands on the detector it was run with says nothing extra.
     said.clear()
@@ -1183,7 +1147,7 @@ def test_undo_and_rerun_keep_the_tie(window, qtbot, tmp_path):
     assert _shown(window) == SCHMITT and rows() < first
     _deliver(panel, "null", sel, _tagged(_RATE_SHAPE, SCHMITT))
     shown = _readout(window)
-    assert shown[0].startswith("Schmitt (k_in 5, k_out 2): ")
+    assert shown[0].startswith("Schmitt (start 5, end 2): ")
 
     window._act_undo.trigger()                  # Edit > Undo "Re-run detection"
     qtbot.wait(100)
@@ -1451,7 +1415,7 @@ def test_study_results_are_not_saved_with_the_project(qtbot, tmp_path):
     _detect(win, qtbot)
     _deliver(panel, "null", sel, _tagged(_RATE_SHAPE, SCHMITT))
     _deliver(panel, "recovery", sel, _eta_frame())
-    assert _readout(win)[0].startswith("Schmitt (k_in 5, k_out 2): ")
+    assert _readout(win)[0].startswith("Schmitt (start 5, end 2): ")
     assert panel._stats.use_efficiency.isEnabled()
     panel._stats.use_efficiency.setChecked(True)
 

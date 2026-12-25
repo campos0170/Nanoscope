@@ -26,7 +26,6 @@ from .main_window_shared import (
     _INSPECTOR_DEFAULT_WIDTH,
     _INSPECTOR_MAX_DEFAULT_WIDTH,
     _INSPECTOR_CHROME_WIDTH,
-    _INSPECTOR_NESTED_CHROME_WIDTH,
     _DOCK_SEPARATOR_WIDTH,
     _WINDOW_STATE_VERSION,
     _RESULTS_DEFAULT_ROWS,
@@ -534,26 +533,12 @@ class _LayoutMixin:
         1280 -> 473, 1152 -> 409. Only the widest of those is capped — half the room at 1512
         is 589 — and that cap is what stops a big display opening a 900 px control column.
 
-        BELOW 1265 px the two things this method arbitrates — the Inspector showing its own
-        pages, and the viewer staying the widest column — cannot both be had, and the clamp
-        in :meth:`_inspector_default_width` resolves it towards the floor: the Inspector
-        opens at its designed minimum and takes a scrollbar. A scrollbar on a control page
-        whose controls are all still whole is a door with a step in front of it; a viewer
-        squeezed under the Inspector has no door at all.
-
-        1265 IS MEASURED (offscreen, 12 px text), and it is the width at which this ceiling
-        first reaches the width the pages need (466 on this tree, the Calibration page, since
-        c86b119 put the Measure page in two columns): ``room = 1265 - 12 - 320 = 933``,
-        ``(933-1)//2 == 466``; at 1264 it is 465. With the Mac's 13 px text the pages need 488
-        and the boundary is 1309. It was 1337 while the Measure page needed 502. This line
-        once said "roughly 1252", which is a
-        different boundary — the width at which the ceiling drops below the FLOOR (460) —
-        and stating it here left an 84 px band, 1253 to 1336, where the docstring claimed
-        both things could be had and the clamp silently gave neither: the Inspector opened
-        at the ceiling (460–501, measured 483 at 1300 and 501 at 1336), which is under the
-        502 its pages need, so it took a horizontal scrollbar ANYWAY — the Manual-measurement
-        panel clipped by 19 px at 1300 — while still spending up to 41 px of the trace on the
-        difference. The clamp now resolves the whole band the way this paragraph says it does.
+        A page that needs more than this returns cannot be shown whole while the viewer stays
+        the widest column, and :meth:`_inspector_default_width` resolves that towards the
+        floor: the Inspector opens at its designed minimum and takes a scrollbar. A scrollbar
+        on a control page whose controls are all still whole is a door with a step in front of
+        it; a viewer squeezed under the Inspector has no door at all. No page needs that today
+        (the widest asks for about 410 px, and the floor is 460).
         """
         room = layout_width - 2 * _DOCK_SEPARATOR_WIDTH - _FILE_DOCK_DEFAULT_WIDTH
         return min(_INSPECTOR_MAX_DEFAULT_WIDTH, (room - 1) // 2)
@@ -573,13 +558,10 @@ class _LayoutMixin:
         the ceiling allows, so the ceiling became the width and the derivation was theatre.
         ``minimumSizeHint()`` is the width below which the page's own controls start being
         clipped, which is what "reachable" actually means; the widest of those across every
-        page, plus the chrome between the dock's edge and the deepest of their viewports, is
-        the smallest dock that hides nothing. MEASURED on this tree at 1512x900: 502 px, and
-        a 2 px sweep down from there confirms it is the knee — at 500 the Manual-measurement
-        panel takes a horizontal scrollbar and clips "Snap to selected event" and "Mark
-        selection as missed event"; at 472 the Preprocess column clips "Back to default"; at
-        460, the pre-round width, both. Everything above 502 is width taken off the trace for
-        nothing, which is why the viewer now opens at 678 rather than 620.
+        page, plus the chrome between the dock's edge and the page's viewport, is the smallest
+        dock that hides nothing. With one row of tabs and the settings folded that is about
+        410 px, under the floor, so the dock opens at 460; everything above what the pages
+        need is width taken off the trace for nothing.
 
         Clamped at both ends, and both ends are load-bearing:
 
@@ -590,15 +572,10 @@ class _LayoutMixin:
           item can no longer take the viewer's width with it; it gets a scrollbar instead,
           which is the trade the ceiling exists to make.
 
-        AND WHEN THE CEILING CANNOT REACH ``wanted``, THE FLOOR TAKES IT, not the ceiling.
-        Below a 1337 px window (measured; see :meth:`_inspector_width_ceiling`) no width
-        satisfies both rules, and a width BETWEEN the two — the ceiling, 460–501 — satisfies
-        neither: the pages clip exactly as they do at the floor (the Manual-measurement panel
-        by 19 px at a 1300 px window, by 1 px at 1336) and the extra pixels come off the trace
-        for a scrollbar the user gets either way. So the answer below the boundary is one
-        answer, the one the ceiling's docstring states: the designed floor, with the scrollbar,
-        and every pixel the Inspector cannot use handed to the viewer (measured at a 1300 px
-        window: Inspector 483 -> 460, viewer 485 -> 508). Above the boundary nothing changes.
+        AND WHEN THE CEILING CANNOT REACH ``wanted``, THE FLOOR TAKES IT, not the ceiling. No
+        width satisfies both rules there, and a width between the two satisfies neither: the
+        page clips exactly as it does at the floor, and the extra pixels come off the trace for
+        a scrollbar the user gets either way.
 
         This is a change to the width the dock OPENS at, and only that. It is applied by
         ``_apply_default_dock_widths`` on a first launch — once from ``__init__`` and again
@@ -610,15 +587,14 @@ class _LayoutMixin:
 
         Read before the window is shown, which is where a first launch applies it:
         ``minimumSizeHint()`` on these pages is layout arithmetic, not painted geometry, and
-        measures the same (438 px for the widest, the Manual-measurement panel) before
-        ``show()`` as after it.
+        measures the same before ``show()`` as after it.
         """
         widest = 0
         for area in self._inspector_tabs.findChildren(QtWidgets.QScrollArea):
             page = area.widget()
             if page is not None:
                 widest = max(widest, page.minimumSizeHint().width())
-        wanted = widest + _INSPECTOR_CHROME_WIDTH + _INSPECTOR_NESTED_CHROME_WIDTH
+        wanted = widest + _INSPECTOR_CHROME_WIDTH
         ceiling = self._inspector_width_ceiling(self.width())
         if wanted > ceiling:
             # The window is too narrow for both rules. One answer for the whole of that

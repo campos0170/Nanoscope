@@ -175,14 +175,10 @@ def test_show_baseline_drift_asks_for_the_window_only_while_hosted(panel):
     assert panel.preprocess_section_selector.currentIndex() == 1
 
 
-def test_essential_level_does_not_hide_the_hosted_response(panel):
-    panel.set_control_level("essential")
-    assert panel.response_plot.isHidden()
+def test_the_hosted_response_is_not_hidden(panel):
     panel.set_signal_chain_hosted(True)
     assert not panel.response_plot.isHidden()
     assert not panel.response_chain_check.isHidden()
-    panel.set_control_level("advanced")
-    assert not panel.response_plot.isHidden()
 
 
 def test_the_card_rows_have_fixed_heights_whatever_they_say(panel, qtbot):
@@ -206,7 +202,7 @@ def test_the_card_rows_have_fixed_heights_whatever_they_say(panel, qtbot):
     assert [n.y() for n in notes] == ys
     text = panel.chain_card_text()
     assert text["protocol"] == "Protocol: Zn2-insulin (zn_30h)"
-    assert "NORMALIZE ON" in text["warning"]
+    assert "Normalize is on" in text["warning"]
     assert text["order"] == panel.active_filters_label.text()
     assert "not by the ML detector" in text["scope"]
 

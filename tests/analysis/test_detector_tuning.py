@@ -378,7 +378,7 @@ def test_a_setting_at_the_sensitive_end_of_its_ladder_says_exactly_which_end(tin
     out = _outcome(_split_table(0))
     out.chosen.full.update(k_in=2.0, k_out=0.8)
     said = dt._notes(tiny_study, out, changed, out.chosen.rate, 0.0)[0]
-    assert said == ("The most sensitive setting on its ladder (Start (k_in) 2 sigma, End (k_out) "
+    assert said == ("The most sensitive setting on its ladder (Start threshold 2 sigma, End threshold "
                     "0.8 sigma, Merge gap off) already meets the target on this recording; this "
                     "tool does not look past the ends of its ladders.")
     out.chosen.full.update(k_in=2.5, k_out=1.0)
@@ -539,8 +539,8 @@ def test_the_mirrored_recording_gives_the_same_suggestion_and_tables(module_id, 
     assert _without_direction(a).notes == _without_direction(b).notes
     assert a.sigma == pytest.approx(b.sigma)
     # every suggestion says which way the events were taken to run and where that came from
-    assert _direction_notes(a) == ["Events were taken to go up, as the polarity Override says."]
-    assert _direction_notes(b) == ["Events were taken to go down, as the polarity Override says."]
+    assert _direction_notes(a) == ["Events were taken to go up, as the Direction setting says."]
+    assert _direction_notes(b) == ["Events were taken to go down, as the Direction setting says."]
     for note in (*_direction_notes(a), *_direction_notes(b)):
         assert_a_plain_sentence(note)
         assert f"  - {note}" in dt.summary_text(a if note in a.notes else b)
@@ -579,7 +579,7 @@ def test_auto_polarity_finds_the_direction_on_a_drifting_recording_and_holds_it(
     assert _direction_notes(auto) == [
         f"Events were taken to go {way}, as the detector measured on this recording."]
     assert _direction_notes(explicit) == [
-        f"Events were taken to go {way}, as the polarity Override says."]
+        f"Events were taken to go {way}, as the Direction setting says."]
 
 
 @pytest.mark.parametrize("module_id, form", [(dt.SCHMITT, SCHMITT_FORM), (dt.CUSUM, CUSUM_FORM)],
@@ -618,7 +618,7 @@ def test_auto_polarity_on_a_recording_with_no_events_says_it_could_not_vote(modu
     assert other.false_suggested == s.false_suggested and other.suggested == s.suggested
     assert not any("could not be measured" in n for n in other.notes)
     assert _direction_notes(other) == [
-        f"Events were taken to go {'up' if s.polarity > 0 else 'down'}, as the polarity Override says."]
+        f"Events were taken to go {'up' if s.polarity > 0 else 'down'}, as the Direction setting says."]
 
 
 # =============================================================================================
@@ -798,10 +798,10 @@ def test_a_detector_that_stamps_no_direction_is_refused_with_the_way_out(minute_
         return detect
 
     monkeypatch.setattr(dt, "_detect", stamping_nothing)
-    with pytest.raises(ValueError, match="polarity Override") as caught:
+    with pytest.raises(ValueError, match="Set Direction to Down or Up") as caught:
         dt.suggest_settings(_on_auto(minute_rec), _request(target_false_per_min=20.0))
     assert_a_plain_sentence(str(caught.value))
-    assert "Detection tab" in str(caught.value)
+    assert "on the Detect tab" in str(caught.value)
     # with a direction given nobody has to vote, so the same detector is no obstacle
     dt.suggest_settings(minute_rec, _request(target_false_per_min=20.0))
 

@@ -23,7 +23,7 @@ from ..core.calibration import (
 from ..core.document import TraceDocument
 from ..core.session import Session
 from ..core.types import ChannelKind, Provenance
-from .inspector_widgets import PENDING_MARK
+from .inspector_widgets import PENDING_MARK, Disclosure
 
 __all__ = ["CalibrationPanel", "sidecar_outcome_text"]
 
@@ -287,14 +287,68 @@ class CalibrationPanel(QtWidgets.QWidget):
         self._formula.setStyleSheet("color:#8b9199;")
         root.addWidget(self._formula)
 
+        btns = QtWidgets.QHBoxLayout()
+        self._btn_reset = QtWidgets.QPushButton("Reset to default")
+        # "Before any saved calibration": a recording whose sidecar set gain 2.5 also "opened
+        # with" 2.5, and Reset does not go back to that -- it goes back to the app's default.
+        self._btn_reset.setToolTip(
+            "Resets gain, offset and units to the values this channel opened with — the app's "
+            "default for it, before any saved calibration was applied. Keeps the channel's "
+            "note and its 'Treat this channel as' choice; to undo that choice, set it back to "
+            "'as the file declares' and press Apply.")
+        self._btn_reset.clicked.connect(self._reset)
+        self._btn_apply = QtWidgets.QPushButton("Apply")
+        self._btn_apply.setDefault(True)
+        self._btn_apply.clicked.connect(self._apply)
+        # "Apply ●" while there is an edit to apply (:meth:`_refresh_apply_mark`). Wide
+        # enough for the mark from the start, so it never moves the button's left edge; its
+        # name stays "Apply" for a screen reader.
+        self._btn_apply.setAccessibleName("Apply")
+        self._btn_apply.setText("Apply" + PENDING_MARK)
+        self._btn_apply.setMinimumWidth(self._btn_apply.sizeHint().width())
+        self._btn_apply.setText("Apply")
+        # Beside Apply, never instead of it: Apply keeps meaning exactly "this channel of this
+        # recording", and the one that reaches further says how far in its own label.
+        self._btn_apply_all = QtWidgets.QPushButton("Apply to matching…")
+        self._btn_apply_all.setEnabled(False)
+        self._btn_apply_all.clicked.connect(self._apply_to_matching)
+        # Two rows: three buttons side by side are what made this page wider than the Inspector.
+        btns.addWidget(self._btn_apply)
+        btns.addWidget(self._btn_apply_all)
+        btns.addStretch(1)
+        root.addLayout(btns)
+        root.addWidget(self._btn_reset, 0, QtCore.Qt.AlignLeft)
+        # The tab's run key (Ctrl/⌘+Return or Ctrl/⌘+keypad Enter) presses this Apply; the
+        # owner installs it on the tab page that holds this panel (see :attr:`apply_button`).
+
+        # What the last commit did to <datafile>.npcal.json. A calibration commit can WRITE
+        # or DELETE a file next to the user's raw data; doing either with no visible trace is
+        # what made C12 invisible.
+        self._status = QtWidgets.QLabel("")
+        # PLAIN TEXT: this line names the sidecar FILE (derived from the recording's own
+        # path) and, on a failure, quotes THE OS'S OWN reason string verbatim. Both are
+        # strings this app did not author, and this is the only visible trace that a file
+        # next to the user's raw data was written or deleted.
+        self._status.setTextFormat(QtCore.Qt.PlainText)
+        self._status.setWordWrap(True)
+        self._status.setStyleSheet("color:#8b9199;")
+        root.addWidget(self._status)
+
+        # What the typed numbers do to this recording, folded under one title: three read-outs
+        # that follow every keystroke whether they are open or not.
+        checks = QtWidgets.QWidget()
+        checks_layout = QtWidgets.QVBoxLayout(checks)
+        checks_layout.setContentsMargins(12, 0, 0, 0)
+
         # RAW vs CALIBRATED live statistics -------------------------------------------------------
         # The title says WHICH rows are exact and which are sampled, because the box used to
         # say "(sampled)" over four rows of which one was robust and three were not, and
         # nothing on screen told them apart. Same policy as MeasurePanel (analysis/measure.py):
         # a strided preview names its stride and its counts; it never prints a tail order
         # statistic as if it were exact.
-        self._stats_box = QtWidgets.QGroupBox(
-            "Raw vs calibrated (min / max / span exact · median sampled)")
+        # The title says only what is compared: how each number is taken is the note below it,
+        # and a longer title was the widest thing on the page.
+        self._stats_box = QtWidgets.QGroupBox("Raw vs calibrated")
         grid = QtWidgets.QGridLayout(self._stats_box)
         grid.setHorizontalSpacing(16)
         headers = ["", "Raw", "Calibrated"]
@@ -331,7 +385,7 @@ class CalibrationPanel(QtWidgets.QWidget):
         self._coverage_row.setWordWrap(True)
         self._coverage_row.setStyleSheet("color:#8b9199;")
         grid.addWidget(self._coverage_row, 6, 0, 1, 3)
-        root.addWidget(self._stats_box)
+        checks_layout.addWidget(self._stats_box)
 
         # Command-voltage reconciliation ----------------------------------------------------------
         self._recon_box = QtWidgets.QGroupBox("Command-voltage check")
@@ -354,7 +408,7 @@ class CalibrationPanel(QtWidgets.QWidget):
         rlay.addRow("× gain + offset", self._recon_gain)
         rlay.addRow("= effective", self._recon_effective)
         rlay.addRow("Nominal (grouping)", self._recon_nominal)
-        root.addWidget(self._recon_box)
+        checks_layout.addWidget(self._recon_box)
 
         # Open-pore conductance ------------------------------------------------------------------
         # The whole point of the deferred current gain: G = I_open / V. Recomputed live as the
@@ -384,55 +438,14 @@ class CalibrationPanel(QtWidgets.QWidget):
         self._cond_note.setWordWrap(True)
         self._cond_note.setStyleSheet("color:#8b9199;")
         clay.addRow(self._cond_note)
-        root.addWidget(self._cond_box)
-
-        root.addStretch(1)
-
-        btns = QtWidgets.QHBoxLayout()
-        self._btn_reset = QtWidgets.QPushButton("Reset to default")
-        # "Before any saved calibration": a recording whose sidecar set gain 2.5 also "opened
-        # with" 2.5, and Reset does not go back to that -- it goes back to the app's default.
-        self._btn_reset.setToolTip(
-            "Resets gain, offset and units to the values this channel opened with — the app's "
-            "default for it, before any saved calibration was applied. Keeps the channel's "
-            "note and its 'Treat this channel as' choice; to undo that choice, set it back to "
-            "'as the file declares' and press Apply.")
-        self._btn_reset.clicked.connect(self._reset)
-        self._btn_apply = QtWidgets.QPushButton("Apply")
-        self._btn_apply.setDefault(True)
-        self._btn_apply.clicked.connect(self._apply)
-        # "Apply ●" while there is an edit to apply (:meth:`_refresh_apply_mark`). Wide
-        # enough for the mark from the start, so it never moves the button's left edge; its
-        # name stays "Apply" for a screen reader.
-        self._btn_apply.setAccessibleName("Apply")
-        self._btn_apply.setText("Apply" + PENDING_MARK)
-        self._btn_apply.setMinimumWidth(self._btn_apply.sizeHint().width())
-        self._btn_apply.setText("Apply")
-        # Beside Apply, never instead of it: Apply keeps meaning exactly "this channel of this
-        # recording", and the one that reaches further says how far in its own label.
-        self._btn_apply_all = QtWidgets.QPushButton("Apply to matching…")
-        self._btn_apply_all.setEnabled(False)
-        self._btn_apply_all.clicked.connect(self._apply_to_matching)
-        btns.addWidget(self._btn_reset)
-        btns.addStretch(1)
-        btns.addWidget(self._btn_apply_all)
-        btns.addWidget(self._btn_apply)
-        root.addLayout(btns)
-        # The tab's run key (Ctrl/⌘+Return or Ctrl/⌘+keypad Enter) presses this Apply; the
-        # owner installs it on the tab page that holds this panel (see :attr:`apply_button`).
-
-        # What the last commit did to <datafile>.npcal.json. A calibration commit can WRITE
-        # or DELETE a file next to the user's raw data; doing either with no visible trace is
-        # what made C12 invisible.
-        self._status = QtWidgets.QLabel("")
-        # PLAIN TEXT: this line names the sidecar FILE (derived from the recording's own
-        # path) and, on a failure, quotes THE OS'S OWN reason string verbatim. Both are
-        # strings this app did not author, and this is the only visible trace that a file
-        # next to the user's raw data was written or deleted.
-        self._status.setTextFormat(QtCore.Qt.PlainText)
-        self._status.setWordWrap(True)
-        self._status.setStyleSheet("color:#8b9199;")
-        root.addWidget(self._status)
+        checks_layout.addWidget(self._cond_box)
+        self.checks = Disclosure(
+            "Checks (voltage, conductance)", checks,
+            settings_key="inspector/calibration_checks_open")
+        self.checks.toggle.setToolTip(
+            "What the numbers above do to this recording: its statistics before and after, the "
+            "command voltage they imply, and the open-pore conductance.")
+        root.addWidget(self.checks)
 
     # -- selection --------------------------------------------------------------------------------
     def set_selection(self, doc_id: str, channel: int) -> None:
@@ -817,12 +830,12 @@ class CalibrationPanel(QtWidgets.QWidget):
                       f"stride on a stationary trace; the exact rows are min, max and span.")
         if ext is None:
             exact_tip = ("Not computable: the channel holds a non-finite sample (NaN/Inf), "
-                         "so its extremes are not numbers — see File info for where. "
+                         "so its extremes are not numbers — see Issues, at the foot of this tab, for where. "
                          "Nothing in this row is exact over the channel.")
             extremes_line = ("min / max / span: not computable — the channel holds a "
-                             "non-finite sample (NaN/Inf); see File info.")
+                             "non-finite sample (NaN/Inf); see Issues below.")
             box_tip = (f"min, max and span are not computable (the channel holds a "
-                       f"non-finite sample; see File info); the median is read from "
+                       f"non-finite sample; see Issues below); the median is read from "
                        f"{every} ({m:,} of {n:,}){left_out}.")
         else:
             nan_note = " (NaN ignored)" if bad else ""

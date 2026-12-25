@@ -122,7 +122,7 @@ def plan_conversion(
                 _text(rec.get("channel")) and _text(rec.get("channel")) != target.channel_name):
             reason = "it was taken on another channel: select that channel to convert it"
         elif target.fs is None:
-            reason = "the recording has no sample rate; declare one in File info"
+            reason = "the recording has no sample rate; declare one on the Recording tab"
         elif end <= start or start < 0 or end > target.n_samples:
             reason = "its span lies outside the loaded data"
         changes = False

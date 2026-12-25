@@ -1,4 +1,4 @@
-"""A brand-new settings store starts in Essential and gets the Guided first analysis once.
+"""A brand-new settings store gets the Guided first analysis once.
 
 ``claim_first_run`` decides it, ``gui.app.main`` is the only caller, and everything that builds a
 bare ``MainWindow()`` or ``DetectionPanel()`` (a script, a probe, a test, and every existing
@@ -22,11 +22,10 @@ import pytest
 from PySide6 import QtCore, QtWidgets
 
 from nanoscope.gui.first_analysis_guide import (
-    CONTROL_LEVEL_CHOICE_KEY, EXISTING_CONTROL_LEVEL_KEY, FirstAnalysisGuide, claim_first_run,
-    finish_first_run,
+    claim_first_run, finish_first_run,
 )
 from nanoscope.gui.first_run_state import (
-    FIRST_RUN_DONE, FIRST_RUN_KEY, FIRST_RUN_PENDING, first_run_control_level, first_run_guide_due,
+    FIRST_RUN_DONE, FIRST_RUN_KEY, FIRST_RUN_PENDING, first_run_guide_due,
 )
 from nanoscope.gui.panels import DetectionPanel
 
@@ -35,6 +34,10 @@ _TREE = Path(nanoscope.__file__).resolve().parents[1]
 #: clean quit writes): a child window's place, the plot templates, the curation options. A store
 #: that holds only one of these belongs to someone who has used the app.
 _EARLIER_BUILD_KEYS = ("windows/about/geometry", "plots/templates", "curation/advance_after_decision")
+#: Which half of the Detect form earlier builds showed. Nothing reads these any more; a store that
+#: holds one still belongs to someone who has used the app.
+EXISTING_CONTROL_LEVEL_KEY = "inspector/detection_control_level"
+CONTROL_LEVEL_CHOICE_KEY = "onboarding/control_level_choice_v1"
 #: One key of each kind a store can hold that is not brand new.
 _NOT_BRAND_NEW = ("geometry", EXISTING_CONTROL_LEVEL_KEY, CONTROL_LEVEL_CHOICE_KEY, FIRST_RUN_KEY,
                   *_EARLIER_BUILD_KEYS)
@@ -181,67 +184,42 @@ def test_a_claim_that_cannot_be_kept_is_withdrawn(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------
-# What the claim does to the panel and the guide
+# What the claim does to the window
 # ------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("value, level", [
-    (None, "advanced"), (FIRST_RUN_PENDING, "essential"), (FIRST_RUN_DONE, "essential"),
-    ("advanced", "advanced"), ("something else", "advanced")])
-def test_the_claim_stands_for_essential_only_while_it_is_pending_or_final(tmp_path, value, level):
+@pytest.mark.parametrize("value, due", [
+    (None, False), (FIRST_RUN_PENDING, True), (FIRST_RUN_DONE, False), ("something else", False)])
+def test_the_guide_is_due_only_while_the_claim_is_pending(tmp_path, value, due):
     settings = _store(tmp_path)
     if value is not None:
         settings.setValue(FIRST_RUN_KEY, value)
-    assert first_run_control_level(settings, "advanced") == level
-    assert first_run_control_level(settings, "a default") == (
-        "essential" if level == "essential" else "a default")
+    assert first_run_guide_due(settings) is due
 
 
-def test_the_panel_reads_the_claim_last_and_still_defaults_to_advanced(qtbot, suite_store):
-    def level() -> str:
+def test_no_store_hides_a_setting(qtbot, suite_store):
+    """Earlier builds kept half of the form away on a new machine. The form is the same now
+    whatever the store holds, and opens with the same folds."""
+    def shown(panel):
+        panel.show_detection_tab()
+        return {name for name, w in vars(panel).items()
+                if isinstance(w, QtWidgets.QWidget) and w.isVisibleTo(panel)}
+
+    bare = DetectionPanel()
+    qtbot.addWidget(bare)
+    expected = shown(bare)
+    assert claim_first_run(suite_store) is True
+    for key in (FIRST_RUN_KEY, EXISTING_CONTROL_LEVEL_KEY, CONTROL_LEVEL_CHOICE_KEY):
+        suite_store.setValue(key, "essential")
         panel = DetectionPanel()
         qtbot.addWidget(panel)
-        return panel.control_level()
-
-    assert level() == "advanced", "the panel's empty-store default is unchanged"
-    assert claim_first_run(suite_store) is True
-    assert suite_store.value(FIRST_RUN_KEY) == FIRST_RUN_PENDING
-    assert level() == "essential", "a pending claim starts the panel in Essential"
-    finish_first_run(suite_store)
-    assert level() == "essential", "and so does the final one"
-    suite_store.setValue(CONTROL_LEVEL_CHOICE_KEY, "advanced")
-    assert level() == "advanced", "the guide's first-use choice beats the claim"
-    suite_store.remove(CONTROL_LEVEL_CHOICE_KEY)
-    suite_store.setValue(EXISTING_CONTROL_LEVEL_KEY, "advanced")
-    assert level() == "advanced", "the selector's own saved choice beats the claim"
-    suite_store.setValue(EXISTING_CONTROL_LEVEL_KEY, "essential")
-    suite_store.setValue(CONTROL_LEVEL_CHOICE_KEY, "advanced")
-    assert level() == "essential", "and beats the first-use choice too, as it always did"
-
-
-def test_the_claim_leaves_the_guides_choice_box_and_its_route_to_advanced(qtbot, suite_store):
-    """Why the claim has a key of its own: writing either control-level key would hide the
-    "Start with Advanced" button an expert on a new machine needs."""
-    assert claim_first_run(suite_store) is True
-    guide = FirstAnalysisGuide()
-    qtbot.addWidget(guide)
-    guide.show()
-    guide.refresh_context()
-    assert not guide.first_use_choice.isHidden()
-    panel = DetectionPanel()
-    qtbot.addWidget(panel)
-    guide.controlLevelRequested.connect(lambda level: panel.set_control_level(level, persist=True))
-    assert panel.control_level() == "essential"
-    guide.advanced_choice.click()
-    assert panel.control_level() == "advanced"
-    assert suite_store.value(EXISTING_CONTROL_LEVEL_KEY) == "advanced"
+        assert shown(panel) == expected, key
 
 
 def test_a_bare_main_window_is_never_a_first_run(qtbot, suite_store):
     """The claim is main()'s, not the window's: a script, a probe or a test that builds a
-    MainWindow on an empty store gets Advanced, no guide and no claim written."""
+    MainWindow on an empty store gets no guide and no claim written."""
     from nanoscope.gui.main_window import MainWindow
     window = MainWindow()
     qtbot.addWidget(window)
-    assert window._analysis_panel.detection_panel.control_level() == "advanced"
     assert window._first_analysis_guide is None
     assert not suite_store.contains(FIRST_RUN_KEY)
     window._analysis_controller.abort()
@@ -455,8 +433,6 @@ def fake_exec(self):
     guide = window._first_analysis_guide
     print("RESULT " + json.dumps({
         "guide_open": guide is not None and guide.isVisible(),
-        "choice_box_shown": guide is not None and not guide.first_use_choice.isHidden(),
-        "level": window._analysis_panel.detection_panel.control_level(),
     }))
     window._dirty = False
     window.close()                    # the real quit path: closeEvent -> _teardown -> settings saved
@@ -491,18 +467,18 @@ def _the_store(store: Path) -> QtCore.QSettings:
     return QtCore.QSettings(str(path), QtCore.QSettings.IniFormat)
 
 
-def test_main_opens_the_guide_once_and_keeps_essential_on_a_brand_new_store(tmp_path):
+def test_main_opens_the_guide_once_on_a_brand_new_store(tmp_path):
     store = tmp_path / "store"
     store.mkdir()
     first = _launch(tmp_path, store, "new")
-    assert first == {"guide_open": True, "choice_box_shown": True, "level": "essential"}
+    assert first == {"guide_open": True}
     kept = _the_store(store)
     assert kept.value(FIRST_RUN_KEY) == FIRST_RUN_DONE, "the guide opened, so the claim is final"
     assert kept.contains("geometry"), "the quit left the layout an existing user always has"
     assert not kept.contains(EXISTING_CONTROL_LEVEL_KEY) and not kept.contains(CONTROL_LEVEL_CHOICE_KEY)
-    # The next launch of the same store: no guide, and the view does not flip to Advanced.
+    # The next launch of the same store: no guide.
     again = _launch(tmp_path, store, "again")
-    assert again == {"guide_open": False, "choice_box_shown": False, "level": "essential"}
+    assert again == {"guide_open": False}
 
 
 def test_a_first_launch_that_dies_before_its_guide_opens_gets_the_guide_next_time(tmp_path):
@@ -514,10 +490,10 @@ def test_a_first_launch_that_dies_before_its_guide_opens_gets_the_guide_next_tim
         "the launch claimed the store and left nothing but the pending claim")
     del died
     next_launch = _launch(tmp_path, store, "after the death")
-    assert next_launch == {"guide_open": True, "choice_box_shown": True, "level": "essential"}
+    assert next_launch == {"guide_open": True}
     assert _the_store(store).value(FIRST_RUN_KEY) == FIRST_RUN_DONE
     assert _launch(tmp_path, store, "once more") == {
-        "guide_open": False, "choice_box_shown": False, "level": "essential"}
+        "guide_open": False}
 
 
 @pytest.mark.parametrize("scenario", ["existing", "earlier build"])
@@ -527,5 +503,5 @@ def test_main_leaves_an_existing_users_launch_as_it_was(tmp_path, scenario):
     store = tmp_path / "store"
     store.mkdir()
     launch = _launch(tmp_path, store, scenario)
-    assert launch == {"guide_open": False, "choice_box_shown": False, "level": "advanced"}
+    assert launch == {"guide_open": False}
     assert not _the_store(store).contains(FIRST_RUN_KEY), "an existing store is never claimed"

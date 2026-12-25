@@ -127,7 +127,7 @@ def test_card_button_filter_chip_and_baseline_advanced_all_open_it(window, qtbot
     assert not ws.isVisible() and _ws(window) is ws
     window._reveal_stage(Stage.FILTER)
     assert ws.isVisible()
-    assert window._inspector_tabs.currentWidget() is window._analysis_panel
+    assert window._inspector_tabs.currentWidget() is det._preprocess_page
     ws.close()
     det.show_open_pore_baseline()
     window._analysis_panel.baseline_workspace.advancedRequested.emit()
@@ -816,7 +816,7 @@ def test_show_main_trace_and_ml_chain_lower_the_window(window, qtbot, monkeypatc
     ws.act_ml_chain.trigger()
     assert lowered == [1, 1]
     det = window._analysis_panel.detection_panel
-    assert det.mode_tabs.currentWidget() is det._ml_page
+    assert det.mode_tabs.currentWidget() is det._detection_page and det.ml_selected()
 
 
 def test_going_to_an_event_lowers_the_window_too(detected, qtbot, monkeypatch):

@@ -21,7 +21,7 @@ and exclusion gates, and stamps four provenance keys::
 
 The sentence is one of four: High-pass on (the count is not a noise estimate
 there), nothing in the event direction, at least `OPPOSITE_POLARITY_FACTOR` times
-the reference (both name the polarity setting), or the noise sentence with its
+the reference (both name the Direction setting), or the noise sentence with its
 caveat. Every number is the run's own, so the sentence does not move when the table
 is edited afterwards.
 
@@ -342,23 +342,23 @@ def test_the_advisory_wording_is_exact():
 
     none = (
         "9 opposite-direction detection(s) and none in the event direction: check "
-        "the polarity setting. If it is right, noise alone is firing CUSUM at these "
+        "the Direction setting. If it is right, noise alone is firing CUSUM at these "
         "settings."
     )
     assert opposite_direction_warning(9, 0) == none
     for lowpass in (False, True):
         assert opposite_direction_warning(9, 0, lowpass=lowpass) == none
 
-    # Three times the reference or more: the polarity setting is named first, with
+    # Three times the reference or more: the Direction setting is named first, with
     # both numbers. One under three times is still the noise sentence.
     assert OPPOSITE_POLARITY_FACTOR == 3
     assert opposite_direction_warning(85, 9) == (
         "85 opposite-direction detection(s) against 9 in the event direction: check "
-        "the polarity setting. If it is right, noise alone is firing CUSUM at these "
+        "the Direction setting. If it is right, noise alone is firing CUSUM at these "
         "settings."
     )
     assert opposite_direction_warning(30, 10).endswith(
-        "against 10 in the event direction: check the polarity setting. If it is "
+        "against 10 in the event direction: check the Direction setting. If it is "
         "right, noise alone is firing CUSUM at these settings.")
     assert opposite_direction_warning(29, 10).endswith("Raise h or k and re-run.")
 
@@ -446,9 +446,9 @@ def test_the_second_trigger_reads_the_count_before_the_guard():
     assert said(5, 40, 50)[0].startswith(noise.format(n=5, ref=50))
 
     # The count shown is the one the wording is chosen on: three times the reference
-    # names the polarity setting, and High-pass on has its own sentence.
+    # names the Direction setting, and High-pass on has its own sentence.
     assert said(1, 30, 10) == [opposite_direction_warning(30, 10)]
-    assert "check the polarity setting" in said(1, 30, 10)[0]
+    assert "check the Direction setting" in said(1, 30, 10)[0]
     assert said(0, 5, 10, hp_enabled=True) == [
         opposite_direction_warning(5, 10, highpass=True)]
 
@@ -567,7 +567,7 @@ def test_a_wrong_polarity_override_says_to_check_polarity():
     [sentence] = _opposite(_build_warnings(prov, df))
     assert sentence == (
         f"{prov['n_opposite_isolated']} opposite-direction detection(s) and none in "
-        "the event direction: check the polarity setting. If it is right, noise alone "
+        "the event direction: check the Direction setting. If it is right, noise alone "
         "is firing CUSUM at these settings."
     )
 
@@ -576,7 +576,7 @@ def test_a_wrong_polarity_override_says_to_check_polarity():
 def test_a_wrong_polarity_override_on_pink_noise_still_says_to_check_polarity(seed, pink_frac):
     """On correlated noise the wrong direction is never empty: noise fires a few rows
     there. The real events are all in the opposite direction, so "raise h or k" is
-    the wrong remedy and the polarity setting is what the sentence must name.
+    the wrong remedy and the Direction setting is what the sentence must name.
     (Measured on these two traces: 85 opposite against 9, and 79 against 4.)
     """
     rec, planted = synth_trace(
@@ -597,7 +597,7 @@ def test_a_wrong_polarity_override_on_pink_noise_still_says_to_check_polarity(se
     [sentence] = _opposite(_build_warnings(prov, df))
     assert sentence == (
         f"{n_isolated} opposite-direction detection(s) against {n_reference} in the "
-        "event direction: check the polarity setting. If it is right, noise alone is "
+        "event direction: check the Direction setting. If it is right, noise alone is "
         "firing CUSUM at these settings."
     )
     assert "Raise h or k" not in sentence and "shallow rows" not in sentence
@@ -605,7 +605,7 @@ def test_a_wrong_polarity_override_on_pink_noise_still_says_to_check_polarity(se
     # With the right polarity the same trace gives no polarity sentence.
     right_df, right = detect_events_cusum(rec.data, rec.fs, polarity=rec.polarity)
     assert len(right_df) >= 0.9 * len(planted)
-    assert not any("polarity setting" in s for s in _opposite(_build_warnings(right, right_df)))
+    assert not any("Direction setting" in s for s in _opposite(_build_warnings(right, right_df)))
 
 
 def test_dense_noise_firings_at_a_low_h_still_raise_the_advisory():

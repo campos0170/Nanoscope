@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6 import QtGui
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from .test_trace_annotate_mode import (  # noqa: F401  (rig and free_mouse are fixtures)
     EVENT, free_mouse, rig, rows)
@@ -27,9 +27,11 @@ def test_measure_tab_has_the_annotate_button_and_key_legend(rig):
     for words in ("drag across an event", "double-click", "Shift at release keeps it",
                   "C catch", "D add", "X discard", "right-click for more"):
         assert words in legend
-    # Right under the tab's title, the first control on it, with the legend under it.
-    layout = panel.layout()
-    assert (layout.indexOf(button), layout.indexOf(panel._key_legend)) == (1, 2)
+    # The first control of the tab, over the tools that measure, with the legend on the page.
+    win._analysis_panel.detection_panel.show_measure_tab()
+    QtWidgets.QApplication.processEvents()
+    top = {w: w.mapTo(win, QtCore.QPoint(0, 0)).y() for w in (button, panel._toggle, panel._key_legend)}
+    assert top[button] < top[panel._toggle] < top[panel._key_legend]
 
 
 def test_measure_event_has_ctrl_shift_m(rig):

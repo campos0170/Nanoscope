@@ -230,7 +230,7 @@ def test_the_polarity_line_does_not_survive_onto_an_undetected_recording(
     doc_a, ch_a = _install(window, _doc(tmp_path, "pore_down.dat", _fittable_trace(0)))
     _detect(window, qtbot)
     measured_a = _polarity(window)
-    assert "measured" in measured_a, f"setup: A's polarity was never measured ({measured_a!r})"
+    assert measured_a.startswith("down ("), f"setup: A's polarity was never measured ({measured_a!r})"
 
     doc_b, ch_b = _install(window, _doc(tmp_path, "pore_up.dat",
                                         _fittable_trace(1, up=True)))
@@ -256,8 +256,8 @@ def test_the_polarity_line_states_each_recordings_own_physics(window, qtbot, two
     qtbot.wait(20)
     b_line = _polarity(window)
 
-    assert "down" in a_line and "measured" in a_line, a_line
-    assert "up" in b_line and "measured" in b_line, b_line
+    assert a_line.startswith("down ("), a_line
+    assert b_line.startswith("up ("), b_line
     assert a_line != b_line, (
         "both recordings show the same measured polarity although their events go "
         f"opposite ways: {a_line!r}")
@@ -273,7 +273,7 @@ def test_the_polarity_line_does_not_outlive_the_recording_it_measured(
     not go on asserting a closed file's physics with confidence 1.00."""
     doc_a, _ch = _install(window, _doc(tmp_path, "pore_down.dat", _fittable_trace(0)))
     _detect(window, qtbot)
-    assert "measured" in _polarity(window)
+    assert _polarity(window).startswith("down (")
 
     window._session.close_document(doc_a)
     qtbot.wait(30)
@@ -303,7 +303,7 @@ def test_no_readout_survives_a_repoint_at_a_recording_with_nothing_to_show(
 
     # Everything is up on A.
     assert _fits_text(window) != ""
-    assert "measured" in _polarity(window)
+    assert _polarity(window).startswith("down (")
     assert panel._stats.summary_text("n_events") not in ("", "—")
     assert "(t₀=0)" in _t_start_header(window), (
         "setup: A's t₀ differs from 0, so its t_start_s header must carry the clock note")

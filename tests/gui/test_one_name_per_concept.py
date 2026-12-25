@@ -175,7 +175,7 @@ def test_the_nyquist_refusal_spells_the_route_with_the_labels_on_the_door(window
     assert why is not None and "Nyquist" in why, why
     tab = det.mode_tabs.tabText(det.mode_tabs.indexOf(det._preprocess_page))
     door = det.preprocess_open_button.text()
-    assert (tab, door) == ("Preprocess", "Open Preprocess workspace…")
+    assert (tab, door) == ("Signal", "Open Preprocess workspace…")
     assert f"fix the list in the Preprocess workspace ({tab} tab ▸ {door}, Notch stage) and press Detect." in why, why
     assert "Signal Conditioning" not in why
 

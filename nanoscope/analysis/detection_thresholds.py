@@ -449,15 +449,15 @@ def detection_threshold_tracks(localization: np.ndarray, fs: float,
             thr_in = float(prov.get("threshold_in_pA", k_in * stamped))
             thr_out = float(prov.get("threshold_out_pA", k_out * stamped))
             idx, knots = decimate_extrema(base, max_points)
-            rails.append(ThresholdRail(RAIL_ENTER, f"enter, k_in = {k_in:g} sigma",
+            rails.append(ThresholdRail(RAIL_ENTER, f"start threshold = {k_in:g} sigma",
                                        idx, knots + pol * thr_in))
-            rails.append(ThresholdRail(RAIL_EXIT, f"exit, k_out = {k_out:g} sigma",
+            rails.append(ThresholdRail(RAIL_EXIT, f"end threshold = {k_out:g} sigma",
                                        idx, knots + pol * thr_out))
             enter_amount, exit_amount = f"{thr_in:.3g} {units}", f"{thr_out:.3g} {units}"
             noise_label = "sigma"
         else:
-            for label, name, multiplier in ((RAIL_ENTER, "enter, k_in", k_in),
-                                             (RAIL_EXIT, "exit, k_out", k_out)):
+            for label, name, multiplier in ((RAIL_ENTER, "start threshold", k_in),
+                                             (RAIL_EXIT, "end threshold", k_out)):
                 idx, values = decimate_extrema(base + pol * multiplier * noise_track, max_points)
                 rails.append(ThresholdRail(label, f"{name} = {multiplier:g} local sigma", idx, values))
             enter_amount = f"{k_in * noise_track.min():.3g}–{k_in * noise_track.max():.3g} {units}"

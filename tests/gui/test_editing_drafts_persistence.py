@@ -348,7 +348,7 @@ def test_the_first_edit_after_a_reopen_is_a_step_of_its_own(qapp, qtbot, tmp_pat
     k_in = panel.detection_panel.k_in.value()
     panel.detection_panel.k_in.setValue(k_in + 2.0)
     w2._checkpoint_everything()
-    assert w2._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 2.0:g}", (
+    assert w2._act_undo.text() == f"Undo Change start threshold {k_in:g} → {k_in + 2.0:g}", (
         w2._act_undo.text())
     w2._act_undo.trigger()
     assert panel.form_state() == typed["a"], "Undo did not return to the form that was reopened"

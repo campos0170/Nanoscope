@@ -171,7 +171,7 @@ def test_a_draft_the_table_did_not_run_stays_reachable(window, qtbot, tmp_path):
     qtbot.wait(20)
 
     window._on_selection(doc_b, 0)
-    for expected in (f"Undo Change k_in {k_in:g} → {k_in + 1.0:g}", "Undo Schmitt detection",
+    for expected in (f"Undo Change start threshold {k_in:g} → {k_in + 1.0:g}", "Undo Schmitt detection",
                      "Undo Apply calibration"):
         assert _undo_row(window) == expected
         window._act_undo.trigger()

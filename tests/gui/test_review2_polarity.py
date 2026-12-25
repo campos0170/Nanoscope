@@ -9,7 +9,7 @@
   replaced the table with another detection (no low-pass, k_in 5, auto). The amber line offers
   exactly this Re-measure for such a table ("predates the current estimator").
 * **Details was silent on a polarity edit with the drift stage on.** The chain notice named it
-  ("baseline drift polarity auto → events down"), but the Signal chain row printed the stage's
+  ("baseline drift direction Automatic → Down"), but the Signal chain row printed the stage's
   summary, which shows no polarity, on both sides of its arrow, and the Thresholds row read
   "unchanged" (the stage names it, so it is not named twice). The same held for every drift
   knob the summary leaves out (mask σ, dilate, percentile, ...).
@@ -172,7 +172,7 @@ def test_remeasure_of_a_legacy_table_keeps_its_run(window, qtbot, tmp_path, modu
 
     # The polarity is judged as before the Re-measure.
     det.polarity_override.setCurrentIndex(AUTO)
-    assert _settle(window).headline == "⚠ Settings changed: polarity events down → auto"
+    assert _settle(window).headline == "⚠ Settings changed: direction Down → Automatic"
     det.polarity_override.setCurrentIndex(BLOCKADE)
     assert _settle(window).kind == "match"
 
@@ -279,8 +279,8 @@ def test_the_chain_row_names_what_the_stage_summary_leaves_out():
     # The polarity, which the drift stage's "block median · 0.5 s" does not show.
     row = _chain_row(run, _form(polarity=-1))
     assert (row.state, row.action) == ("changed", "revert")
-    assert (row.was, row.now) == ("baseline drift polarity auto",
-                                  "baseline drift polarity events down")
+    assert (row.was, row.now) == ("baseline drift direction Automatic",
+                                  "baseline drift direction Down")
 
     # Any knob the summary leaves out: the event-masked median's mask.
     masked = _form(detrend_method="masked_median")
@@ -290,11 +290,11 @@ def test_the_chain_row_names_what_the_stage_summary_leaves_out():
     # With a knob the summary does show: the summary, and the polarity after it.
     row = _chain_row(run, _form(detrend_window_s=1.0, polarity=-1))
     assert (row.was, row.now) == (
-        "Baseline drift block median · 0.5 s; baseline drift polarity auto",
-        "Baseline drift block median · 1 s; baseline drift polarity events down")
+        "Baseline drift block median · 0.5 s; baseline drift direction Automatic",
+        "Baseline drift block median · 1 s; baseline drift direction Down")
     assert [d.text for d in cr.summary_hidden_differences(
         _form(detrend_window_s=1.0, polarity=-1), run, fs=FS)] == [
-        "baseline drift polarity auto → events down"]
+        "baseline drift direction Automatic → Down"]
 
     # A stage whose summary shows what moved reads as it did.
     row = _chain_row(run, _form(filter_cutoff_hz=5_000.0))
@@ -314,8 +314,8 @@ def test_details_names_the_polarity_with_the_drift_stage_on(window, tmp_path):
     assert _settle(window).kind == "match"
     det.polarity_override.setCurrentIndex(BLOCKADE)
     window._on_edit_menu_about_to_show()
-    assert _settle(window).headline == "⚠ Differs from the Schmitt run: baseline drift polarity " \
-                                       "auto → events down"
+    assert _settle(window).headline == "⚠ Differs from the Schmitt run: baseline drift direction " \
+                                       "Automatic → Down"
 
     _gain(window)
     banner = ap._stale
@@ -323,7 +323,7 @@ def test_details_names_the_polarity_with_the_drift_stage_on(window, tmp_path):
     banner._details.click()
     text = banner.inputs_text()
     assert _row(text, "Signal chain:") == (
-        "• Signal chain: baseline drift polarity auto → baseline drift polarity events down — "
+        "• Signal chain: baseline drift direction Automatic → baseline drift direction Down — "
         "Revert, or re-run to apply"), text
     assert _row(text, "Thresholds:") == "• Thresholds: unchanged", "named once, by the stage"
 

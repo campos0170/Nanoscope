@@ -100,10 +100,10 @@ def test_a_kept_first_table_draft_takes_its_tables_knobs_not_the_other_detectors
     assert _det(window).k_in.value() == pytest.approx(typed)
     assert _knobs(window) == SCHMITT_KNOBS, "CUSUM's re-seed rode the kept draft onto Schmitt"
     status = _chain(window)
-    assert status.kind == "differs" and "k_in" in status.sentence, status.sentence
+    assert status.kind == "differs" and "start threshold" in status.sentence, status.sentence
     assert "dwell" not in status.sentence and "merge" not in status.sentence, status.sentence
 
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {typed:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {typed:g}"
     _undo(window)
     assert _det(window).k_in.value() == pytest.approx(k_in)
     assert _knobs(window) == SCHMITT_KNOBS, "the moved step's Undo put CUSUM's knobs back"
@@ -150,7 +150,7 @@ def test_a_draft_that_differs_from_the_batch_only_by_the_reseed_was_run(window, 
     # The batch ran that draft, so the edit produced b's table -- and since 2026-12-17 the
     # table's own appearance is a step too, so one press takes the detection and the setting
     # that led to it together (3.6). Before that a first table had no step of its own, and the
-    # press named the moved step alone ("Undo Change k_in …").
+    # press named the moved step alone ("Undo Change start threshold …").
     assert window._act_undo.text() == "Undo Schmitt detection and 1 setting change"
     _undo(window)
     assert window._session.results.get(doc_b, 0, S) is None

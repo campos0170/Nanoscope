@@ -239,7 +239,7 @@ def test_a_headline_is_never_cut_inside_a_bracket_or_quotation():
     kept = head[:-1]
     assert head.endswith(ELLIPSIS) and len(text) > 150, "premise: this one is cut"
     assert kept.count("(") <= kept.count(")"), f"cut inside the parenthesis: {head!r}"
-    quoted = ("Open the Preprocess tab and press “Estimate window settings, then confirm "
+    quoted = ("Open the Signal tab and press “Estimate window settings, then confirm "
               "the windows it proposes, one by one” before trusting a depth from this table.")
     head = advisory_headline(quoted, 80)
     assert head.endswith(ELLIPSIS) and head[:-1].count("“") <= head[:-1].count("”"), head
@@ -751,6 +751,9 @@ def _row_label(field: QtWidgets.QWidget) -> str:
         for form in (parent.layout(), *parent.findChildren(QtWidgets.QFormLayout)):
             if isinstance(form, QtWidgets.QFormLayout) and form.labelForField(field) is not None:
                 return form.labelForField(field).text()
+        for label in parent.findChildren(QtWidgets.QLabel):
+            if label.buddy() is field:
+                return label.text()
         parent = parent.parentWidget()
     raise AssertionError(f"{field!r} is in no form row")
 
@@ -759,30 +762,28 @@ def test_the_detection_form_names_its_rows_in_plain_words(qapp, qtbot):
     panel = DetectionPanel()
     qtbot.addWidget(panel)
     rows = {
-        "detector_combo": "Detector",
-        "k_in": "Start (k_in)",
-        "k_out": "End (k_out)",
+        "detector_list": "Detector",
+        "k_in": "Start threshold",
+        "k_out": "End threshold",
         "cusum_k": "Drift (k)",
         "cusum_h": "Threshold (h)",
         "min_dwell_s": "Min dwell",
         "max_dwell_s": "Max dwell",
         "merge_gap_ms": "Merge gap",
         "range_readout": "Runs over",
-        "polarity_readout": "Found in data",
-        "polarity_override": "Override",
+        "polarity_readout": "Found",
+        "polarity_override": "Direction",
     }
     for attribute, label in rows.items():
         assert _row_label(getattr(panel, attribute)) == label, attribute
         assert len(label) <= 16, "the Detection page is laid out for labels up to 'Noise thresholds'"
 
 
-def test_the_essential_summary_line_names_the_rows_as_the_form_does(qapp, qtbot):
-    """The line over the form lists the settings Essential keeps out of sight, under the words
-    their rows have: 'Max dwell', 'Merge gap', not 'max dwell' and 'merge'."""
+def test_the_line_of_folded_settings_names_the_rows_as_the_form_does(qapp, qtbot):
+    """The line under More settings lists what is folded, under the words their rows have."""
     panel = DetectionPanel()
     qtbot.addWidget(panel)
     panel.set_params({"max_dwell_s": 0.07, "merge_gap_s": 0.002})
-    panel.set_control_level("essential")
-    summary = panel.control_level_summary()
-    assert f"{_row_label(panel.max_dwell_s)} 70 ms" in summary, summary
-    assert f"{_row_label(panel.merge_gap_ms)} 2 ms" in summary, summary
+    summary = panel.detection_advanced_summary.text().lower()
+    assert f"{_row_label(panel.max_dwell_s)} 70 ms".lower() in summary, summary
+    assert f"{_row_label(panel.merge_gap_ms)} 2 ms".lower() in summary, summary

@@ -99,7 +99,7 @@ def _open(qapp, qtbot, size) -> MainWindow:
     win.resize(*size)
     win.show()
     qapp.processEvents()
-    win._inspector_tabs.setCurrentWidget(win._analysis_panel)
+    win._reveal_detection_panel()
     qapp.processEvents()
     win.resize(*size)
     qapp.processEvents()

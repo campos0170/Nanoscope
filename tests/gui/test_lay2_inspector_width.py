@@ -106,25 +106,22 @@ def _settle() -> None:
 
 
 def _every_page(win: MainWindow):
-    """Raise every Inspector tab and every Analysis sub-tab in turn, yielding its name.
+    """Raise every Inspector tab in turn, and both forms of Detect, yielding its name.
 
     Qt lays out only the current page of a stack, so a page that is never raised reports
     the unlaid-out 640x480 and no scrollbar at all — which is how a sweep can come back
     clean while a page is clipping. Every page in this module is visited.
     """
-    inner = win._analysis_panel.findChild(QtWidgets.QTabWidget)
-    for i in range(win._inspector_tabs.count()):
-        win._inspector_tabs.setCurrentIndex(i)
+    detection = win._analysis_panel.detection_panel
+    tabs = win._inspector_tabs
+    for i in range(tabs.count()):
+        tabs.setCurrentIndex(i)
         _settle()
-        name = win._inspector_tabs.tabText(i)
-        if win._inspector_tabs.currentWidget() is win._analysis_panel and inner is not None:
-            for j in range(inner.count()):
-                inner.setCurrentIndex(j)
-                _settle()
-                yield f"{name} / {inner.tabText(j)}"
-        else:
-            yield name
-    win._inspector_tabs.setCurrentWidget(win._analysis_panel)
+        yield tabs.tabText(i)
+    detection.show_ml_tab()
+    _settle()
+    yield "Detect / ML"
+    detection.pick_detector("detect.schmitt")
     _settle()
 
 

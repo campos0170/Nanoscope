@@ -57,9 +57,11 @@ _LINE = re.compile(
 def _read(panel: DetectionPanel, evidence: dict) -> dict:
     """Render the evidence through the real widget and parse the sentence back."""
     panel.set_polarity_evidence(evidence)
-    text = panel.polarity_readout.text()
+    text = panel.polarity_readout.toolTip()
     m = _LINE.match(text)
     assert m is not None, f"the readout no longer parses as one vote: {text!r}"
+    # The line itself is the short form of the same vote.
+    assert panel.polarity_readout.text() == f"{m['direction']} ({m['down']} down, {m['up']} up)"
     return {"text": text, "down": int(m["down"]), "up": int(m["up"]),
             "conf": float(m["conf"]), "direction": m["direction"],
             "physical": m["physical"], "verdict": m["verdict"]}

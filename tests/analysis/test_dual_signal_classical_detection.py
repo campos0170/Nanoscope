@@ -366,5 +366,5 @@ def test_user_polarity_override_is_honored_without_claiming_a_retry(context_fact
     assert prov["candidate_localization_attempts"] == 1
     assert prov["polarity_retry_after_highpass_mismatch"] is False
     text = next(w for w in result.warnings if "High-pass was ON" in w)
-    assert "honored the user's direction" in text
+    assert "honored your setting" in text
     assert "repeated localization" not in text

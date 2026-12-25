@@ -322,7 +322,7 @@ def test_baseline_rows_follow_the_selected_estimator(panel):
 
 def test_group_states_that_the_preprocess_tab_is_not_used(panel):
     text = panel.ml_pipeline_note.text()
-    assert "not the Preprocess tab" in text
+    assert "THIS pipeline" in text and "the Signal page's filters do not reach it" in text
     assert panel.ml_preprocess_box.title() == "Model preprocessing"
     assert panel.ml_decode_box.title() == "Model decode"
 

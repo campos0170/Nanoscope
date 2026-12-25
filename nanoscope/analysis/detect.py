@@ -427,7 +427,7 @@ def detect_polarity(
 
 
 #: How the advisory of `forced_polarity_warning` begins.
-OVERRIDE_DOUBTED = "Override is forcing events"
+OVERRIDE_DOUBTED = "The Direction setting is forcing events"
 
 
 def forced_polarity_warning(evidence: dict[str, Any], polarity: int,
@@ -494,7 +494,7 @@ def forced_polarity_warning(evidence: dict[str, Any], polarity: int,
         f"{OVERRIDE_DOUBTED} {word[forced]} (polarity={forced:+d}), but the "
         f"recording measures events {word[measured]} ({n_measured} {word[measured]} against "
         f"{n_forced} {word[forced]} coherent {unit}, confidence {confidence:.2f}); if that "
-        "is not intended, set Override to auto (measure)."
+        "is not intended, set Direction to Automatic."
     )
 
 
@@ -761,7 +761,7 @@ def _unmeasurable_noise_message(noise: float, label: str, *, supplied_baseline: 
     said = f"{label} is {noise!r}; cannot set thresholds on a trace with no measurable noise."
     if stepped:
         said += (" More than half of its samples sit on one value. If it is digitised more "
-                 "coarsely than its noise, enable Low-pass on the Preprocess tab and check the "
+                 "coarsely than its noise, enable Low-pass on the Signal tab and check the "
                  "events against the trace.")
     return said
 
@@ -778,8 +778,8 @@ DIRECTION_UNCLEAR = (
     "The direction of the events cannot be measured on this recording: more than half of its "
     "samples sit on one value, and the baseline leaves that value. If the pore is open most of "
     "the time, the recording is digitised more coarsely than its noise: enable Low-pass on the "
-    "Preprocess tab. If it is blocked most of the time, set Override, under Polarity, to events "
-    "down or events up. Check the events against the trace."
+    "Signal tab. If it is blocked most of the time, set Direction, on the Detect tab, to Down or "
+    "Up. Check the events against the trace."
 )
 
 #: The same question where a baseline is only drawn or subtracted for a view: those read the
@@ -787,7 +787,7 @@ DIRECTION_UNCLEAR = (
 DRAWN_DIRECTION_UNCLEAR = (
     "The direction of the events cannot be measured on the trace before preprocessing, which this "
     "baseline is calculated from: more than half of its samples sit on one value, and the baseline "
-    "leaves that value. Set Override, under Polarity, to events down or events up."
+    "leaves that value. Set Direction, on the Detect tab, to Down or Up."
 )
 
 
@@ -805,8 +805,8 @@ class DirectionUnclearError(ValueError):
 #: Override alone found 0 to 31 % of the events (means of four recordings each); with the open-pore
 #: current given it was 80 to 100 %.
 _BLOCKED_MOST_OF_THE_TIME = (
-    " If the pore is blocked most of the time, also choose Known open-pore current under Event "
-    "reference and enter that current in pA: without it most events are missed.")
+    " If the pore is blocked most of the time, also choose Known open-pore current under Edit "
+    "baseline… on the Signal tab and enter that current in pA: without it most events are missed.")
 
 
 def direction_doubt(known: MeasuredDirection) -> tuple[str, str] | None:
@@ -815,21 +815,22 @@ def direction_doubt(known: MeasuredDirection) -> tuple[str, str] | None:
     if not known.question:
         return None
     way, other = ("up", "down") if known > 0 else ("down", "up")
+    way_set, other_set = way.capitalize(), other.capitalize()
     share = f"for {100.0 * known.share:.0f} % of the time"
-    set_to = "Set Override, under Polarity, to events"
+    set_to = "Set Direction, on the Detect tab, to"
     return {
         "blocked_or_raised": (
             f"{share} the current is further from zero than the level it is on most of the time",
-            f"{set_to} {other} if the events are blockades, or to events {way} if they raise the "
+            f"{set_to} {other_set} if the events are blockades, or to {way_set} if they raise the "
             "current."),
         "two_levels": (
             f"{share} the current is {'above' if known > 0 else 'below'} the level it is on most "
             "of the time, and it has no zero to tell the open pore by",
-            f"{set_to} down if the upper level is the open pore, or to events up if the lower one "
+            f"{set_to} Down if the upper level is the open pore, or to Up if the lower one "
             "is."),
         "brief_against_long": (
             f"long excursions run {way} and the brief ones within them run {other}",
-            f"{set_to} {way} if the long ones are the events, or to events {other} if the brief "
+            f"{set_to} {way_set} if the long ones are the events, or to {other_set} if the brief "
             "ones are."),
     }[known.question]
 
@@ -1335,8 +1336,8 @@ def detect_events(
             f"down vs {evidence['n_up_samples']} up samples, confidence "
             f"{evidence['confidence']:.2f}). Many brief counter-runs flanking "
             "larger excursions are the signature of a smoothing filter's edge "
-            "lobes (e.g. Savitzky-Golay); if the direction is wrong, set the "
-            "polarity override or disable the filter."
+            "lobes (e.g. Savitzky-Golay); if the direction is wrong, set "
+            "Direction on the Detect tab or disable the filter."
         )
     elif (
         polarity_source == "measured"
@@ -1348,7 +1349,7 @@ def detect_events(
             f"({evidence['confidence']:.2f}: {evidence['n_down_runs']} down / "
             f"{evidence['n_up_runs']} up coherent runs, with no decisive sample-mass "
             f"majority either); proceeding with polarity={polarity:+d}. If the "
-            "event count looks wrong, set the polarity override -- and if a "
+            "event count looks wrong, set Direction on the Detect tab -- and if a "
             "smoothing filter is enabled, its edge lobes may be the cause."
         )
 

@@ -430,7 +430,7 @@ _SIGNAL_CHOICES = (("Raw (calibrated)", BASIS_RAW),
                    ("Processed (Preprocess chain)", BASIS_PROCESSED))
 _SIGNAL_TIP = (
     "Raw: the calibrated trace.\n"
-    "Processed: the trace after the Detect tab's Preprocess chain as it is set now, "
+    "Processed: the trace after the Signal tab's filters as they are set now, "
     "applied to every compared recording. Normalize is left out.")
 #: What a chain with no stage on is called (the processed trace is then the raw one).
 _NO_STAGE = "no stage enabled"
@@ -3511,7 +3511,7 @@ class PSDWindow(QtWidgets.QMainWindow):
             named = [line for c in self._curves for line in c.channel_issues]
             if named:
                 return head + "\n\n" + "\n\n".join(named)
-            return head + ("\n\nThe File info panel's Issues box names the channel and "
+            return head + ("\n\nThe Issues box on the Recording tab names the channel and "
                            "counts the bad samples.")
         # A CONSTANT window is the other way to reach an empty plot, and it is the one that
         # used to be reported as an axis problem. Every PSD bin of a signal with no variance
@@ -3760,7 +3760,7 @@ class PSDWindow(QtWidgets.QMainWindow):
             # Which signal these numbers describe, before any of them: one chain, the
             # Detection panel's, for the primary and every compared recording.
             text = (f"Signal: processed — {self._result_chain}\n"
-                    f"The Detect tab's Preprocess chain, applied to every curve.\n\n"
+                    f"The Signal tab's filters, applied to every curve.\n\n"
                     + text)
         notes = list(getattr(self, "_compute_notes", [])) + self._comparison_cautions()
         if notes:
@@ -3841,7 +3841,7 @@ class PSDWindow(QtWidgets.QMainWindow):
             # The calibration's own damage is named here, because the File info panel's
             # Issues box is filled from the raw arrays and would say "(none)".
             lines += ["", *curve.channel_issues] if curve.channel_issues else [
-                "See the recording's issues in the File info panel."]
+                "See the recording's issues on the Recording tab."]
         elif curve.constant:
             # A literal, correct zero — and the most convincing-looking QC result there is.
             # `band_rms` cannot distinguish "no noise in this band" from "this channel is

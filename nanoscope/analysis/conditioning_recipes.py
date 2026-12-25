@@ -212,7 +212,7 @@ _LINEAR_STAGES = frozenset({"notch", "highpass", "rmean", "savgol", "lowpass"})
 #: Where this chain applies, said on the card, in the window and on the stage list.
 SCOPE_SENTENCE = (
     "Used by Schmitt/CUSUM detection, Export processed trace and the Noise page's "
-    "Processed signal — not by the ML detector (ML tab ▸ Model preprocessing).")
+    "Processed signal — not by the ML detector, which has its own (Detect tab ▸ Machine-learning model).")
 
 #: The protocol combo's no-protocol entry.
 MANUAL_PROTOCOL = "— manual —"
@@ -458,12 +458,11 @@ def _lines_text(lines: Sequence[float]) -> str:
 
 
 def _polarity_text(v: Any) -> str:
-    """The polarity in the words of the Detection form's Override rows ("auto (measure)",
-    "events down (−1)", "events up (+1)"): the DIRECTION on the trace as drawn, never
-    "blockade" or "enhancement", which depend on the sign of the open-pore current (on a
+    """The polarity in the words of the Detect tab's Direction list (Automatic, Down,
+    Up): the DIRECTION on the trace as drawn, never "blockade" or "enhancement", which depend on the sign of the open-pore current (on a
     negative baseline an ordinary blockade goes up). Display only: what is compared and
     stored is the number."""
-    return {None: "auto", -1: "events down", 1: "events up"}.get(v, str(v))
+    return {None: "Automatic", -1: "Down", 1: "Up"}.get(v, str(v))
 
 
 _DETREND_KNOB_TEXT: dict[str, tuple[str, Any]] = {
@@ -494,7 +493,7 @@ def _on_off(v: Any) -> str:
 
 #: Each detection threshold's words in a difference; CUSUM's settings say whose they are.
 _THRESHOLD_TEXT: dict[str, tuple[str, Any]] = {
-    "k_in": ("k_in", _g), "k_out": ("k_out", _g),
+    "k_in": ("start threshold", _g), "k_out": ("end threshold", _g),
     "noise_policy": ("noise thresholds", str), "noise_window_s": ("noise window", _seconds),
     "cusum_k": ("CUSUM k", _g), "cusum_h": ("CUSUM h", _g),
     "cusum_edges": ("CUSUM edges", _edges_text), "cusum_rejoin": ("CUSUM rejoin", _on_off),
@@ -587,7 +586,7 @@ def _field_diffs(key: str, run: Mapping[str, Any], form: Mapping[str, Any],
                 if knob in run and not _same(run.get(knob), form.get(knob), rel):
                     add(f"{name} {label} {fmt(run[knob])} → {fmt(form.get(knob))}", knob)
         if run.get("polarity") != form.get("polarity"):
-            add(f"{name} polarity {_polarity_text(run.get('polarity'))} → "
+            add(f"{name} direction {_polarity_text(run.get('polarity'))} → "
                 f"{_polarity_text(form.get('polarity'))}", "polarity")
     return out
 
@@ -680,7 +679,7 @@ def _threshold(params: Mapping[str, Any], key: str) -> Any:
 def threshold_differences(form: Mapping[str, Any] | None, run: Mapping[str, Any] | None,
                           module_id: str | None, *, rel: float = 1e-9) -> tuple[ChainDiff, ...]:
     """Every threshold of ``module_id``'s detector that ``form`` changed since ``run``, as
-    ``"thresholds"`` diffs worded run → form (``'k_in 5 → 6'``, ``'merge gap off → 1 ms'``).
+    ``"thresholds"`` diffs worded run → form (``'start threshold 5 → 6'``, ``'merge gap off → 1 ms'``).
 
     Only a :data:`THRESHOLD_KEYS_BY_MODULE` detector has thresholds here, and a key is
     judged only where both sides hold a setting: a threshold the run never recorded is not
@@ -720,7 +719,7 @@ def _drift_runs(params: Mapping[str, Any]) -> bool:
 def polarity_differences(form: Mapping[str, Any] | None,
                          run: Mapping[str, Any] | None) -> tuple[ChainDiff, ...]:
     """The polarity, judged on its own: ``()``, or one ``"thresholds"`` diff worded run →
-    form (``'polarity auto → events down'``), so the verdict reads "Settings changed".
+    form (``'direction Automatic → Down'``), so the verdict reads "Settings changed".
 
     ``detect_events`` reads the polarity whatever the chain holds, so one edited with the
     baseline-drift stage off left the table looking current (the owner's decision, design
@@ -734,7 +733,7 @@ def polarity_differences(form: Mapping[str, Any] | None,
     ran, now = _polarity_setting(run), _polarity_setting(form)
     if ran is _MISSING or now is _MISSING or ran == now:
         return ()
-    return (ChainDiff("thresholds", f"polarity {_polarity_text(ran)} → {_polarity_text(now)}",
+    return (ChainDiff("thresholds", f"direction {_polarity_text(ran)} → {_polarity_text(now)}",
                       "polarity"),)
 
 
@@ -983,7 +982,7 @@ def judge_chain(form_params: Mapping[str, Any] | None,
     if module_id == "detect.keras":
         return ChainStatus("not_classical", (
             "The event table on screen came from the ML detector, which runs its own "
-            "model chain (ML tab) — this chain did not produce it."), detector_label=label)
+            "model chain — this chain did not produce it."), detector_label=label)
     if module_id == "detect.reconciled":
         return ChainStatus("not_classical", (
             "The event table on screen is a reconciled table; compare the chain with its "
@@ -1411,7 +1410,7 @@ def python_script(params: Mapping[str, Any], *, path: str | None, channel_index:
         f"GAIN = {float(cal_gain)!r}  # Calibration panel: calibrated = raw * gain + offset",
         f"OFFSET = {float(cal_offset)!r}",
         f"FS = {None if fs is None else float(fs)!r}  "
-        + ("# Hz, declared in File info" if fs_declared else "# Hz"),
+        + ("# Hz, declared on the Recording tab" if fs_declared else "# Hz"),
     ]
     if fs_declared and file_fs is not None:
         lines.append(f"FILE_FS = {float(file_fs)!r}  # Hz, what the file itself reads as")

@@ -181,7 +181,7 @@ def test_the_seven_hundred_millivolt_one_click_answer_is_the_ranked_window(qapp,
     w.resize(1600, 900)
     w.show()
     w._inspector.show()
-    w._inspector_tabs.setCurrentWidget(w._analysis_panel)
+    w._reveal_detection_panel()
     _drain(qapp, qtbot, 50)
 
     with qtbot.waitSignal(w._session.documentOpened, timeout=300_000):

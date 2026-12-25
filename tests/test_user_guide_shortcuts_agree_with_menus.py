@@ -67,7 +67,7 @@ _ROW_FOR = {
     "View > Go to time…": r"Go to time…",
     "View > Drag adds an event": r"Add events on or off \(View ▸ Drag adds an event\)",
     "Panels > Results": r"Show / hide the Results panel",
-    "Detect > Run detection": r"Run detection$",
+    "Detect > Run detection": r"Run detection with the detector chosen",
     "Events > Event inspector…": r"Open the Event inspector$",
     "Detect > Measure event": r"Detect ▸ Measure event on or off",
     "Detect > Add event from cursors": r"Add the current cursor region as a hand-made event",

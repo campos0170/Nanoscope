@@ -196,7 +196,7 @@ def test_a_threshold_edit_is_one_named_step(window, tmp_path):
     before, k_in = _form(window), det.k_in.value()
     det.k_in.setValue(k_in + 1.0)
     _commit(window)
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {k_in + 1.0:g}"
     after = _form(window)
 
     _undo(window)
@@ -383,7 +383,7 @@ def test_a_settings_step_separated_from_the_run_by_curation_stays_its_own(
     assert window._act_undo.text() == "Undo Curate event", (
         "the setting behind the curation went with the run")
     _undo(window)
-    step = f"Change k_in {k_in:g} → {k_in + 1.0:g}"
+    step = f"Change start threshold {k_in:g} → {k_in + 1.0:g}"
     assert window._act_undo.text() == f"Undo {step}"
     _undo(window)
     assert det.k_in.value() == pytest.approx(k_in)
@@ -515,7 +515,7 @@ def test_a_table_born_off_screen_takes_over_the_steps_made_before_it(window, tmp
         "the steps made before the table were left filed under no table")
     assert history.undo_depth(("form", doc_b, 0, S)) == 1
     window._on_selection(doc_b, 0)
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 2.0:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {k_in + 2.0:g}"
 
     # ...they did NOT produce that table: the edit stays on its form as its draft (the owner's
     # answer to 13.4 Q6), so the next run is the one they lead to, and takes them with it.
@@ -631,7 +631,7 @@ def test_a_table_born_on_screen_by_a_batch_hands_over_without_a_draft_left_behin
     _land(window, doc_id, S, min_dwell_s=1e-4)
     assert window._settings_history.undo_depth(("form", doc_id, 0, S)) == 1
     assert (doc_id, 0, None) not in window._analysis_panel.form_drafts()
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 2.0:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {k_in + 2.0:g}"
 
 
 # ================================================================================================
@@ -645,7 +645,7 @@ def test_the_edit_menu_names_the_step_of_the_table_on_screen(window, tmp_path):
     k_in = det.k_in.value()
     det.k_in.setValue(k_in + 1.0)
     _commit(window)
-    a_step = f"Undo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    a_step = f"Undo Change start threshold {k_in:g} → {k_in + 1.0:g}"
     assert window._act_undo.text() == a_step
 
     doc_b = _install(window, tmp_path, "b.dat")
@@ -686,7 +686,7 @@ def test_another_tables_form_steps_are_named_where_they_are(window, tmp_path):
     det = _det(window)
     det.k_in.setValue(det.k_in.value() + 1.0)
     _commit(window)
-    assert window._act_undo.text().startswith("Undo Change k_in")
+    assert window._act_undo.text().startswith("Undo Change start threshold")
 
     _land(window, doc_id, "detect.study", min_dwell_s=2e-3)
     _show_table(window, "detect.study")
@@ -695,7 +695,7 @@ def test_another_tables_form_steps_are_named_where_they_are(window, tmp_path):
 
     # ...and they are reached by switching back to the table they belong to.
     _show_table(window, S)
-    assert window._act_undo.text().startswith("Undo Change k_in")
+    assert window._act_undo.text().startswith("Undo Change start threshold")
 
 
 # ================================================================================================
@@ -727,7 +727,7 @@ def test_one_change_is_named_in_the_chain_notices_words(window):
     assert mw._form_step_label(notch_on, notch_off, fs=FS) == "Turn off notch"
     k_in = float(det["k_in"])
     assert mw._form_step_label(state, _with(state, "detection", k_in=k_in + 1.0),
-                               module_id=S) == f"Change k_in {k_in:g} → {k_in + 1.0:g}"
+                               module_id=S) == f"Change start threshold {k_in:g} → {k_in + 1.0:g}"
     cusum_h = float(det["cusum_h"])
     assert mw._form_step_label(state, _with(state, "detection", cusum_h=cusum_h + 1.0),
                                module_id=S) == (

@@ -160,7 +160,7 @@ def test_an_undeclared_millisecond_column_is_asked_about_not_loaded_in_silence(t
         assert "100 Hz" in said and "not declared" in said, f"{label}: {meta.issues!r}"
         assert "milliseconds" in said and "100,000 Hz" in said, "it says what ms would mean"
         assert "kept as read" in said, "it says that nothing was converted"
-        assert "time_ms" in said and "File info" in said, "it names both remedies"
+        assert "time_ms" in said and "Recording ▸ Sample rate / time unit" in said, "it names both remedies"
         assert "will not guess" not in said, "this is not the refusal sentence"
     assert probe_path(p).meta.issues == open_document(p).meta.issues, "one sentence, both doors"
 

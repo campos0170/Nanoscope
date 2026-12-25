@@ -62,7 +62,7 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -83,7 +83,6 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
-    QRadioButton,
     QSizePolicy,
     QSpinBox,
     QStackedWidget,
@@ -134,6 +133,7 @@ from ..analysis.conditioning_recipes import (
     merge_imported_protocols,
     recipe_key_differences,
     recipes_equal,
+    stage_rows,
     validate_recipe,
 )
 from ..analysis.modules import CUSUM_EDGE_DEFAULTS, CUSUM_EDGES_LABELS, DETECTOR_PRIVATE_KEYS
@@ -282,7 +282,7 @@ def study_direction_text(stamp: Mapping[str, Any] | None) -> str:
     direction = (stamp or {}).get("direction")
     if direction not in (-1, 1):
         return ""
-    said = ("set by Override" if stamp.get("direction_from") == "override"
+    said = ("set by Direction" if stamp.get("direction_from") == "override"
             else "as Detect measures it on this recording")
     return f"Direction: events {'down' if direction < 0 else 'up'}, {said}."
 
@@ -535,13 +535,14 @@ class SignalChainEditorParts(NamedTuple):
 class DetectionPanel(QWidget):
     """Filter, threshold, dwell and polarity controls for event detection.
 
-    Its body is a four-tab ``mode_tabs``: **Preprocess | Detection | ML detector | Manual
-    measurement**. The first three are this panel's own controls. The fourth is an empty
-    page it merely HOSTS — the owning
-    :class:`~nanoscope.gui.analysis_panel.AnalysisPanel` installs the cursor-measurement
-    tool into it via :meth:`set_measure_widget`, because that tool needs the Session and
-    the shared TraceView and this module imports no sibling gui panel. All four are ways of
-    producing or measuring the events that land in the one shared event table below.
+    Its body is ``mode_tabs``, the Inspector's one row of tabs: **Recording | Signal | Detect |
+    Manual**. Signal and Detect are this panel's own controls; Detect holds two forms, the
+    threshold detectors' and the ML model's, and ``detector_list`` picks the one shown.
+    Recording and Manual are pages it merely HOSTS: the main window installs the calibration
+    and the file facts (:meth:`install_recording_page`), and the owning
+    :class:`~nanoscope.gui.analysis_panel.AnalysisPanel` the cursor-measurement tool
+    (:meth:`set_measure_widget`), because those need the Session and the shared TraceView and
+    this module imports no sibling gui panel.
 
     Emits:
         detectRequested(dict): run detection with these detect_events kwargs.
@@ -578,8 +579,13 @@ class DetectionPanel(QWidget):
     paramsChanged = Signal(dict)
     previewFilterToggled = Signal(bool)
     mlDetectRequested = Signal(dict)
-    controlLevelChanged = Signal(str)  # presentation only; never paramsChanged
-    _CONTROL_LEVEL_SETTINGS_KEY = "inspector/detection_control_level"
+    #: The user picked an entry of the detector list (a module id of ``_DETECTORS``, or
+    #: ``ML_CHOICE``). Said on a pick only, never when the app moves the list.
+    detectorPicked = Signal(str)
+    #: "Show on trace" on the Signal page: the owner draws the open-pore baseline.
+    baselineOverlayRequested = Signal(bool)
+    #: What a project keeps as the page in front became another word (:meth:`page_word`).
+    pageWordChanged = Signal(str)
     mlModelChanged = Signal(str)
     notchLinesRefused = Signal(str)
     #: "Open Preprocess workspace…" on the card (and, while hosted, the baseline
@@ -642,13 +648,18 @@ class DetectionPanel(QWidget):
     #: guessing from a boolean -- a third detector is one row here plus one page on
     #: ``detector_stack``.
     #:
-    #: The Keras ML detector is deliberately absent: it does not run on this tab's
-    #: preprocessed trace (it has its own `ml_preprocess` chain, its own model and its
-    #: own analysed-range selector), so it keeps its own tab.
+    #: The Keras ML detector is absent here because it does not run on this chain (it has
+    #: its own `ml_preprocess` chain, its own model and its own range). The list the user
+    #: sees, ``detector_list``, offers it as :attr:`ML_CHOICE` and shows its own form.
     _DETECTORS: tuple[tuple[str, str], ...] = (
         ("Schmitt trigger (hysteresis)", "detect.schmitt"),
         ("Sequential CUSUM", "detect.cusum"),
     )
+
+    #: What the detector list holds for the ML model. Not a module id: :meth:`detector_choice`
+    #: keeps naming the threshold detector whose form is underneath.
+    ML_CHOICE = "ml"
+    _ML_LABEL = "Machine-learning model"
 
     #: The DEFAULTS each detector wants for the two knobs they SHARE but disagree
     #: about. Seeded into the widgets when the user switches detector and the widget
@@ -669,7 +680,7 @@ class DetectionPanel(QWidget):
     #: What each validation study does, and for which detector. Null control runs the
     #: detector the combo names; the sweep (it sweeps ``k_in``) and the recovery map are
     #: Schmitt-only, and both buttons are disabled with CUSUM selected.
-    _SWEEP_TIP = ("Counts events across a range of the Schmitt enter threshold k_in. "
+    _SWEEP_TIP = ("Counts events across a range of the Schmitt start threshold (k_in). "
                   "Schmitt only.")
     _NULL_TIP = ("Counts what the selected detector finds on this recording's own noise "
                  "with the events removed.")
@@ -680,9 +691,8 @@ class DetectionPanel(QWidget):
     _SUGGEST_TIP = ("Suggests the most sensitive thresholds that keep false events under a "
                     "rate you choose, measured on this recording's own noise. Nothing in the "
                     "form changes until you press Use these values.")
-    #: The line added under the detector combo with CUSUM selected: the visible reason
-    #: two of the three study buttons are grey. Shown at the Advanced control level
-    #: only, where those buttons are on screen (`_refresh_detector_note`).
+    #: The line under the study buttons with CUSUM selected: the visible reason two of
+    #: them are grey (`_refresh_detector_note`).
     _CUSUM_STUDY_NOTE = ("Sweep threshold and Recovery map work with Schmitt only. "
                          "Null control runs CUSUM.")
 
@@ -826,8 +836,8 @@ class DetectionPanel(QWidget):
         root = QVBoxLayout(self)
 
         # -- gate banner (requires_time_base / wrong channel kind) --------
-        # A panel-wide banner (the Schmitt run gate), kept ABOVE the tabs so its
-        # reason is visible no matter which tab is raised.
+        # The threshold detectors' run gate, in words. It ends up at the foot of the Detect
+        # page (`_organize_detect_page`).
         # THE ROW IS RESERVED, NOT CONJURED. This banner used to be a bare word-wrapping
         # QLabel that was added to and removed from the layout by show/hide, and the whole
         # panel below it moved 21 px every time the gate answered differently — measured:
@@ -862,26 +872,17 @@ class DetectionPanel(QWidget):
         self._gate_host.setFixedHeight(self._gate_label.minimumHeight())
         root.addWidget(self._gate_host)
 
-        # -- four-tab control: Preprocess / Detection / ML detector / Manual measurement --
-        # Preprocessing (the signal-filter chain) is SEPARATE from detection, and each
-        # detector gets its own tab. The three groups below are the SAME widgets as
-        # before — just reparented into tab pages instead of stacked in one scroller.
-        # A QTabWidget keeps every page alive, so params()/ml_params() read every
-        # control regardless of the active tab, and a hidden stage stays enabled. This
-        # is LAYOUT ONLY: the widgets, params(), ml_params(), setters, gating and every
-        # emitted signal are byte-for-byte as before. Preprocess is index 0 (the default
-        # active tab) so its filter widgets are the ones shown when the panel opens.
+        # -- the Inspector's one row of tabs: (Recording) / Signal / Detect / Manual ------
+        # In the order the work is done. MainWindow puts the Recording page first
+        # (:meth:`install_recording_page`); a bare ``DetectionPanel()`` has the other three.
+        # The ML detector is no tab: it is an entry of the Detect page's detector list, and
+        # ``_ml_page`` is the form that entry shows. A QTabWidget keeps every page alive, so
+        # params()/ml_params() read every control whichever page is in front, and a hidden
+        # filter stage stays enabled.
         #
-        # The FOURTH page is a deliberately EMPTY container. Manual measurement is the
-        # fourth way a user produces events (cursors instead of a threshold or a model),
-        # so the owner asked for it to sit beside the other three as a peer rather than
-        # at the bottom of a long scroll. This panel does not own that tool and must not:
-        # the measurement widget needs the Session and the shared TraceView, and panels.py
-        # imports no sibling gui module (MainWindow / the owning AnalysisPanel is the only
-        # wirer). So the page is created and titled here — the tab exists and is
-        # reorder-proof whether or not anything is installed in it — and the owner drops
-        # its widget in through :meth:`set_measure_widget`. A bare ``DetectionPanel()``
-        # therefore still has four tabs, the last one simply blank.
+        # The Manual page is a deliberately EMPTY container: the measurement tool needs the
+        # Session and the shared TraceView, and panels.py imports no sibling gui module, so
+        # the owner installs it through :meth:`set_measure_widget`.
         self.mode_tabs = QTabWidget()
         self._preprocess_page = QWidget()
         self._detection_page = QWidget()
@@ -894,7 +895,7 @@ class DetectionPanel(QWidget):
         ml_layout = QVBoxLayout(self._ml_page)
         ml_layout.setContentsMargins(0, 0, 0, 0)
         self._measure_layout = QVBoxLayout(self._measure_page)
-        self._measure_layout.setContentsMargins(0, 0, 0, 0)
+        self._measure_layout.setContentsMargins(4, 4, 4, 4)
         # Preprocess contains two sizeable, independent jobs. Keep only the selected
         # one open so the signal-chain controls and their preview are reachable without
         # first scrolling through the open-pore characterisation form.
@@ -926,10 +927,9 @@ class DetectionPanel(QWidget):
         self.preprocess_section_selector.setCurrentIndex(0)
         self.preprocess_sections.setCurrentIndex(0)
         preprocess_layout.addWidget(self.preprocess_sections)
-        self.mode_tabs.addTab(self._preprocess_page, "Preprocess")
-        self.mode_tabs.addTab(self._detection_page, "Detection")
-        self.mode_tabs.addTab(self._ml_page, "ML detector")
-        self.mode_tabs.addTab(self._measure_page, "Manual measurement")
+        self.mode_tabs.addTab(self._preprocess_page, "Signal")
+        self.mode_tabs.addTab(self._detection_page, "Detect")
+        self.mode_tabs.addTab(self._measure_page, "Manual")
         root.addWidget(self.mode_tabs)
 
         # -- Signal filters (dropdown + stacked pages) --------------------
@@ -1851,7 +1851,7 @@ class DetectionPanel(QWidget):
         self.filter_stack.setCurrentIndex(0)
 
         # -- Detection thresholds ----------------------------------------
-        det_box = QGroupBox("Detection")
+        det_box = QWidget()
         det_form = QFormLayout(det_box)
 
         # -- WHICH detector, and why it is a combo rather than a fourth tab ----
@@ -1870,8 +1870,8 @@ class DetectionPanel(QWidget):
             self.detector_combo.addItem(_label, _mid)
         self.detector_combo.setToolTip(
             "Schmitt: a two-threshold hysteresis trigger — an event starts when the "
-            "deviation crosses k_in noise sigmas and ends when it falls back through "
-            "k_out. Fast, and the app's long-standing default.\n\n"
+            "deviation crosses the start threshold and ends when it falls back through "
+            "the end threshold. Fast, and the app's long-standing default.\n\n"
             "CUSUM: a one-sided sequential test — it accumulates evidence sample by "
             "sample and fires when the running sum crosses h, then closes the event "
             "with a second CUSUM referenced to the level it just measured. It finds "
@@ -1980,11 +1980,25 @@ class DetectionPanel(QWidget):
             "around transitions and can hide nearby weak events.")
         self.noise_policy.currentIndexChanged.connect(
             lambda: self.noise_window_s.setEnabled(self.noise_policy.currentData() != "global"))
-        schmitt_form.addRow("Noise thresholds", self.noise_policy)
-        schmitt_form.addRow("Noise window", self.noise_window_s)
-        schmitt_form.addRow("Start (k_in)", self.k_in)
-        schmitt_form.addRow("End (k_out)", self.k_out)
+        for _spin, _tip in (
+            (self.k_in, "An event starts where the current moves this many times the noise "
+                        "away from the open pore (k_in)."),
+            (self.k_out, "It ends where the current comes back within this many times the "
+                         "noise (k_out). Always below the start threshold."),
+        ):
+            _spin.setSuffix(" × noise")
+            _spin.setToolTip(_tip)
+        schmitt_form.addRow("Start threshold", self.k_in)
+        schmitt_form.addRow("End threshold", self.k_out)
         self.detector_stack.addWidget(schmitt_page)
+        #: The rows of each detector that sit folded under More settings.
+        self.detector_more_stack = _CurrentPageStackedWidget()
+        schmitt_more = QWidget()
+        schmitt_more_form = QFormLayout(schmitt_more)
+        schmitt_more_form.setContentsMargins(0, 0, 0, 0)
+        schmitt_more_form.addRow("Noise estimate", self.noise_policy)
+        schmitt_more_form.addRow("Noise window", self.noise_window_s)
+        self.detector_more_stack.addWidget(schmitt_more)
 
         # -- CUSUM page ----------------------------------------------------
         # BOTH NUMBERS ARE DIMENSIONLESS, and the labels say so rather than leaving a
@@ -2074,19 +2088,36 @@ class DetectionPanel(QWidget):
             "transferred unchanged to −500/−700 mV. There are NO per-project values "
             "for the host-guest, Zn2 or Cu2 recordings — those pipelines never ran "
             "this detector — so treat 0.75 / 28 as a starting point there, not a "
-            "contract. The merge gap and minimum dwell below default to this "
-            "detector's own 0.50 ms / 1.00 ms rather than the Schmitt values.")
+            "contract. This detector's own merge gap and minimum dwell are "
+            "0.50 ms / 1.00 ms, not the Schmitt values.")
         _cusum_note.setWordWrap(True)
         _cusum_note.setStyleSheet("color:#8b9199;")
         cusum_form.addRow("Drift (k)", self.cusum_k)
         cusum_form.addRow("Threshold (h)", self.cusum_h)
-        cusum_form.addRow("Edges", self.cusum_edges)
-        cusum_form.addRow("Stepped events", self.cusum_rejoin)
-        cusum_form.addRow(_cusum_note)
         self.detector_stack.addWidget(cusum_page)
+        cusum_more = QWidget()
+        cusum_more_form = QFormLayout(cusum_more)
+        cusum_more_form.setContentsMargins(0, 0, 0, 0)
+        cusum_more_form.addRow("Edges", self.cusum_edges)
+        cusum_more_form.addRow("Stepped events", self.cusum_rejoin)
+        cusum_more_form.addRow(_cusum_note)
+        self.detector_more_stack.addWidget(cusum_more)
 
-        det_form.addRow("Detector", self.detector_combo)
-        det_form.addRow(self.detector_note)
+        # THE LIST THE USER SEES. ``detector_combo`` above stays the one record of the
+        # THRESHOLD detector (params(), the drafts and Undo all read it) and is not shown;
+        # this list drives it, and adds the ML model, which has a form of its own.
+        self.detector_list = QComboBox()
+        for _label, _mid in self._DETECTORS:
+            self.detector_list.addItem(_label, _mid)
+        self.detector_list.addItem(self._ML_LABEL, self.ML_CHOICE)
+        self.detector_list.setAccessibleName("Detector")
+        self.detector_list.setToolTip(
+            self.detector_combo.toolTip() + "\n\n"
+            "Machine-learning model: a .keras model you load. It prepares the trace its own "
+            "way, so the Signal page's filters do not reach it.")
+        self.detector_combo.setParent(det_box)
+        self.detector_combo.hide()
+
         det_form.addRow(self.detector_stack)
         det_form.addRow("Min dwell", self.min_dwell_s)
         det_form.addRow("Max dwell", self.max_dwell_s)
@@ -2113,19 +2144,15 @@ class DetectionPanel(QWidget):
             "The Schmitt detector always runs over the WHOLE recording, and the "
             "detection's provenance records that.\n\n"
             "It is fast enough that there is nothing to save by running it over less "
-            "(the ML tab offers a range because inference is ~0.24x realtime).\n\n"
+            "(the ML model offers a range because inference is ~0.24x realtime).\n\n"
             "To detect over a zoomed region, cut it out first: turn on the Measure "
             "tool, drag over the region, then Segment in the Recordings panel. The segment "
             "is its own recording with its own baseline probe and its own "
             "baseline_fingerprint — which is what makes its depths meaningful. "
             "Detecting a sub-range under the parent's baseline windows would measure "
             "it against a different open pore than the one it reports.")
-        det_form.addRow("Runs over", self.range_readout)
-        detection_layout.addWidget(det_box)
 
-        # -- Polarity -----------------------------------------------------
-        pol_box = QGroupBox("Polarity")
-        pol_form = QFormLayout(pol_box)
+        # -- Direction ----------------------------------------------------
         self.polarity_readout = QLabel("not yet measured")
         self.polarity_readout.setWordWrap(True)
         self.polarity_override = QComboBox()
@@ -2136,33 +2163,25 @@ class DetectionPanel(QWidget):
         # (events down found 1 event of 73 on such a recording). The stored value is the
         # number -- None / -1 / +1, `polarity_choice` and `set_polarity` go by index -- and
         # never this text.
-        self.polarity_override.addItems(
-            ["auto (measure)", "events down (−1)", "events up (+1)"]
-        )
+        self.polarity_override.addItems(["Automatic", "Down", "Up"])
         self.polarity_override.setToolTip(
             "Which way the events go, as drawn on the trace: down means the current falls "
             "during an event, up means it rises.\n\n"
             "Whether that is a blockade or an enhancement depends on the sign of the "
             "open-pore current: on a negative baseline an ordinary blockade goes UP.\n\n"
-            "auto (measure) reads the direction from the data; the Found in data line above "
+            "Automatic reads the direction from the data; the line below "
             "reports what it found. Forcing the wrong direction raises no error: brief events "
             "are then missing, and between long blockades the open stretches are listed instead.")
-        pol_form.addRow("Found in data", self.polarity_readout)
-        pol_form.addRow("Override", self.polarity_override)
-        detection_layout.addWidget(pol_box)
+        det_form.addRow("Direction", self.polarity_override)
+        det_form.addRow("Found", self.polarity_readout)
+        detection_layout.addWidget(det_box)
 
         # -- Buttons ------------------------------------------------------
-        # A 2x2 GRID, NOT A FOUR-WIDE ROW. Four QPushButtons side by side demanded
-        # 80+126+96+111 + 3x6 = 431 px as a hard floor (a push button has no shrink flag),
-        # and when the row was stretched across this panel's 836 px content width the last
-        # two landed at x=421..620 and x=626..825 — outside the 420 px viewport by a single
-        # pixel and then some. Neither 'Null control…' nor 'Recovery map…' has a menu item
-        # or a shortcut, and StatsPanel's own 'false-positive rate: not measured (run Null
-        # control)' points at a button that could not be seen. Two rows of two floor at
-        # 2x126 + 6 = 258 px. The grid is FIXED at two columns on purpose: a flow layout
-        # that reflowed between one and two columns as the dock is dragged would move a
-        # button out from under the pointer aiming at it.
+        # The study buttons are a grid of two columns, never one row: four side by side
+        # floor at 431 px and leave the viewport. Detect is no part of it: it stays in view
+        # at the foot of the page (`_build_run_footer`).
         btn_row = QGridLayout()
+        btn_row.setContentsMargins(0, 0, 0, 0)
         self.detect_button = QPushButton("Detect")
         self.detect_button.setDefault(True)
         # "Detect ●" while the form differs from the run of the table on screen (the chain
@@ -2186,36 +2205,14 @@ class DetectionPanel(QWidget):
         #: The owner's run gate as last pushed through `set_runnable`. Kept so a change
         #: of detector can re-judge the study buttons without waiting for the next push.
         self._runnable = True
-        btn_row.addWidget(self.detect_button, 0, 0)
+        btn_row.addWidget(self.suggest_button, 0, 0)
         btn_row.addWidget(self.sweep_button, 0, 1)
         btn_row.addWidget(self.null_button, 1, 0)
         btn_row.addWidget(self.recovery_button, 1, 1)
-        # A third row, one button across both columns: it adds no width to the two-column
-        # floor above, and the four buttons above it stay where they were.
-        btn_row.addWidget(self.suggest_button, 2, 0, 1, 2)
+        btn_row.addWidget(self.detector_note, 2, 0, 1, 2)
         btn_row.setColumnStretch(0, 1)
         btn_row.setColumnStretch(1, 1)
-        # ABOVE THE PARAMETERS, NOT BELOW THEM — the page's verbs come first.
-        #
-        # Fixing x left y wrong. With the grid at the END of this page the four buttons sat
-        # at content y=507..563 inside a viewport that shows y=0..466 at 1512x900 (and
-        # y=0..405 at 1280x800): ``visibleRegion()`` empty for all four, a click at their
-        # centre landing on the panel below, and the app's primary verb simply not on the
-        # page a user arrives at. ``Sweep threshold…``, ``Null control…`` and
-        # ``Recovery map…`` have no menu item and no shortcut, so scrolling was their only
-        # door, while StatsPanel prints "false-positive rate: not measured (run Null
-        # control)" and points at one of them.
-        #
-        # WHY MOVING THEM UP IS THE FIX AND NOT A NUDGE. The controls column is ~2.3k px of
-        # content in a ~470 px viewport: scrolling is inevitable, so the question is only
-        # WHAT is allowed to be below the fold. Parameters are — you go looking for the one
-        # you want to change — and the actions that consume them are not. Putting the grid
-        # first also makes its position CONSTANT: the only things above it are the tab bar
-        # and the gate banner, whose row is now reserved (see ``_gate_host``), so no state
-        # change moves these four buttons at all. Insert rather than re-order the source so
-        # the creation order — and therefore the tab-focus order — is byte-for-byte as it
-        # was; this is placement only, no signal, no default, no enable rule changes.
-        detection_layout.insertLayout(0, btn_row)
+        self._study_grid = btn_row
         detection_layout.addStretch(1)
 
         # -- ML detector --------------------------------------------------
@@ -2223,7 +2220,7 @@ class DetectionPanel(QWidget):
         # channel. Its events flow into the SAME pipeline as the Schmitt ones (event
         # table, span overlays, inspector, plots, exports). Inference is slow, so it
         # runs off-thread with progress + cancel and defaults to the visible view.
-        ml_box = QGroupBox("ML detector")
+        ml_box = QWidget()
         ml_form = QFormLayout(ml_box)
 
         model_row = QHBoxLayout()
@@ -2236,7 +2233,7 @@ class DetectionPanel(QWidget):
         self.ml_model_label.setWordWrap(True)
         model_row.addWidget(self.ml_load_button)
         model_row.addWidget(self.ml_model_label, 1)
-        ml_form.addRow("model", model_row)
+        ml_form.addRow("Model", model_row)
 
         # Every model loaded THIS SESSION, switchable without re-browsing (owner note
         # #7: comparing two students meant a file dialog per switch). The combo holds
@@ -2251,7 +2248,7 @@ class DetectionPanel(QWidget):
         self.ml_model_combo.addItem(self._ML_NO_MODEL_ITEM)
         self._ml_combo_updating = False
         self.ml_model_combo.currentIndexChanged.connect(self._on_model_combo_changed)
-        ml_form.addRow("loaded", self.ml_model_combo)
+        ml_form.addRow("Loaded", self.ml_model_combo)
 
         self.ml_range = QComboBox()
         self.ml_range.addItems(["Visible view", "Whole recording"])
@@ -2261,7 +2258,7 @@ class DetectionPanel(QWidget):
             "The normalization scale is a SEPARATE choice (see Model preprocessing): "
             "with scope 'whole recording' the model input is scaled the way training "
             "scaled it, even when you only infer over the visible window.")
-        ml_form.addRow("range", self.ml_range)
+        ml_form.addRow("Runs over", self.ml_range)
 
         self.ml_detect_button = QPushButton("Run ML detection")
         ml_form.addRow(self.ml_detect_button)
@@ -2382,13 +2379,9 @@ class DetectionPanel(QWidget):
         self._refresh_notch_mode()
 
         self.detect_button.clicked.connect(lambda: self.detectRequested.emit(self.params()))
-        # Ctrl/⌘+Return or Ctrl/⌘+keypad Enter presses Detect -- the same click, every
-        # refusal and prompt included -- while the keyboard is anywhere in the Preprocess or
-        # Detection tab, after committing the field being typed in. Scoped to those two
-        # pages (``install_run_key``): not the ML or Measure tab, and a page not in front
-        # matches nothing, so the key is never ambiguous with another panel's.
-        self.run_key_shortcuts = (install_run_key(self._preprocess_page, self.detect_button)
-                                  + install_run_key(self._detection_page, self.detect_button))
+        # Ctrl/⌘+Return or Ctrl/⌘+keypad Enter presses the run button of the page the
+        # keyboard is in, after committing the field being typed in: installed once the
+        # pages exist (`_install_run_keys`).
         # THE THREE VALIDATION STUDIES GET A DICT NARROWED TO THE SELECTED DETECTOR
         # (`surrogate_params`): the form minus every other detector's thresholds. Null
         # control runs the detector that dict names, Schmitt or CUSUM. Sweep threshold
@@ -2568,13 +2561,12 @@ class DetectionPanel(QWidget):
         self._on_filter_kind_changed()   # Gaussian has no order -> gate the spin
         self._update_response_plot()     # initial curve (no fs yet -> the "select a channel" note)
         self._organize_inspector_pages()
-        self._install_control_levels()
 
     def _organize_inspector_pages(self) -> None:
-        """Pin navigation/actions; move only the settings into independent scrollers.
+        """Give each page its scroller, and the Detect page its list and its foot.
 
-        Every original parameter widget stays alive and connected. Disclosure and
-        page changes cannot apply presets, toggle filters, or emit parameter edits.
+        Every parameter widget stays alive and connected. Folding, picking a page and
+        picking the detector's form cannot apply presets, toggle filters or change a value.
         """
         self.setMinimumSize(0, 0)
         root = self.layout()
@@ -2583,257 +2575,319 @@ class DetectionPanel(QWidget):
         for i in reversed(range(root.count())):
             if root.itemAt(i).spacerItem() is not None:
                 root.takeAt(i)
+        # Why detection cannot run is said at the foot of the Detect page, in the lines over the
+        # button it greys (`_organize_detect_page`): no page moves when it comes and goes.
         root.removeWidget(self._gate_host)
-        root.addWidget(self._gate_host)
-        self._gate_host.setVisible(not self._gate_label.isHidden())
         root.setStretch(root.indexOf(self.mode_tabs), 1)
-        self.mode_tabs.setTabText(2, 'ML')
-        self.mode_tabs.setTabText(3, 'Manual')
-        self.mode_tabs.setTabToolTip(2, 'Machine-learning detection and its model preprocessing')
-        self.mode_tabs.setTabToolTip(3, 'Manual measurement with trace cursors')
+        self.mode_tabs.setTabToolTip(0, "The filters detection runs on, and the open-pore baseline depths are measured from")
+        self.mode_tabs.setTabToolTip(1, "Choose a detector, set its thresholds and run it")
+        self.mode_tabs.setTabToolTip(2, "Add and measure events by hand")
         self.mode_tabs.setElideMode(Qt.ElideRight)
+        self.mode_tabs.setUsesScrollButtons(True)
         self.mode_tabs.setMinimumSize(0, 0)
         self.page_scrolls = {}
         self.page_actions = {}
-        for page in (self._preprocess_page, self._detection_page, self._ml_page, self._measure_page):
-            old_layout = page.layout()
-            # Measure is filled by AnalysisPanel after construction.
-            if page is self._measure_page:
-                self._measure_actions = QWidget()
-                self._measure_actions.setLayout(QVBoxLayout())
-                self._measure_actions.layout().setContentsMargins(0, 0, 0, 0)
-                self._measure_action_scroll = PinnedActions(self._measure_actions)
-                old_layout.addWidget(self._measure_action_scroll)
-                continue
-            content = host_layout(old_layout)
-            old_layout.setAlignment(Qt.AlignTop)
-            for i in reversed(range(old_layout.count())):
-                if old_layout.itemAt(i).spacerItem() is not None:
-                    old_layout.takeAt(i)
-            layout = QVBoxLayout(page)
-            layout.setContentsMargins(4, 4, 4, 4)
-            layout.setSpacing(6)
-            actions = QWidget()
-            action_layout = QVBoxLayout(actions)
-            action_layout.setContentsMargins(0, 0, 0, 0)
-            action_layout.setSpacing(4)
-            action_scroll = PinnedActions(actions)
-            layout.addWidget(action_scroll)
-            self.page_actions[page] = actions
-            if page is self._preprocess_page:
-                # Keep the subsection selector beside the persistent navigation.
-                item = old_layout.takeAt(0)
-                action_layout.addLayout(item.layout())
-                self._preprocess_actions = _CurrentPageStackedWidget()
-                chain_actions = QWidget()
-                chain_layout = QVBoxLayout(chain_actions)
-                chain_layout.setContentsMargins(0, 0, 0, 0)
-                chain_layout.addWidget(self.open_conditioning_button)
-                chain_layout.addWidget(self.filter_preview)
-                baseline_actions = QWidget()
-                baseline_actions.setLayout(QVBoxLayout())
-                baseline_actions.layout().setContentsMargins(0, 0, 0, 0)
-                self._baseline_actions_layout = baseline_actions.layout()
-                self._preprocess_actions.addWidget(chain_actions)
-                self._preprocess_actions.addWidget(baseline_actions)
-                self.preprocess_section_selector.currentIndexChanged.connect(
-                    self._preprocess_actions.setCurrentIndex)
-                self._preprocess_actions.setCurrentIndex(self.preprocess_section_selector.currentIndex())
-                action_layout.addWidget(self._preprocess_actions)
-            elif page is self._detection_page:
-                item = old_layout.takeAt(0)  # the existing 2x2 action grid
-                action_layout.addLayout(item.layout())
-                # Advanced options retain their exact objects, values and signals.
-                advanced = QWidget()
-                form = QFormLayout(advanced)
-                form.setContentsMargins(0, 0, 0, 0)
-                form.setRowWrapPolicy(QFormLayout.WrapLongRows)
-                for control in (self.max_dwell_s, self.merge_gap_ms):
-                    source = control.parentWidget().layout()
-                    row = source.takeRow(control)
-                    form.addRow(row.labelItem.widget(), row.fieldItem.widget())
-                # Direction is a primary scientific choice, not an expert-only
-                # detail. Keep its original controls outside the disclosure.
-                self.detection_advanced = Disclosure('Advanced detection settings', advanced)
-                old_layout.addWidget(self.detection_advanced)
-                self.detection_advanced_summary = QLabel()
-                self.detection_advanced_summary.setWordWrap(True)
-                self.detection_advanced_summary.setStyleSheet('color:#8b9199;')
-                old_layout.addWidget(self.detection_advanced_summary)
-                self.paramsChanged.connect(self._refresh_detection_advanced_summary)
-                self._refresh_detection_advanced_summary()
-            else:
-                # Run always stays in view; the model gate stays next to its action.
-                source = self.ml_detect_button.parentWidget().layout()
-                source.takeRow(self.ml_detect_button)
-                source.takeRow(self._ml_gate_host)
-                action_layout.addWidget(self.ml_detect_button)
-                action_layout.addWidget(self._ml_gate_host)
-                # Decoding is a specialist form. Keep the model/preset and its
-                # pipeline warnings outside the disclosure.
-                decode = next((old_layout.itemAt(i).widget() for i in range(old_layout.count())
-                               if isinstance(old_layout.itemAt(i).widget(), QGroupBox)
-                               and 'decod' in old_layout.itemAt(i).widget().title().lower()), None)
-                if decode is not None:
-                    old_layout.removeWidget(decode)
-                    self.ml_advanced = Disclosure('Advanced ML decoding', decode)
-                    old_layout.addWidget(self.ml_advanced)
+        self._organize_signal_page()
+        self._organize_detect_page()
+        self._install_run_keys()
+        self._page_word_kept = "Detection"
+        self._note_page_word()
+        self.mode_tabs.currentChanged.connect(self._note_page_word)
+        self.detector_list.currentIndexChanged.connect(self._note_page_word)
+        # Manual is filled by AnalysisPanel after construction.
+        self._measure_actions = QWidget()
+        self._measure_actions.setLayout(QVBoxLayout())
+        self._measure_actions.layout().setContentsMargins(0, 0, 0, 0)
+        self._measure_action_scroll = PinnedActions(self._measure_actions).show_ground()
+        self._measure_layout.addWidget(self._measure_action_scroll)
+        self._on_detector_changed()
+        self._refresh_run_summary()
+
+    @staticmethod
+    def _row_labels(content: QWidget) -> list[QWidget]:
+        """The label of every form row inside ``content``."""
+        return [item.widget() for form in content.findChildren(QFormLayout)
+                for row in range(form.rowCount())
+                if (item := form.itemAt(row, QFormLayout.LabelRole)) is not None
+                and item.widget() is not None]
+
+    @staticmethod
+    def _drop_spacers(layout: QVBoxLayout) -> None:
+        for i in reversed(range(layout.count())):
+            if layout.itemAt(i).spacerItem() is not None:
+                layout.takeAt(i)
+
+    @staticmethod
+    def _pinned(page_layout: QVBoxLayout) -> tuple[QWidget, QVBoxLayout, PinnedActions]:
+        """A row of ``page_layout`` that never scrolls away and floors no width."""
+        host = QWidget()
+        inner = QVBoxLayout(host)
+        inner.setContentsMargins(0, 0, 0, 0)
+        inner.setSpacing(4)
+        pinned = PinnedActions(host).show_ground()
+        page_layout.addWidget(pinned)
+        return host, inner, pinned
+
+    def _organize_signal_page(self) -> None:
+        """The stand-alone Signal page (hosted, `set_preprocess_workspace_hosted` shows the
+        compact one instead): the section picker pinned over the section's own controls."""
+        page = self._preprocess_page
+        old_layout = page.layout()
+        content = host_layout(old_layout)
+        old_layout.setAlignment(Qt.AlignTop)
+        self._drop_spacers(old_layout)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
+        actions, action_layout, action_scroll = self._pinned(layout)
+        self.page_actions[page] = actions
+        action_layout.addLayout(old_layout.takeAt(0).layout())
+        self._preprocess_actions = _CurrentPageStackedWidget()
+        chain_actions = QWidget()
+        chain_layout = QVBoxLayout(chain_actions)
+        chain_layout.setContentsMargins(0, 0, 0, 0)
+        chain_layout.addWidget(self.open_conditioning_button)
+        chain_layout.addWidget(self.filter_preview)
+        baseline_actions = QWidget()
+        baseline_actions.setLayout(QVBoxLayout())
+        baseline_actions.layout().setContentsMargins(0, 0, 0, 0)
+        self._baseline_actions_layout = baseline_actions.layout()
+        self._preprocess_actions.addWidget(chain_actions)
+        self._preprocess_actions.addWidget(baseline_actions)
+        self.preprocess_section_selector.currentIndexChanged.connect(
+            self._preprocess_actions.setCurrentIndex)
+        self._preprocess_actions.setCurrentIndex(self.preprocess_section_selector.currentIndex())
+        action_layout.addWidget(self._preprocess_actions)
+        for form in content.findChildren(QFormLayout):
+            form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        old_layout.addStretch(1)
+        action_scroll._sync_height()
+        scroll = InspectorScrollArea(content).show_ground()
+        layout.addWidget(scroll, 1)
+        self.page_scrolls[page] = scroll
+
+    def _organize_detect_page(self) -> None:
+        """Detector list, the picked detector's form, and the run button at the foot.
+
+        Two forms, one shown at a time: the threshold detectors' (``_threshold_page``) and
+        the ML model's (``_ml_page``). Each folds what is rarely changed under More settings,
+        and each has a foot of its own that never scrolls away."""
+        page = self._detection_page
+        threshold_layout, ml_layout = page.layout(), self._ml_page.layout()
+        threshold = host_layout(threshold_layout)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
+        self._detector_row, row_layout, _pin = self._pinned(layout)
+        row = QHBoxLayout()
+        label = QLabel("Detector")
+        label.setBuddy(self.detector_list)
+        row.addWidget(label)
+        row.addWidget(self.detector_list, 1)
+        row_layout.addLayout(row)
+
+        # -- the threshold detectors
+        self._drop_spacers(threshold_layout)
+        threshold_layout.setAlignment(Qt.AlignTop)
+        more = QWidget()
+        more_layout = QVBoxLayout(more)
+        more_layout.setContentsMargins(12, 0, 0, 0)
+        more_layout.setSpacing(6)
+        more_layout.addWidget(self.detector_more_stack)
+        shared = QFormLayout()
+        shared.setContentsMargins(0, 0, 0, 0)
+        for control in (self.max_dwell_s, self.merge_gap_ms):
+            taken = control.parentWidget().layout().takeRow(control)
+            shared.addRow(taken.labelItem.widget(), taken.fieldItem.widget())
+        shared.addRow("Runs over", self.range_readout)
+        more_layout.addLayout(shared)
+        self.detection_advanced = Disclosure(
+            "More settings", more, settings_key="inspector/detect_more_open")
+        threshold_layout.addWidget(self.detection_advanced)
+        self.detection_advanced_summary = _ElidingCaption(elide=Qt.ElideRight)
+        self.detection_advanced_summary.setStyleSheet("color:#8b9199;")
+        self.detection_advanced_summary.setIndent(24)
+        threshold_layout.addWidget(self.detection_advanced_summary)
+        # Said only while the settings themselves are out of sight.
+        self.detection_advanced.toggle.toggled.connect(
+            lambda on: self.detection_advanced_summary.setVisible(not on))
+        self.detection_advanced_summary.setVisible(
+            not self.detection_advanced.toggle.isChecked())
+        checks = QWidget()
+        checks_layout = QVBoxLayout(checks)
+        checks_layout.setContentsMargins(12, 0, 0, 0)
+        checks_layout.addLayout(self._study_grid)
+        self.detection_checks = Disclosure(
+            "Check these settings", checks, settings_key="inspector/detect_checks_open")
+        self.detection_checks.toggle.setToolTip(
+            "Suggest thresholds for this recording, sweep the start threshold, count false "
+            "events on its own noise, or measure how many events are recovered.")
+        threshold_layout.addWidget(self.detection_checks)
+        threshold_layout.addStretch(1)
+
+        # -- the ML model
+        self._drop_spacers(ml_layout)
+        ml = host_layout(ml_layout)
+        ml_layout.setAlignment(Qt.AlignTop)
+        source = self.ml_detect_button.parentWidget().layout()
+        source.takeRow(self.ml_detect_button)
+        source.takeRow(self._ml_gate_host)
+        ml_more = QWidget()
+        ml_more_layout = QVBoxLayout(ml_more)
+        ml_more_layout.setContentsMargins(12, 0, 0, 0)
+        ml_more_layout.addWidget(self.ml_stage_settings)
+        ml_layout.removeWidget(self.ml_decode_box)
+        ml_more_layout.addWidget(self.ml_decode_box)
+        self.ml_advanced = Disclosure(
+            "More settings", ml_more, settings_key="inspector/ml_more_open")
+        ml_layout.addWidget(self.ml_advanced)
+        ml_layout.addStretch(1)
+
+        self._threshold_page = QWidget()
+        for body, content, button, note in (
+            (self._threshold_page, threshold, self.detect_button, None),
+            (self._ml_page, ml, self.ml_detect_button, self._ml_gate_host),
+        ):
             for form in content.findChildren(QFormLayout):
                 form.setRowWrapPolicy(QFormLayout.WrapLongRows)
-            old_layout.addStretch(1)
-            action_scroll._sync_height()
-            scroll = InspectorScrollArea(content)
-            layout.addWidget(scroll, 1)
-            self.page_scrolls[page] = scroll
+            if body is self._threshold_page:
+                folded = more.findChildren(QLabel)
+                for group in ([w for w in self._row_labels(content) if w not in folded],
+                              self._row_labels(more)):
+                    # One column of fields down the page, whichever form a row is in.
+                    widest = max(w.sizeHint().width() for w in group)
+                    for w in group:
+                        w.setMinimumWidth(widest)
+            body_layout = QVBoxLayout(body)
+            body_layout.setContentsMargins(0, 0, 0, 0)
+            body_layout.setSpacing(6)
+            scroll = InspectorScrollArea(content).show_ground()
+            body_layout.addWidget(scroll, 1)
+            self.page_scrolls[body] = scroll
+            foot, foot_layout, pinned = self._pinned(body_layout)
+            summary = _FixedLinesNote(2 if note is None else 1, selectable=False)
+            summary.setStyleSheet("color:#8b9199;")
+            summary.setAlignment(Qt.AlignBottom | Qt.AlignLeft)
+            foot_layout.addWidget(summary)
+            if note is not None:
+                foot_layout.addWidget(note)
+            else:
+                foot_layout.addWidget(self._gate_host)
+                self._gate_host.setFixedHeight(summary.height())
+                self._gate_host.setVisible(False)
+            foot_layout.addWidget(button)
+            pinned._sync_height()
+            self.page_actions[body] = foot
+            if body is self._threshold_page:
+                self.run_summary = summary
+            else:
+                self.ml_run_summary = summary
+            layout.addWidget(body, 1)
+        self.page_scrolls[page] = self.page_scrolls[self._threshold_page]
+        self.page_actions[page] = self.page_actions[self._threshold_page]
+        self._ml_page.hide()
+
+        self.detector_list.currentIndexChanged.connect(self._on_detector_list_changed)
+        self.detector_list.activated.connect(
+            lambda _i: self.detectorPicked.emit(str(self.detector_list.currentData())))
+        self.detector_combo.currentIndexChanged.connect(self._sync_detector_list)
+        self.paramsChanged.connect(self._refresh_detection_advanced_summary)
+        self.paramsChanged.connect(self._refresh_run_summary)
+        self.ml_range.currentIndexChanged.connect(self._refresh_run_summary)
+        self._refresh_detection_advanced_summary()
+        # Tab goes through the page as it is drawn, whatever order the controls were made in.
+        chain = [self.detector_list, self.k_in, self.k_out, self.cusum_k, self.cusum_h,
+                 self.min_dwell_s, self.polarity_override, self.detection_advanced.toggle,
+                 self.noise_policy, self.noise_window_s, self.cusum_edges, self.cusum_rejoin,
+                 self.max_dwell_s, self.merge_gap_ms, self.detection_checks.toggle,
+                 self.suggest_button, self.sweep_button, self.null_button,
+                 self.recovery_button, self.detect_button]
+        for before, after in zip(chain, chain[1:]):
+            QWidget.setTabOrder(before, after)
+
+    def _install_run_keys(self) -> None:
+        """The run key of each page. On the Signal page and on the detector list, which belong
+        to both forms, it presses the picked detector's run button; each form presses its own."""
+        picked = (self.run_button, self.detector_list.currentIndexChanged, self.ml_detect_button)
+        self.run_key_shortcuts = (
+            install_run_key(self._preprocess_page, self.detect_button, picked=picked)
+            + install_run_key(self._threshold_page, self.detect_button))
+        self.ml_run_key_shortcuts = install_run_key(self._ml_page, self.ml_detect_button)
+        self.list_run_key_shortcuts = install_run_key(self._detector_row, self.detect_button,
+                                                      picked=picked)
+
+    # -- which detector the page is on -----------------------------------------
+    def ml_selected(self) -> bool:
+        """Whether the detector list is on the ML model."""
+        return self.detector_list.currentData() == self.ML_CHOICE
+
+    def ml_gate_reason(self) -> str:
+        """Why the ML model cannot run now, or ""."""
+        return self.ml_gate_label.text()
+
+    def run_button(self) -> QPushButton:
+        """The run button in view: the picked detector's."""
+        return self.ml_detect_button if self.ml_selected() else self.detect_button
+
+    def pick_detector(self, choice: str) -> None:
+        """Put the list on ``choice``: a module id of ``_DETECTORS`` or :attr:`ML_CHOICE`.
+        The app's own move, so it does not say ``detectorPicked`` and no table is looked for."""
+        index = self.detector_list.findData(str(choice))
+        if index >= 0:
+            self.detector_list.setCurrentIndex(index)
+
+    def _on_detector_list_changed(self, *_a) -> None:
+        ml = self.ml_selected()
+        self._threshold_page.setVisible(not ml)
+        self._ml_page.setVisible(ml)
+        if not ml:
+            self.set_detector(str(self.detector_list.currentData()))
+
+    def _sync_detector_list(self, *_a) -> None:
+        """The threshold detector moved (a table's settings came back, Undo): the list
+        follows, unless it is on the ML model, whose form stays in view."""
+        if not self.ml_selected():
+            self.pick_detector(self.detector_choice())
 
     def _refresh_detection_advanced_summary(self, *_args) -> None:
-        self.detection_advanced_summary.setText(
-            f'Max dwell: {self.max_dwell_s.value() * 1000:g} ms (0 = off) · '
-            f'Merge gap: {self.merge_gap_ms.value():g} ms (0 = off) · '
-            f'Polarity: {self.polarity_override.currentText()}')
+        """What is folded, in one line: nothing under More settings is a surprise."""
+        parts = []
+        if self.detector_choice() == "detect.schmitt":
+            policy = str(self.noise_policy.currentData())
+            parts.append("noise " + ("automatic" if policy == "auto" else policy))
+        else:
+            if self.cusum_edges.currentData() != CUSUM_EDGE_DEFAULTS["cusum_edges"]:
+                parts.append(f"edges {self.cusum_edges.currentText().lower()}")
+            if self.cusum_rejoin.isChecked():
+                parts.append("rejoin on")
+        dwell, gap = self.max_dwell_s.value(), self.merge_gap_ms.value()
+        parts.append(f"max dwell {dwell * 1000:g} ms" if dwell > 0 else "no max dwell")
+        parts.append(f"merge gap {gap:g} ms" if gap > 0 else "no merging")
+        text = " · ".join(parts)
+        self.detection_advanced_summary.setText(text[:1].upper() + text[1:])
 
-    def _install_control_levels(self) -> None:
-        """Add view complexity choices without owning a scientific parameter."""
-        self._control_level = "advanced"
-        self._advanced_disclosure_state = {}
-        self._essential_summary_text = ""
-        bar = QWidget()
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(4, 0, 4, 0)
-        row.addWidget(QLabel("Controls"))
-        self.control_level_selector = QComboBox()
-        self.control_level_selector.addItem("Essential", "essential")
-        self.control_level_selector.addItem("Advanced", "advanced")
-        self.control_level_selector.setCurrentIndex(1)
-        self.control_level_selector.setAccessibleName("Inspector control level")
-        self.control_level_selector.setToolTip(
-            "Changes visibility only. No filters, thresholds, presets, results or review history are changed.")
-        row.addWidget(self.control_level_selector, 1)
-        self.baseline_reference_button = QPushButton("Event reference…")
-        self.baseline_reference_button.setToolTip(
-            "Inspect and confirm the open-pore reference used to measure event amplitudes.")
-        self.baseline_reference_button.clicked.connect(self.show_open_pore_baseline)
-        row.addWidget(self.baseline_reference_button)
-        # Pinned: a bare row would floor the Inspector (INVARIANT in MainWindow._build_docks).
-        top = PinnedActions(bar)
-        self.layout().insertWidget(0, top)
-        # Drawn first but built last: give the row its place in the Tab chain, ahead of the
-        # sub-tabs (setTabOrder moves the second widget, so they stay where they are).
-        QWidget.setTabOrder(self.mode_tabs.previousInFocusChain(), top)
-        QWidget.setTabOrder(top, self.control_level_selector)
-        QWidget.setTabOrder(self.control_level_selector, self.baseline_reference_button)
-        self.essential_settings_summary = _FixedLinesNote(3)
-        self.essential_settings_summary.setAccessibleName("Essential view retained settings")
-        self.essential_settings_summary.setStyleSheet("color:#8b9199;")
-        self.layout().insertWidget(1, self.essential_settings_summary)
-        self.advanced_tools_button = QPushButton("Show advanced tools…")
-        self.advanced_tools_button.setToolTip("Reveal threshold sweep, null control, recovery studies, settings suggestion, ML and response design.")
-        self.advanced_tools_button.clicked.connect(lambda: self.set_control_level("advanced", persist=True))
-        self.page_actions[self._detection_page].layout().addWidget(self.advanced_tools_button)
-        QWidget.setTabOrder(self.suggest_button, self.advanced_tools_button)    # where drawn
-        self.control_level_selector.currentIndexChanged.connect(
-            lambda: self.set_control_level(str(self.control_level_selector.currentData())))
-        self.control_level_selector.activated.connect(
-            lambda: self.set_control_level(str(self.control_level_selector.currentData()), persist=True))
-        self.paramsChanged.connect(self._refresh_control_level_summary)
-        self.mlModelChanged.connect(self._refresh_control_level_summary)
-        self.ml_range.currentIndexChanged.connect(self._refresh_control_level_summary)
-        # A first-use guide choice changes visibility only. Explicit existing
-        # inspector preferences always win; simply opening the guide writes neither.
-        # The first-run claim (gui.app.main, on a brand-new store only) comes last.
-        from .first_run_state import first_run_control_level
-        settings = QSettings()
-        saved = str(settings.value(self._CONTROL_LEVEL_SETTINGS_KEY,
-                    settings.value("onboarding/control_level_choice_v1",
-                                   first_run_control_level(settings, "advanced"))))
-        self.set_control_level(saved if saved in {"essential", "advanced"} else "advanced")
+    _NORMALIZE_CRITICAL = "Normalize is on: depths are not in pA."
+    _HIGHPASS_CRITICAL = "High-pass is on: event edges can shift."
 
-    def control_level(self) -> str:
-        """Current visibility preference, separate from params()/ml_params()."""
-        return self._control_level
+    def _refresh_run_summary(self, *_args) -> None:
+        """What the run button is about to run on, said beside it.
 
-    def set_control_level(self, level: str, *, persist: bool = False) -> None:
-        """Choose Essential/Advanced without changing any scientific widget.
-
-        Programmatic Guide navigation is non-persistent by default. User selection
-        saves only this UI preference. Enabled filters and non-default expert
-        settings remain disclosed; hidden controls are never disabled or reset.
-        """
-        if level not in {"essential", "advanced"}:
-            raise ValueError("Control level must be 'essential' or 'advanced'.")
-        previous = self._control_level
-        if previous != level:
-            disclosures = [self.detection_advanced, *([self.ml_advanced] if hasattr(self, "ml_advanced") else [])]
-            if level == "essential":
-                self._advanced_disclosure_state = {widget: widget.toggle.isChecked() for widget in disclosures}
-                for widget in disclosures:
-                    widget.set_expanded(False)
-            else:
-                for widget, expanded in self._advanced_disclosure_state.items():
-                    widget.set_expanded(expanded)
-            self._control_level = level
-        # Block only this presentation selector. Scientific controls are untouched.
-        was_blocked = self.control_level_selector.blockSignals(True)
-        self.control_level_selector.setCurrentIndex(self.control_level_selector.findData(level))
-        self.control_level_selector.blockSignals(was_blocked)
-        essential = level == "essential"
-        for widget in (self.sweep_button, self.null_button, self.recovery_button,
-                       self.suggest_button, self.response_hint):
-            widget.setVisible(not essential)
-        # The note under the detector combo names the study buttons only while they are
-        # on screen. A label's text, not a scientific widget.
-        self._refresh_detector_note()
-        # The hosted response view lives in the expert Signal Conditioning window, which
-        # the Inspector's control level does not govern.
-        for widget in (self.response_plot, self.response_note, self.response_chain_check):
-            widget.setVisible(self._chain_editor_hosted or not essential)
-        self.advanced_tools_button.setVisible(essential)
-        self.essential_settings_summary.setVisible(essential)
-        self._refresh_control_level_summary()
-        for actions in self.findChildren(PinnedActions):
-            actions._sync_height()
-        if persist:
-            QSettings().setValue(self._CONTROL_LEVEL_SETTINGS_KEY, level)
-        if previous != level:
-            self.controlLevelChanged.emit(level)
-
-    _NORMALIZE_CRITICAL = "NORMALIZE ON: current-derived values are dimensionless"
-    _HIGHPASS_CRITICAL = "high-pass affects localization and boundaries"
-
-    def _refresh_control_level_summary(self, *_args) -> None:
-        if not hasattr(self, "essential_settings_summary"):
+        The filters are on another page, so the two stages that change what the numbers
+        mean are named here first, in amber."""
+        if not hasattr(self, "run_summary"):
             return
         active = [label for label, check in self._filter_specs if check.isChecked()]
-        retained = []
-        if self.max_dwell_s.value() > 0:
-            retained.append(f"Max dwell {self.max_dwell_s.value() * 1000:g} ms")
-        if self.merge_gap_ms.value() > 0:
-            retained.append(f"Merge gap {self.merge_gap_ms.value():g} ms")
+        critical = []
         if self.normalize_enabled.isChecked():
-            retained.append(self._NORMALIZE_CRITICAL)
+            critical.append(self._NORMALIZE_CRITICAL)
         if self.hp_enabled.isChecked():
-            retained.append(self._HIGHPASS_CRITICAL)
-        ml_configured = bool(self._model_path or self._ml_preset_chosen
-                             or getattr(self, "_nanoscope_unresolved_model_reference", None))
-        if ml_configured:
-            retained.append("ML setup retained (separate model pipeline)")
-        critical = [note for note in retained if note.startswith(("NORMALIZE", "high-pass"))]
-        others = [note for note in retained if note not in critical]
-        text = (("; ".join(critical) + ". " if critical else "")
-                + "Enabled filters: " + (", ".join(active) if active else "none") + ". "
-                + ("Retained settings: " + "; ".join(others) + ". " if others else "")
-                + "Control level changes visibility only. Expert options remain available under Advanced.")
-        self._essential_summary_text = text
-        self.essential_settings_summary.setText(text)
-        # A loaded/customized/unresolved model must not disappear from navigation.
-        # Also keep the current ML page visible when switching views while reading it.
-        ml_visible = (self._control_level == "advanced" or ml_configured
-                      or self.mode_tabs.currentWidget() is self._ml_page)
-        self.mode_tabs.setTabVisible(self.mode_tabs.indexOf(self._ml_page), ml_visible)
-
-    def control_level_summary(self) -> str:
-        """Full unelided disclosure for accessibility, tests and Guide details."""
-        return self._essential_summary_text
+            critical.append(self._HIGHPASS_CRITICAL)
+        chain = ("Filters: " + ", ".join(active) if active else "No filters") + " · whole recording"
+        self.run_summary.setText(
+            "⚠ " + " ".join(critical) + "\n" + chain if critical else chain)
+        self.run_summary.setStyleSheet("color:#FFB74D;" if critical else "color:#8b9199;")
+        self.ml_run_summary.setText(
+            "The model's own preprocessing · " + self.ml_range.currentText().lower())
 
     # -- ML tab: the model's OWN preprocessing + decode ---------------------
     # These two groups are the ML detector's whole signal chain. They exist because a
@@ -2892,7 +2946,7 @@ class DetectionPanel(QWidget):
         # index before re-adding, so the built-in block can never be damaged by an edit
         # to the user store.
         self._ml_builtin_item_count = self.ml_preset.count()
-        form.addRow("preset", self.ml_preset)
+        form.addRow("Preset", self.ml_preset)
 
         # -- user-defined model presets (owner request) --------------------------------
         # The shipped presets are the training contracts of the models WE ship. A user
@@ -2929,17 +2983,23 @@ class DetectionPanel(QWidget):
         # The molecule, said outright rather than left to be read off the label.
         self.ml_preset_molecule = QLabel("")
         self.ml_preset_molecule.setWordWrap(True)
-        form.addRow("molecule", self.ml_preset_molecule)
+        form.addRow("Molecule", self.ml_preset_molecule)
 
         self.ml_preset_status = QLabel("")
         self.ml_preset_status.setWordWrap(True)
         form.addRow("", self.ml_preset_status)
 
+        # Every single stage of the pipeline is folded under More settings: the preset is
+        # the choice, and the line above says when a stage differs from it.
+        self.ml_stage_settings = QWidget()
+        form = QFormLayout(self.ml_stage_settings)
+        form.setContentsMargins(0, 0, 0, 0)
+
         self.ml_notch_enabled = _ElidingCheckBox("enable")
         self.ml_notch_enabled.setToolTip(
             "Mains notch, applied as one zero-phase filtfilt pass PER LINE in the order "
             "listed (dataLoader.ipynb's apply_notch_filters). This is deliberately not "
-            "the Preprocess tab's notch, which cascades every line into one SOS and "
+            "the Signal tab's notch, which cascades every line into one SOS and "
             "filters once — a numerically different signal at the window edges."
         )
         self.ml_notch_freqs = QLineEdit(
@@ -2962,10 +3022,10 @@ class DetectionPanel(QWidget):
             "difference on the real −600 mV apo recording: 3e-05 pA — five orders below "
             "the ADC step, but it is the difference between bit-exact and not."
         )
-        form.addRow("notch", self.ml_notch_enabled)
-        form.addRow("notch lines", self.ml_notch_freqs)
-        form.addRow("notch Q", self.ml_notch_q)
-        form.addRow("notch dtype", self.ml_notch_float32)
+        form.addRow("Notch", self.ml_notch_enabled)
+        form.addRow("Notch lines", self.ml_notch_freqs)
+        form.addRow("Notch Q", self.ml_notch_q)
+        form.addRow("Notch dtype", self.ml_notch_float32)
 
         # BUILT from ml_preprocess.BASELINE_METHODS, so the estimators offered here can
         # never drift from the ones apply_ml_preprocess actually implements.
@@ -2979,7 +3039,7 @@ class DetectionPanel(QWidget):
             "Savitzky-Golay — polynomial envelope (apo legacy only; it overshoots "
             "around deep/long events)."
         )
-        form.addRow("baseline", self.ml_baseline_method)
+        form.addRow("Baseline", self.ml_baseline_method)
 
         self.ml_baseline_window_s = self._ml_seconds_spin(
             0.5, "Rolling-median / SavGol window. The median tap count is computed on "
@@ -3022,13 +3082,13 @@ class DetectionPanel(QWidget):
         self.ml_dilate_ms.setToolTip(
             "Binary dilation of the event mask, in ms (int(ms x 1e-3 x fs) iterations, "
             "so 50 at 50 kHz for 1 ms).")
-        form.addRow("window", self.ml_baseline_window_s)
-        form.addRow("poly order", self.ml_baseline_poly)
-        form.addRow("decimation", self.ml_baseline_decim)
-        form.addRow("rough window", self.ml_masked_rough_s)
-        form.addRow("base window", self.ml_masked_base_s)
-        form.addRow("mask sigma", self.ml_mask_sigma)
-        form.addRow("mask dilate", self.ml_dilate_ms)
+        form.addRow("Window", self.ml_baseline_window_s)
+        form.addRow("Poly order", self.ml_baseline_poly)
+        form.addRow("Decimation", self.ml_baseline_decim)
+        form.addRow("Rough window", self.ml_masked_rough_s)
+        form.addRow("Base window", self.ml_masked_base_s)
+        form.addRow("Mask sigma", self.ml_mask_sigma)
+        form.addRow("Mask dilate", self.ml_dilate_ms)
 
         self.ml_despike = QSpinBox()
         self.ml_despike.setRange(0, 99)
@@ -3038,7 +3098,7 @@ class DetectionPanel(QWidget):
         self.ml_despike.setToolTip(
             "Post-detrend median filter that removes 1-2 sample spike artifacts "
             "(0 = off). Only notebook 2 uses it, at size 3.")
-        form.addRow("de-spike", self.ml_despike)
+        form.addRow("De-spike", self.ml_despike)
 
         self.ml_norm_enabled = _ElidingCheckBox("normalize the model input")
         self.ml_norm_enabled.setChecked(True)
@@ -3096,11 +3156,11 @@ class DetectionPanel(QWidget):
             "the WHOLE recording, so that is the default and the model's input scale "
             "then does not depend on your zoom. 'Analysed range' reproduces the older "
             "behaviour, where a sub-range run silently rescaled the input.")
-        form.addRow("normalize", self.ml_norm_enabled)
-        form.addRow("norm method", self.ml_norm_method)
-        form.addRow("clip (σ)", self.ml_norm_clip)
-        form.addRow("mean-centre", self.ml_norm_center)
-        form.addRow("norm scope", self.ml_norm_scope)
+        form.addRow("Normalize", self.ml_norm_enabled)
+        form.addRow("Norm method", self.ml_norm_method)
+        form.addRow("Clip (σ)", self.ml_norm_clip)
+        form.addRow("Mean-centre", self.ml_norm_center)
+        form.addRow("Norm scope", self.ml_norm_scope)
         self._ml_preprocess_form = form
         self.ml_norm_method.currentIndexChanged.connect(self._on_ml_norm_method_changed)
 
@@ -3117,8 +3177,8 @@ class DetectionPanel(QWidget):
             "those where (n − W) is an exact multiple of the stride, where the ferritin "
             "loop stops one window early and leaves a whole stride blind. Ignored when "
             "the tail is anchored.")
-        form.addRow("tail window", self.ml_anchor_tail)
-        form.addRow("start bound", self.ml_last_start_inclusive)
+        form.addRow("Tail window", self.ml_anchor_tail)
+        form.addRow("Start bound", self.ml_last_start_inclusive)
 
         parent_layout.addWidget(box)
         self.ml_preprocess_box = box
@@ -3137,7 +3197,7 @@ class DetectionPanel(QWidget):
             "Median-filter kernel applied to the per-sample probability trace before "
             "thresholding (forced odd). 1 = no smoothing at all, which is what the apo "
             "notebook does — it thresholds the raw overlap-averaged probability.")
-        form.addRow("smoothing", self.ml_smoothing)
+        form.addRow("Smoothing", self.ml_smoothing)
 
         # enter/exit live HERE — they are the decode's headline thresholds. Same
         # widgets as before (same attribute names, same signals), just grouped with
@@ -3158,8 +3218,8 @@ class DetectionPanel(QWidget):
         self.ml_exit.setToolTip(
             "Exit threshold: the event stays alive until the probability falls below "
             "this. Must be <= enter (hysteresis, so the boundary does not chatter).")
-        form.addRow("enter", self.ml_enter)
-        form.addRow("exit", self.ml_exit)
+        form.addRow("Enter", self.ml_enter)
+        form.addRow("Exit", self.ml_exit)
 
         self.ml_merge_ms = QDoubleSpinBox()
         self.ml_merge_ms.setDecimals(3)
@@ -3179,8 +3239,8 @@ class DetectionPanel(QWidget):
         self.ml_min_event_ms.setToolTip(
             "Drop events shorter than this. Applied LAST, so the test uses the final "
             "merged + trimmed extent.")
-        form.addRow("merge gap", self.ml_merge_ms)
-        form.addRow("min duration", self.ml_min_event_ms)
+        form.addRow("Merge gap", self.ml_merge_ms)
+        form.addRow("Min duration", self.ml_min_event_ms)
 
         self.ml_onset_sigma = QDoubleSpinBox()
         self.ml_onset_sigma.setDecimals(2)
@@ -3219,10 +3279,10 @@ class DetectionPanel(QWidget):
             "Offset trim: snap each offset to the last sample deeper than "
             "median - sigma x MAD noise, removing shallow recovery tails. 0 = off. "
             "Notebook 3 uses 3.0.")
-        form.addRow("onset snap", self.ml_onset_sigma)
-        form.addRow("onset lookback", self.ml_onset_max_ms)
-        form.addRow("onset gap tol", self.ml_onset_gap_tol)
-        form.addRow("offset trim", self.ml_offset_sigma)
+        form.addRow("Onset snap", self.ml_onset_sigma)
+        form.addRow("Onset lookback", self.ml_onset_max_ms)
+        form.addRow("Onset gap tol", self.ml_onset_gap_tol)
+        form.addRow("Offset trim", self.ml_offset_sigma)
 
         # -- the three AMPLITUDE gates ------------------------------------------
         # They live at the BOTTOM of this form because that is where they live in
@@ -3274,9 +3334,9 @@ class DetectionPanel(QWidget):
             "that partially normalizes pore size, and it bites hardest exactly where "
             "the σ gate is weakest — on a 316 pA pore a 4σ gate is only ΔI/I0 ≈ 0.023. "
             "Cu2-insulin uses 0.05. 0 = off.")
-        form.addRow("min depth (σ)", self.ml_min_depth_sigma)
-        form.addRow("min depth (pA)", self.ml_min_depth_pa)
-        form.addRow("min ΔI/I0", self.ml_min_fracblock)
+        form.addRow("Min depth (σ)", self.ml_min_depth_sigma)
+        form.addRow("Min depth (pA)", self.ml_min_depth_pa)
+        form.addRow("Min ΔI/I0", self.ml_min_fracblock)
 
         parent_layout.addWidget(box)
         self.ml_decode_box = box
@@ -3606,7 +3666,6 @@ class DetectionPanel(QWidget):
     def _on_ml_preset_activated(self) -> None:
         """The user picked a preset by hand — never auto-override it after this."""
         self._ml_preset_chosen = True
-        self._refresh_control_level_summary()
 
     def _on_ml_norm_method_changed(self, *_a) -> None:
         """Gate the two knobs that belong to ONE of the two normalizations.
@@ -3650,7 +3709,6 @@ class DetectionPanel(QWidget):
             return
         self._ml_preset_chosen = True
         self._refresh_ml_preset_status()
-        self._refresh_control_level_summary()
         self._emit_ml_params()
 
     def _emit_ml_params(self, *_a) -> None:
@@ -3739,8 +3797,8 @@ class DetectionPanel(QWidget):
         )
 
     _PIPELINE_NOTE = (
-        "The ML detector runs THIS pipeline, not the Preprocess tab. "
-        "Pick the preset the model was trained with — the Ferritin presets and the "
+        "The model prepares the trace with THIS pipeline; the Signal page's filters do not "
+        "reach it. Pick the preset the model was trained with — the Ferritin presets and the "
         "Apo-ferritin ones are different MOLECULES, not just different settings."
     )
 
@@ -3844,8 +3902,56 @@ class DetectionPanel(QWidget):
         return self._ml_model_window
 
     # -- public API -------------------------------------------------------
+    def install_recording_page(self, page: QWidget) -> None:
+        """Put the owner's Recording page (calibration and file facts) first in the row,
+        without changing which page is in front."""
+        shown = self.mode_tabs.currentWidget()
+        self.mode_tabs.insertTab(0, page, "Recording")
+        self.mode_tabs.setTabToolTip(0, "What the file holds, and the gain, offset and units of its channels")
+        self.mode_tabs.setCurrentWidget(shown)
+        self._recording_page = page
+
+    def page_word(self) -> str:
+        """The word a project keeps for what is in front. The words are the tab names of
+        older builds, which open a project by them: "Preprocess", "Detection", "ML",
+        "Measure". The Recording page has none: while it is in front, the word is the one of
+        the page that was in front before it."""
+        page = self.mode_tabs.currentWidget()
+        if page not in (self._preprocess_page, self._detection_page, self._measure_page):
+            return self._page_word_kept
+        if page is self._preprocess_page:
+            return "Preprocess"
+        if page is self._measure_page:
+            return "Measure"
+        return "ML" if self.ml_selected() else "Detection"
+
+    def _note_page_word(self, *_args) -> None:
+        """Say `pageWordChanged` when the word a project would keep is another one than before."""
+        word = self.page_word()
+        if word != self._page_word_kept:
+            self._page_word_kept = word
+            self.pageWordChanged.emit(word)
+
+    def show_page_word(self, word: str) -> bool:
+        """Raise what :meth:`page_word` named; False when it names nothing here."""
+        if word in ("ML", "ML detector"):
+            self.show_ml_tab()
+            return True
+        if word in ("Preprocess", "Signal"):
+            self.show_preprocess_tab()
+        elif word in ("Detection", "Detect"):
+            self.show_detection_tab()
+        elif word in ("Measure", "Manual", "Manual measurement"):
+            self.show_measure_tab()
+        else:
+            return False
+        # The word names no detector, so the list goes to the threshold detector the project
+        # holds: the ML model picked in the project before this one is not carried over.
+        self.pick_detector(self.detector_choice())
+        return True
+
     def show_preprocess_tab(self) -> None:
-        """Raise Preprocess without changing its current inner section."""
+        """Raise the Signal page without changing its current section."""
         self.mode_tabs.setCurrentWidget(self._preprocess_page)
 
     def show_signal_chain(self) -> None:
@@ -3902,72 +4008,147 @@ class DetectionPanel(QWidget):
                 self._filters_layout.indexOf(self.active_filters_label) + 1,
                 self.preview_error_label)
         self.response_plot.setMaximumHeight(16_777_215 if hosted else 190)
-        self.set_control_level(self._control_level)
         self._refresh_chain_card()
         for actions in self.findChildren(PinnedActions):
             actions._sync_height()
 
     def set_preprocess_workspace_hosted(self, hosted: bool = True) -> None:
-        """Use the Inspector as navigation for the one expanded workspace.
+        """Show the compact Signal page; the stage editors live in the Preprocess workspace.
 
-        The original pages stay alive for standalone consumers and form ownership.
-        This changes only presentation; it never writes a processing parameter.
+        The stand-alone page stays alive underneath. This changes only presentation; it
+        never writes a processing parameter.
         """
         if not hasattr(self, "_preprocess_overview"):
             self._preprocess_workspace_hosted = False
             self._preprocess_section = "filters"
             self._preprocess_reference_summary = "Event reference: automatic"
-            self._preprocess_display_summary = "Main trace: raw current"
             self._preprocess_legacy_widgets = tuple(
                 self._preprocess_page.layout().itemAt(i).widget()
                 for i in range(self._preprocess_page.layout().count())
                 if self._preprocess_page.layout().itemAt(i).widget() is not None)
-            self._preprocess_overview = QWidget()
-            self._preprocess_overview.setObjectName("preprocessOverview")
-            layout = QVBoxLayout(self._preprocess_overview)
-            layout.setContentsMargins(0, 0, 0, 0)
-            self.preprocess_route_buttons = {}
-            for key, title, tip in (
-                ("filters", "Filters && drift", "Classical detection, processed measurements and processed export."),
-                ("reference", "Event reference", "Shared open-pore reference for future event measurements, including ML."),
-                ("comparison", "Background comparison", "Inspect and export one background operation; independent of detector input."),
-            ):
-                button = QRadioButton(title)
-                button.setObjectName("preprocessRoute_" + key)
-                button.setToolTip(tip)
-                button.toggled.connect(lambda on, section=key: self.select_preprocess_section(section) if on else None)
-                self.preprocess_route_buttons[key] = button
-                layout.addWidget(button)
-            self.preprocess_route_buttons["filters"].setChecked(True)
-            self.preprocess_open_button = QPushButton("Open Preprocess workspace…")
-            self.preprocess_open_button.setObjectName("openPreprocessWorkspaceButton")
-            self.preprocess_open_button.clicked.connect(
-                lambda: self.openPreprocessRequested.emit(self.current_preprocess_section()))
-            layout.addWidget(self.preprocess_open_button)
-            self.preprocess_effect_summary = QLabel()
-            self.preprocess_effect_summary.setWordWrap(True)
-            self.preprocess_effect_summary.setStyleSheet("color:#8b9199;")
-            layout.addWidget(self.preprocess_effect_summary)
-            self.preprocess_result_summary = QLabel()
-            self.preprocess_result_summary.setWordWrap(True)
-            layout.addWidget(self.preprocess_result_summary)
-            note = QLabel("ML model preprocessing stays in ML. Event reference is shared with event measurement.")
-            note.setWordWrap(True)
-            note.setStyleSheet("color:#8b9199;")
-            layout.addWidget(note)
-            layout.addStretch(1)
-            # Scrolled, never bare: a bare overview floors the whole Inspector (its button
-            # alone is ~195 px wide) -- INVARIANT in MainWindow._build_docks.
-            self.preprocess_overview_scroll = InspectorScrollArea(self._preprocess_overview)
-            # The page keeps the tab pane's colour, as released: the scroll area paints nothing.
-            self._preprocess_overview.setAutoFillBackground(False)
-            self.preprocess_overview_scroll.viewport().setAutoFillBackground(False)
-            self._preprocess_page.layout().addWidget(self.preprocess_overview_scroll, 1)
+            self._build_signal_overview()
         self._preprocess_workspace_hosted = bool(hosted)
         for widget in self._preprocess_legacy_widgets:
             widget.setVisible(not hosted)
         self.preprocess_overview_scroll.setVisible(hosted)
         self._refresh_preprocess_summary()
+
+    #: The filters in view on the Signal page; the other stages are folded under them.
+    _EVERYDAY_STAGES: tuple[str, ...] = ("lowpass", "notch", "detrend")
+
+    def _build_signal_overview(self) -> None:
+        """The compact Signal page: the filters, then the open-pore baseline.
+
+        A filter's tick here IS its tick in the workspace (:meth:`set_stage_enabled`); its
+        setting is a button that opens the workspace on that stage."""
+        self._preprocess_overview = QWidget()
+        self._preprocess_overview.setObjectName("preprocessOverview")
+        layout = QVBoxLayout(self._preprocess_overview)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
+
+        def heading(text: str) -> QLabel:
+            label = QLabel(text)
+            label.setStyleSheet("font-weight:600;")
+            return label
+
+        layout.addWidget(heading("Filters"))
+        self.stage_checks: dict[str, QCheckBox] = {}
+        self.stage_value_buttons: dict[str, QPushButton] = {}
+        everyday, rest = QGridLayout(), QGridLayout()
+        others = [key for key in STAGE_KEYS if key not in self._EVERYDAY_STAGES]
+        for grid, keys in ((everyday, self._EVERYDAY_STAGES), (rest, others)):
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setColumnStretch(1, 1)
+            for row, key in enumerate(keys):
+                check = QCheckBox(STAGE_TITLES[key])
+                check.setToolTip(self._stage_checkbox(key).toolTip())
+                check.toggled.connect(lambda on, k=key: self.set_stage_enabled(k, on))
+                value = _ElidingValueButton()
+                value.setToolTip(f"Edit {STAGE_TITLES[key]} in the Preprocess workspace")
+                value.setAccessibleName(f"Edit {STAGE_TITLES[key]}")
+                value.clicked.connect(
+                    lambda _on=False, k=key: self.openSignalConditioningRequested.emit(k))
+                grid.addWidget(check, row, 0)
+                grid.addWidget(value, row, 1)
+                self.stage_checks[key] = check
+                self.stage_value_buttons[key] = value
+        layout.addLayout(everyday)
+        folded = QWidget()
+        folded_layout = QVBoxLayout(folded)
+        folded_layout.setContentsMargins(12, 0, 0, 0)
+        folded_layout.addLayout(rest)
+        self.more_filters = Disclosure(
+            "More filters", folded, settings_key="inspector/signal_more_open")
+        layout.addWidget(self.more_filters)
+        # Two lines whatever it says: a tick above it must not move the buttons below it.
+        self.preprocess_effect_summary = _FixedLinesNote(2)
+        self.preprocess_effect_summary.setStyleSheet("color:#8b9199;")
+        layout.addWidget(self.preprocess_effect_summary)
+        self.preprocess_open_button = QPushButton("Open Preprocess workspace…")
+        self.preprocess_open_button.setObjectName("openPreprocessWorkspaceButton")
+        self.preprocess_open_button.setToolTip(
+            "Every filter's settings with its frequency response, saved protocols and a live "
+            "preview (Ctrl+Shift+F).")
+        self.preprocess_open_button.clicked.connect(
+            lambda: self.openPreprocessRequested.emit("filters"))
+        layout.addWidget(self.preprocess_open_button)
+
+        layout.addSpacing(8)
+        layout.addWidget(heading("Open-pore baseline"))
+        self.baseline_summary = QLabel()
+        self.baseline_summary.setWordWrap(True)
+        self.baseline_summary.setToolTip(
+            "Every event's depth is measured from this level, whichever detector found it.")
+        layout.addWidget(self.baseline_summary)
+        self.baseline_show_check = QCheckBox("Show on trace")
+        self.baseline_show_check.toggled.connect(self.baselineOverlayRequested.emit)
+        layout.addWidget(self.baseline_show_check)
+        buttons = QGridLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        self.baseline_reference_button = QPushButton("Edit baseline…")
+        self.baseline_reference_button.setToolTip(
+            "Inspect and confirm the open-pore reference used to measure event depths.")
+        self.baseline_reference_button.clicked.connect(self.show_open_pore_baseline)
+        self.baseline_compare_button = QPushButton("Compare methods…")
+        self.baseline_compare_button.setToolTip(
+            "Inspect and export one background operation. It does not change what detection runs on.")
+        self.baseline_compare_button.clicked.connect(
+            lambda: self.openPreprocessRequested.emit("comparison"))
+        buttons.addWidget(self.baseline_reference_button, 0, 0)
+        buttons.addWidget(self.baseline_compare_button, 0, 1)
+        buttons.setColumnStretch(0, 1)
+        buttons.setColumnStretch(1, 1)
+        layout.addLayout(buttons)
+        # What comes and goes stands under the last button, so it moves none: that the form is
+        # no longer what the table was made with, and why a ticked "Show on trace" drew nothing.
+        self.preprocess_result_summary = QLabel()
+        self.preprocess_result_summary.setWordWrap(True)
+        layout.addWidget(self.preprocess_result_summary)
+        self.baseline_view_note = QLabel()
+        self.baseline_view_note.setTextFormat(Qt.PlainText)
+        self.baseline_view_note.setWordWrap(True)
+        self.baseline_view_note.setStyleSheet("color:#FFB74D;")
+        self.baseline_view_note.hide()
+        layout.addWidget(self.baseline_view_note)
+        layout.addStretch(1)
+        # Scrolled, never bare: a bare overview floors the whole Inspector -- INVARIANT in
+        # MainWindow._build_docks.
+        self.preprocess_overview_scroll = InspectorScrollArea(self._preprocess_overview).show_ground()
+        self._preprocess_page.layout().addWidget(self.preprocess_overview_scroll, 1)
+
+    def set_baseline_overlay_shown(self, on: bool) -> None:
+        """Show the overlay's state on the Signal page (the owner's box moved)."""
+        if hasattr(self, "baseline_show_check"):
+            was = self.baseline_show_check.blockSignals(True)
+            self.baseline_show_check.setChecked(bool(on))
+            self.baseline_show_check.blockSignals(was)
+
+    def set_baseline_view_note(self, text: str) -> None:
+        """Say under the overlay's box why the line is not on the trace; "" when it is."""
+        if hasattr(self, "baseline_view_note"):
+            self.baseline_view_note.setText(str(text))
+            self.baseline_view_note.setVisible(bool(text))
 
     def current_preprocess_section(self) -> str:
         return getattr(self, "_preprocess_section", "filters")
@@ -3976,27 +4157,41 @@ class DetectionPanel(QWidget):
         if section not in {"filters", "reference", "comparison"}:
             raise ValueError("Unknown Preprocess section: " + str(section))
         self._preprocess_section = section
-        for key, button in getattr(self, "preprocess_route_buttons", {}).items():
-            previous = button.blockSignals(True)
-            button.setChecked(key == section)
-            button.blockSignals(previous)
 
-    def sync_preprocess_summary(self, reference: str, display: str) -> None:
+    def sync_preprocess_summary(self, reference: str) -> None:
         self._preprocess_reference_summary = str(reference)
-        self._preprocess_display_summary = str(display)
         self._refresh_preprocess_summary()
 
     def _refresh_preprocess_summary(self) -> None:
         if not hasattr(self, "preprocess_effect_summary"):
             return
-        processed = " · processed overlay ON" if self.filter_preview.isChecked() else ""
+        params = self.params()
+        rows = {row.key: row for row in stage_rows(
+            params, self._fs, lowpass_design_hz=self.lowpass_design_hz())}
+        folded_on = 0
+        for key, check in self.stage_checks.items():
+            on = self._stage_checkbox(key).isChecked()
+            was = check.blockSignals(True)
+            check.setChecked(on)
+            check.blockSignals(was)
+            value = self.stage_value_buttons[key]
+            value.setProperty("dim", not on)
+            value.setText(f"{rows[key].summary}  ›" if on else "off  ›")
+            folded_on += on and key not in self._EVERYDAY_STAGES
+        # A folded stage that is on is said on the fold itself.
+        self.more_filters.toggle.setText(
+            f"More filters ({folded_on} on)" if folded_on else "More filters")
+        order = " → ".join(row.title for row in rows.values() if row.enabled)
         self.preprocess_effect_summary.setText(
-            self._preprocess_display_summary + processed + "\n\n"
-            + "Next classical run: " + self.active_filters_label.text() + "\n\n"
-            + self._preprocess_reference_summary)
+            f"Applied in this order: {order}."
+            + (" Depths are measured without the high-pass." if rows["highpass"].enabled else "")
+            if order else "No filters: detection runs on the calibrated trace.")
+        reference = self._preprocess_reference_summary.removeprefix("Event reference: ")
+        self.baseline_summary.setText(reference[:1].upper() + reference[1:])
         self.preprocess_result_summary.setText(self._chain_status_text)
-        self.preprocess_result_summary.setStyleSheet(
-            "color:#FFB74D;" if self._chain_status_warn else "color:#8b9199;")
+        # Said only when it matters: the form is no longer what the table was made with.
+        self.preprocess_result_summary.setVisible(self._chain_status_warn)
+        self.preprocess_result_summary.setStyleSheet("color:#FFB74D;")
 
     def is_signal_chain_hosted(self) -> bool:
         return self._chain_editor_hosted
@@ -4265,14 +4460,13 @@ class DetectionPanel(QWidget):
             self.openPreprocessRequested.emit("reference")
 
     def show_detection_tab(self) -> None:
-        """Raise the Detection (Schmitt threshold / polarity / run) tab."""
+        """Raise the Detect page, on whichever detector is picked."""
         self.mode_tabs.setCurrentWidget(self._detection_page)
 
     def show_ml_tab(self) -> None:
-        """Raise the ML detector tab."""
-        if hasattr(self, "control_level_selector"):
-            self.set_control_level("advanced")
-        self.mode_tabs.setCurrentWidget(self._ml_page)
+        """Raise the Detect page on the ML model's form."""
+        self.mode_tabs.setCurrentWidget(self._detection_page)
+        self.pick_detector(self.ML_CHOICE)
 
     def show_measure_tab(self) -> None:
         """Raise the Manual measurement (cursors) tab.
@@ -4307,7 +4501,7 @@ class DetectionPanel(QWidget):
         if actions is not None:
             self._measure_actions.layout().addWidget(actions)
             self._measure_action_scroll._sync_height()
-        scroll = InspectorScrollArea(panel)
+        scroll = InspectorScrollArea(panel).show_ground()
         self._measure_layout.addWidget(scroll, 1)
         self.page_scrolls[self._measure_page] = scroll
 
@@ -4582,6 +4776,7 @@ class DetectionPanel(QWidget):
         self._gate_label.setText("" if runnable else reason)
         self._gate_label.setVisible(bool(reason) and not runnable)
         self._gate_host.setVisible(bool(reason) and not runnable)
+        self.run_summary.setVisible(self._gate_host.isHidden())     # one place, one height
         if moved:
             self.runGateChanged.emit(bool(runnable))
 
@@ -4868,7 +5063,6 @@ class DetectionPanel(QWidget):
         self._refresh_ml_baseline_rows()
         self._refresh_ml_preset_status()
         self._ml_preset_chosen = True
-        self._refresh_control_level_summary()
         self._emit_ml_params()
 
     def _push_ml_preprocess(self, pre: MLPreprocessConfig) -> None:
@@ -4953,15 +5147,16 @@ class DetectionPanel(QWidget):
         physical = evidence.get("physical", "unknown")
         direction = evidence.get("direction", "?")
         conf = evidence.get("confidence", 0.0)
+        # The count that decided it, in the line; the wording of the record in the tooltip.
         if verdict == "undetermined":
-            self.polarity_readout.setText(
-                f"undetermined: {n_down} down / {n_up} up — no clear excursions"
-            )
+            full = f"undetermined: {n_down} down / {n_up} up — no clear excursions"
+            shown = f"no clear direction ({n_down} down, {n_up} up)"
         else:
-            self.polarity_readout.setText(
-                f"{physical} ({direction}): {n_down} down / {n_up} up "
-                f"(confidence {conf:.2f}, {verdict})"
-            )
+            full = (f"{physical} ({direction}): {n_down} down / {n_up} up "
+                    f"(confidence {conf:.2f}, {verdict})")
+            shown = f"{direction} ({n_down} down, {n_up} up)"
+        self.polarity_readout.setText(shown)
+        self.polarity_readout.setToolTip(full)
 
     def polarity_choice(self) -> int | None:
         """The user's polarity override, or None for 'auto' (measure it)."""
@@ -5061,6 +5256,9 @@ class DetectionPanel(QWidget):
         module_id = self.detector_choice()
         pages = [m for _l, m in self._DETECTORS]
         self.detector_stack.setCurrentIndex(pages.index(module_id))
+        self.detector_more_stack.setCurrentIndex(pages.index(module_id))
+        if hasattr(self, "detection_advanced_summary"):
+            self._refresh_detection_advanced_summary()
 
         mine = self._DETECTOR_DEFAULTS.get(module_id, {})
         record = self.app_knobs
@@ -5092,28 +5290,10 @@ class DetectionPanel(QWidget):
         self._refresh_study_buttons()
 
     def _refresh_detector_note(self) -> None:
-        """Write the grey note under the detector combo. THE ONLY WRITER of it.
-
-        The selected detector's sentence about its thresholds; and, with CUSUM, the
-        line saying which studies work with it (`_CUSUM_STUDY_NOTE`) -- AT THE ADVANCED
-        CONTROL LEVEL ONLY. That line is the visible reason two of the three study
-        buttons are grey, and at Essential all three are hidden while the combo and
-        this note stay: it then named three controls that were not on screen.
-
-        Called from :meth:`_on_detector_changed` and from :meth:`set_control_level`,
-        the two things the text depends on. The first call comes while the panel is
-        still being built, before the control levels exist; the level is then read as
-        Advanced, and `set_control_level` writes the note again once it is known.
-        """
-        if self.detector_choice() == "detect.cusum":
-            text = ("k and h are DIMENSIONLESS — multiples of the MAD noise sigma, the same "
-                    "sigma the table's snr column is divided by. They are not picoamps and "
-                    "they do not rescale with the recording's gain.")
-            if getattr(self, "_control_level", "advanced") == "advanced":
-                text += "\n" + self._CUSUM_STUDY_NOTE
-        else:
-            text = "k_in and k_out are DIMENSIONLESS — multiples of the MAD noise sigma."
-        self.detector_note.setText(text)
+        """Say under the study buttons which of them run, when not all do: CUSUM greys two."""
+        cusum = self.detector_choice() == "detect.cusum"
+        self.detector_note.setText(self._CUSUM_STUDY_NOTE if cusum else "")
+        self.detector_note.setVisible(cusum)
 
     def detrend_method_choice(self) -> str:
         """The baseline-drift estimator method string, as
@@ -5885,8 +6065,8 @@ class DetectionPanel(QWidget):
                 self.cusum_edges.removeItem(stale)
 
     def set_polarity(self, polarity: int | None) -> None:
-        """Select the polarity override: None -> 'auto (measure)', -1 -> 'events down',
-        +1 -> 'events up'. The inverse of :meth:`polarity_choice`; anything else is ignored."""
+        """Select the polarity override: None -> 'Automatic', -1 -> 'Down',
+        +1 -> 'Up'. The inverse of :meth:`polarity_choice`; anything else is ignored."""
         if polarity is None:
             self.polarity_override.setCurrentIndex(0)
         elif int(polarity) == -1:
@@ -7526,7 +7706,7 @@ class StatsPanel(QWidget):
         n_sur = null_result.get("per_surrogate")
         n = len(n_sur) if n_sur is not None else null_result.get("n_surrogates", "?")
         # WHICH DETECTOR, AT WHICH THRESHOLDS. A result the owner stamped with its
-        # detector says so in front of the number ("Schmitt (k_in 5, k_out 2): ..."): the
+        # detector says so in front of the number ("Schmitt (start 5, end 2): ..."): the
         # count is a property of that detector at those settings and of nothing else.
         # A result with no tag (every one made before the tag existed, all of them
         # Schmitt) renders exactly as it always did -- `prefix` is then "".
@@ -7595,14 +7775,14 @@ class StatsPanel(QWidget):
     #: How each detector's thresholds are spelled in the readout: (shown name, key in
     #: the result's ``thresholds``). The CUSUM pair reads "k" and "h", as on its form.
     _FDR_THRESHOLD_NAMES: dict[str, tuple[tuple[str, str], ...]] = {
-        "detect.schmitt": (("k_in", "k_in"), ("k_out", "k_out")),
+        "detect.schmitt": (("start", "k_in"), ("end", "k_out")),
         "detect.cusum": (("k", "cusum_k"), ("h", "cusum_h")),
     }
 
     @classmethod
     def _fdr_detector_label(cls, null_result: Mapping[str, Any]) -> str:
         """``"CUSUM (k 0.75, h 28, low-pass 5 kHz, events down)"`` / ``"CUSUM (k 0.75,
-        h 28, no low-pass, events down)"`` / ``"Schmitt (k_in 5, k_out 2, events down)"``,
+        h 28, no low-pass, events down)"`` / ``"Schmitt (start 5, end 2, events down)"``,
         or ``""``.
 
         Read from the ``detector`` and ``thresholds`` the owner stamps on a Null control
@@ -8240,6 +8420,34 @@ class _RefusalLedger:
 # ---------------------------------------------------------------------------
 # EventTable
 # ---------------------------------------------------------------------------
+class _ElidingValueButton(QPushButton):
+    """A flat button whose face is a value: left-aligned, cut with "…" to the width it is
+    given, and never a floor on the width of the dock. ``text()`` is the whole value."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setFlat(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt override)
+        return QSize(40, super().minimumSizeHint().height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        painter = QStylePainter(self)
+        option.text = ""
+        painter.drawControl(QStyle.CE_PushButton, option)
+        rect = self.rect().adjusted(6, 0, -6, 0)
+        text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, rect.width())
+        pen = self.palette().color(QPalette.ColorRole.ButtonText)
+        if self.property("dim"):
+            pen.setAlphaF(0.55)
+        painter.setPen(pen)
+        painter.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft, text)
+
+
 class _FixedLinesNote(QLabel):
     """A word-wrapping note that OWNS a fixed number of lines whether it says anything or not.
 
@@ -10543,7 +10751,7 @@ class SweepDialog(QDialog):
 
     def __init__(self, sweep_df: pd.DataFrame, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Threshold sweep (Schmitt k_in)")
+        self.setWindowTitle("Threshold sweep (Schmitt)")
         self._df = sweep_df.reset_index(drop=True)
         self._k_recommended = sweep_df.attrs.get("k_recommended")
         # `sweep_threshold` decides for itself whether its AAFT surrogate is a null for
@@ -10560,7 +10768,7 @@ class SweepDialog(QDialog):
         root = QVBoxLayout(self)
 
         self.plot = pg.PlotWidget()
-        self.plot.setLabel("bottom", "k (enter threshold, noise RMS)")
+        self.plot.setLabel("bottom", "Start threshold (× noise)")
         self.plot.setLabel("left", "n events")
         self.plot.addLegend()
         root.addWidget(self.plot)

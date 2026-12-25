@@ -264,9 +264,9 @@ def test_a_click_on_empty_inspector_panel_space_gives_way_to_the_pointer(
 
 
 @pytest.mark.parametrize("page, kind", [
-    ("Calibration", QtWidgets.QLineEdit),
+    ("Recording", QtWidgets.QLineEdit),
     ("Detect", QtWidgets.QAbstractSpinBox),
-    ("File info", QtWidgets.QAbstractItemView),
+    ("Recording", QtWidgets.QAbstractItemView),
 ], ids=["text_field", "spin_box", "table"])
 def test_the_inspector_panels_fields_and_tables_keep_their_keys(
         private_settings, qtbot, free_mouse, page, kind):
@@ -276,10 +276,7 @@ def test_the_inspector_panels_fields_and_tables_keep_their_keys(
     tv, vb = _arm(window, qtbot)
     tabs = window._inspector_tabs
     tabs.setCurrentIndex(next(i for i in range(tabs.count()) if tabs.tabText(i) == page))
-    if page == "Detect":
-        # 2026-11-11: the page opens on Preprocess, which since 8661d35 is the workspace
-        # overview and holds no spin box; Detection does.
-        window._analysis_panel.detection_panel.show_detection_tab()
+    window._file_info_panel.details.set_expanded(True)      # the table of facts is folded
     settle()
     field = next(w for w in window._inspector.findChildren(kind)
                  if w.isVisible() and w.isEnabled() and not isinstance(w, QtWidgets.QHeaderView))

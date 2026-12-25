@@ -1604,7 +1604,13 @@ class AnalysisPanel(QtWidgets.QWidget):
 
         self._title = _ElidedLabel("No channel selected")
         self._title.setStyleSheet("font-weight:600; font-size:13px;")
+        # One line over the tabs. It names the channel detection runs on; over the Recording
+        # page, where any channel can be calibrated, it names the file instead.
+        self._recording_title = _ElidedLabel("")
+        self._recording_title.setStyleSheet("font-weight:600; font-size:13px;")
+        self._recording_title.hide()
         root.addWidget(self._title)
+        root.addWidget(self._recording_title)
 
         # Built here, laid out in the results surface's status line below.
         self._stale = _StaleBanner(self._on_stale_action)
@@ -1677,6 +1683,11 @@ class AnalysisPanel(QtWidgets.QWidget):
             method_choices=self._detection.baseline_drift_method_choices(),
         )
         self._detection.set_baseline_widget(self._baseline_workspace)
+        # "Show on trace" on the Signal page is the baseline panel's own box, seen from there.
+        self._detection.baselineOverlayRequested.connect(self._baseline.show_track.setChecked)
+        self._baseline.show_track.toggled.connect(self._detection.set_baseline_overlay_shown)
+        self._baseline.viewStatusChanged.connect(self._detection.set_baseline_view_note)
+        self._detection.detectorPicked.connect(self._on_detector_picked)
         # Opening Analysis starts on the baseline workspace rather than leaving its
         # familiar overlay/residual controls hidden behind the Preprocess-section
         # switcher.  Signal-chain controls remain one explicit selection away.
@@ -2340,6 +2351,7 @@ class AnalysisPanel(QtWidgets.QWidget):
             self._sync_result_selector()
             return
         self._chosen_table[(doc_id, channel)] = module_id
+        self._list_follows_table(module_id)
         if module_id == self._active_detection and res is self._seeded_from:
             return
         # Another table is another form: the one leaving keeps its un-run edits as its
@@ -2359,6 +2371,33 @@ class AnalysisPanel(QtWidgets.QWidget):
         # AFTER the guard is down, and said once the table really is on screen: what listens
         # re-reads ``current_detection()`` and may call back into this panel.
         self.resultSwitched.emit()
+
+    def _list_follows_table(self, module_id: str) -> None:
+        """Put the detector list on the kind of form the table shown was made with: the ML
+        model's or a threshold detector's (`_set_active_detection` says which of the two).
+
+        For a table that was chosen or that just landed (a run, Undo). Going to another
+        recording leaves the list alone: with the ML model picked, one recording after
+        another is run with it, whatever tables they already hold."""
+        if module_id == _ML_MODULE_ID:
+            self._detection.pick_detector(DetectionPanel.ML_CHOICE)
+        elif module_id in (_MODULE_ID, _CUSUM_MODULE_ID) and self._detection.ml_selected():
+            self._detection.pick_detector(self._detection.detector_choice())
+
+    def _on_detector_picked(self, choice: str) -> None:
+        """The user picked a detector in the list: show that detector's table if it has one.
+
+        Between the two threshold detectors `_show_detector_choice` has already done it. This
+        is the other half, to and from the ML model, through the Table selector's own door,
+        so the form that leaves keeps its draft. No table of that detector: nothing moves.
+        A Manual or a Reconciled table on screen stays: no detector in the list names it."""
+        wanted = _ML_MODULE_ID if choice == DetectionPanel.ML_CHOICE else choice
+        if (self._sel is None or wanted == self._active_detection
+                or self._active_detection not in (_MODULE_ID, _CUSUM_MODULE_ID, _ML_MODULE_ID)):
+            return
+        index = self._result_selector.findData(wanted)
+        if index >= 0 and index != self._result_selector.currentIndex():
+            self._result_selector.setCurrentIndex(index)
 
     def _show_detector_choice(self, module_id: str) -> None:
         """The user moved the detector combo: show THAT detector's stored run, or nothing.
@@ -3303,8 +3342,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         if self._active_detection == _ML_MODULE_ID:
             if not res.params.get("model_path"):
                 return ("this ML result records no model path, so the same model cannot "
-                        "be run again; load a model on the ML tab (Inspector ▸ Detect ▸ "
-                        "ML) and press Run.")
+                        "be run again; load a model on the Detect tab (Detector ▸ "
+                        "Machine-learning model) and press Run.")
             return None
         replay = self._rerun_params(res)
         return (self._open_pore_reference_problem(replay) or self._notch_replay_why(replay)
@@ -3343,7 +3382,7 @@ class AnalysisPanel(QtWidgets.QWidget):
                 return (f"this run's stored {name} ({value:,.6g} Hz) is not below the Nyquist "
                         f"frequency of the recording's declared sample rate ({nyquist:,.6g} "
                         f"Hz). Re-run replays this run's STORED settings, never the box: set "
-                        f"a cutoff below {nyquist:,.6g} Hz on the Preprocess tab and press "
+                        f"a cutoff below {nyquist:,.6g} Hz on the Signal tab and press "
                         f"Detect.")
         freqs = params.get("notch_freqs")
         if params.get("notch_enabled") and freqs is not None:
@@ -3358,7 +3397,7 @@ class AnalysisPanel(QtWidgets.QWidget):
                         f"{', '.join(f'{f:,.6g}' for f in lines)} Hz) is below the Nyquist "
                         f"frequency of the recording's declared sample rate ({nyquist:,.6g} "
                         f"Hz). Re-run replays this run's STORED list, never the box: fix the "
-                        f"list in the Preprocess workspace (Preprocess tab ▸ Open "
+                        f"list in the Preprocess workspace (Signal tab ▸ Open "
                         f"Preprocess workspace…, Notch stage) and press Detect.")
         return None
 
@@ -3376,6 +3415,22 @@ class AnalysisPanel(QtWidgets.QWidget):
         ``Detect ▸ Measure event`` menu toggle to the same widget — the panel stays
         the owner; MainWindow only drives it, exactly as it does with detection."""
         return self._measure
+
+    def install_recording_page(self, page: QtWidgets.QWidget) -> None:
+        """Add MainWindow's Recording page as the first of the Inspector's tabs."""
+        self._detection.install_recording_page(page)
+        tabs = self._detection.mode_tabs
+
+        def follow(*_a) -> None:
+            on = tabs.currentWidget() is page
+            self._title.setVisible(not on)
+            self._recording_title.setVisible(on)
+
+        tabs.currentChanged.connect(follow)
+        follow()
+
+    def set_recording_title(self, text: str) -> None:
+        self._recording_title.setText(text)
 
     @property
     def detection_panel(self) -> DetectionPanel:
@@ -3873,7 +3928,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         if marker not in note:
             return
         self.runRefused.emit(
-            f"“lines” (Preprocess ▸ notch): {note.split(marker, 1)[1].strip()}")
+            f"“lines” (Preprocess workspace ▸ Notch): {note.split(marker, 1)[1].strip()}")
 
     # -- ML detection (off-thread through the same controller) ------------------------------------
     def _on_ml_notch_text_changed(self, text: str) -> None:
@@ -4027,8 +4082,8 @@ class AnalysisPanel(QtWidgets.QWidget):
                     f"{n_lines:,} lines and “notch lines” is capped at "
                     f"{_ML_NOTCH_MAX_LINES} — each line is one zero-phase filtfilt pass "
                     f"over the analysed range, so {n_lines:,} lines would be minutes of "
-                    f"filtering per run. Trim the notch list on the ML tab (Inspector ▸ "
-                    f"Detect ▸ ML) and run again.")
+                    f"filtering per run. Trim the notch list under More settings on "
+                    f"the Detect tab and run again.")
                 return False
         doc_id, channel = self._sel
         meta = self._session.document(doc_id).meta
@@ -4634,8 +4689,7 @@ class AnalysisPanel(QtWidgets.QWidget):
             if error:
                 summary += " · needs attention: " + str(error)
         self._baseline_workspace.sync_reference_summary(summary)
-        self._detection.sync_preprocess_summary(
-            summary, self._baseline_workspace.display_state_label.text())
+        self._detection.sync_preprocess_summary(summary)
 
     @staticmethod
     def _baseline_workspace_signature(params: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
@@ -6181,6 +6235,7 @@ class AnalysisPanel(QtWidgets.QWidget):
                     # its events populate the table/overlays regardless of which detector
                     # produced them.
                     self._set_active_detection(module_id)
+                    self._list_follows_table(module_id)
                     # ...and the form follows the table, here as on selection change and
                     # project reopen: "the settings on the tab are the settings that
                     # produced the table on screen" (`_seed_form_from`). This signal also
@@ -7607,8 +7662,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         if not runnable:
             meta = self._session.document(doc_id).meta
             if meta.sample_rate_hz is None:
-                return ("An event needs a sample rate for its dwell time: declare one in "
-                        "File info.")
+                return ("An event needs a sample rate for its dwell time: declare one on "
+                        "the Recording tab.")
             return "Events are added on a current channel."
         module_id = self.target_module_id(doc_id, channel)
         if module_id == CONSENSUS_MODULE_ID:
@@ -8148,7 +8203,7 @@ class AnalysisPanel(QtWidgets.QWidget):
             return None
         if self._session.document(doc_id).meta.sample_rate_hz is None:
             return ("Nothing was added: an event needs a sample rate for its dwell time. The "
-                    "readout works without one; declare a rate in File info to add events.")
+                    "readout works without one; declare a rate on the Recording tab to add events.")
         kind = self._session.effective_kind(doc_id, channel)
         return ("Nothing was added: events are added on a current channel, and this is a "
                 f"{kind.value} channel.")
@@ -8756,7 +8811,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         "no_signal": "This recording has no sample rate, so an open-pore window in "
                      "seconds has no meaning here.",
         "no_config": "The open-pore baseline controls are not set — open the "
-                     "Preprocess tab and choose (or probe for) a window.",
+                     "Signal tab, press Edit baseline… and choose (or probe for) a window.",
         "reconciled": _RECONCILED_BASELINE_REFUSAL,
         "stale_calibration": "Nothing was re-measured. Re-run first — the calibration "
                              "changed since this table was detected.",
@@ -9333,7 +9388,7 @@ class AnalysisPanel(QtWidgets.QWidget):
             if (direction[0] == old[0]
                     and self._baseline_workspace.output_mode() == _BASELINE_WORKSPACE_ZERO):
                 self._baseline_workspace.mark_preview_stale(
-                    "The sigma level that settles the polarity on auto (measure) changed — "
+                    "The sigma level that settles the polarity on Automatic changed — "
                     "refresh the comparison before relying on it.")
         # Recompute the preview if it is live and ANY stage is still on; clear when the
         # low-pass AND every pre-detection filter (notch / high-pass / detrend / savgol)
@@ -9354,11 +9409,11 @@ class AnalysisPanel(QtWidgets.QWidget):
         can only arrive from outside, through ``set_conditioning``. Until this call there
         was exactly one pusher — ``MainWindow._sync_processed_export``, which re-asks the
         form when a command menu opens or the Measure action re-syncs — so a filter
-        ticked on the Preprocess tab reached the Measure panel only if the user happened
+        ticked on the Signal tab reached the Measure panel only if the user happened
         to open a menu first. Before that it fell back to
         ``MeasurePanel._stored_detection_chain``, i.e. a STORED detection, and with none
         on this channel the *Processed signal* item stayed greyed and a measurement on it
-        was refused with "no filter stage is enabled on the Preprocess tab" — while the
+        was refused with "no filter stage is enabled on the Signal tab" — while the
         orange processed curve computed from that very form was on the plot. The
         measurement itself was never wrong; the panel was simply never told.
 
@@ -9787,7 +9842,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         rate_moved = any(v.name == "rate" and v.state == "changed" for v in verdicts)
         actions = {
             "rate": rerun if rate else (
-                "Declare the rate (Inspector ▸ File info ▸ Sample rate / time unit…), then "
+                "Declare the rate (Inspector ▸ Recording ▸ Sample rate / time unit…), then "
                 + rerun),
             "calibration": "Run detection" if reference_changed else rerun,
             "baseline": ("Run detection" if reference_changed else
@@ -10015,11 +10070,11 @@ class AnalysisPanel(QtWidgets.QWidget):
         prov = res.payload.provenance if isinstance(res.payload, EventSet) else None
         old = describe_stored_baseline(prov)
         if token == FALLBACK_CLAMPED:
-            now = (f"{cfg.describe()} — the Preprocess tab's {live.describe()}, CLAMPED to "
+            now = (f"{cfg.describe()} — the Signal tab's {live.describe()}, CLAMPED to "
                    f"this recording's {n * 1000 / fs:g} ms length, which is what a fresh run "
                    f"here would use")
         elif token is not None:
-            now = (f"{cfg.describe()} — the Preprocess tab's {live.describe()} cannot run "
+            now = (f"{cfg.describe()} — the Signal tab's {live.describe()} cannot run "
                    f"on this recording's {n:,} samples, so a fresh run here measures a "
                    f"global median")
         else:

@@ -44,8 +44,8 @@ IDLE, MEASURING, RESULT = "idle", "measuring", "result"
 #: unit shown (the two times are seconds in the analysis and milliseconds on screen), so a value
 #: is shown as the form will hold it.
 _SETTINGS: dict[str, tuple[str, str, str, int]] = {
-    "k_in": ("Start (k_in)", "Start", "sigma", 2),
-    "k_out": ("End (k_out)", "End", "sigma", 2),
+    "k_in": ("Start threshold", "Start", "sigma", 2),
+    "k_out": ("End threshold", "End", "sigma", 2),
     "cusum_k": ("Drift (k)", "Drift", "sigma", 3),
     "cusum_h": ("Threshold (h)", "Threshold", "sigma·samples", 2),
     "min_dwell_s": ("Min dwell", "Min dwell", "ms", 4),

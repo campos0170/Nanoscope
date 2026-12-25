@@ -246,7 +246,7 @@ def test_a_curation_of_the_table_ends_only_the_tables_half_of_a_pending_press(
     _undo(window)
 
     _reject_first(window)                          # a step on the press's own table
-    step = f"Change k_in {k_in:g} → {k_in + 1.0:g}"
+    step = f"Change start threshold {k_in:g} → {k_in + 1.0:g}"
     assert window._act_redo.text() == f"Redo {step}", (
         "the table's new step took the form's redo with it, or left a press that cannot run")
     _redo(window)
@@ -270,7 +270,7 @@ def test_a_hand_measurement_ends_only_the_tables_half_of_a_pending_press(
     qtbot.wait(5)
 
     assert [e for e in window._redo_journal if window._run_of(e) is not None] == []
-    assert window._act_redo.text() == f"Redo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    assert window._act_redo.text() == f"Redo Change start threshold {k_in:g} → {k_in + 1.0:g}"
 
 
 # ================================================================================================
@@ -397,7 +397,7 @@ def test_a_press_the_journal_no_longer_holds_is_carried_by_its_stacks(window, tm
 
     assert window._act_undo.text() == "Undo Re-run detection"
     _undo(window)
-    step = f"Change k_in {k_in:g} → {k_in + 1.0:g}"
+    step = f"Change start threshold {k_in:g} → {k_in + 1.0:g}"
     assert window._act_undo.text() == f"Undo {step}"
     _undo(window)
     assert _form(window) == first_form
@@ -421,7 +421,7 @@ def test_nothing_on_this_recording_is_never_said_while_this_recording_holds_step
     k_in = det.k_in.value()
     det.k_in.setValue(k_in + 1.0)
     _commit(window)
-    step = f"Undo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    step = f"Undo Change start threshold {k_in:g} → {k_in + 1.0:g}"
     assert window._act_undo.text() == step
 
     window._on_selection(doc_id, 1)
@@ -495,7 +495,7 @@ def test_ctrl_z_takes_a_curation_made_inside_the_pause_before_the_edit_it_found_
     _undo(window)
     assert _first_event_accepted(window), "the press named the curation and took the edit"
     assert det.k_in.value() == pytest.approx(k_in + 1.0)
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {k_in + 1.0:g}"
     _undo(window)
     assert det.k_in.value() == pytest.approx(k_in)
 
@@ -536,7 +536,7 @@ def test_an_edit_that_a_curation_separated_from_a_run_is_not_part_of_its_press(
     _undo(window)
     assert window._act_undo.text() == "Undo Curate event"
     _undo(window)
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 1.0:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {k_in + 1.0:g}"
 
 
 def test_redo_is_not_offered_while_a_typed_edit_waits_to_end_its_branch(window, tmp_path):
@@ -549,7 +549,7 @@ def test_redo_is_not_offered_while_a_typed_edit_waits_to_end_its_branch(window, 
     det.k_in.setValue(k_in + 1.0)
     _commit(window)
     _undo(window)
-    step = f"Change k_in {k_in:g} → {k_in + 1.0:g}"
+    step = f"Change start threshold {k_in:g} → {k_in + 1.0:g}"
     assert window._act_redo.text() == f"Redo {step}"
 
     _hold_the_pause(window)
@@ -595,7 +595,7 @@ def test_a_pending_press_is_named_without_its_form_half_while_an_edit_waits(
 def test_a_value_typed_after_a_redone_press_survives_an_event_undo(window, tmp_path, qtbot):
     """Measured in the review: run at k_in 5, change it to 3 and run again, Ctrl+Z, Ctrl+Shift+Z,
     type 5 ("let me try 5 again"), reject an event, Ctrl+Z on the curation: the form read 3, and
-    the menu still offered "Undo Change k_in 3 → 5" for an edit no longer on the form."""
+    the menu still offered "Undo Change start threshold 3 → 5" for an edit no longer on the form."""
     _install(window, tmp_path)
     det = _det(window)
     _first_table, _first_form, k_in = _press(window, qtbot)
@@ -610,7 +610,7 @@ def test_a_value_typed_after_a_redone_press_survives_an_event_undo(window, tmp_p
 
     assert det.k_in.value() == pytest.approx(k_in), (
         "the value typed after the redo was replaced by the table's run")
-    assert window._act_undo.text() == f"Undo Change k_in {k_in + 1.0:g} → {k_in:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in + 1.0:g} → {k_in:g}"
     assert window._analysis_panel.refresh_chain_status().kind == "differs", (
         "the chain notice says nothing about an edit nobody ran")
 

@@ -44,7 +44,6 @@ from nanoscope.gui.main_window import (
     _INSPECTOR_CHROME_WIDTH,
     _INSPECTOR_DEFAULT_WIDTH,
     _INSPECTOR_MAX_DEFAULT_WIDTH,
-    _INSPECTOR_NESTED_CHROME_WIDTH,
     MainWindow,
 )
 
@@ -103,7 +102,7 @@ def _controls_area(win: MainWindow) -> QtWidgets.QScrollArea:
 def test_the_inspector_opens_on_the_detect_page(win):
     """It opened on Calibration — by insertion order, not by a decision."""
     tabs = win._inspector_tabs
-    assert tabs.currentWidget() is win._analysis_panel
+    assert tabs.currentWidget() is win._analysis_panel.detection_panel._detection_page
     assert tabs.tabText(tabs.currentIndex()) == "Detect"
 
 
@@ -125,7 +124,8 @@ def test_calibration_keeps_its_own_door(win):
     """Choosing a different opening tab may not cost Calibration its way in: its tab is still
     there, and the reveal the workflow chip triggers still lands on it."""
     tabs = win._inspector_tabs
-    assert tabs.count() == 3
+    assert [tabs.tabText(i) for i in range(tabs.count())] == [
+        "Recording", "Signal", "Detect", "Manual"]
     assert win._cal_scroll in [tabs.widget(i) for i in range(tabs.count())]
     win._reveal_calibration_panel()
     QtWidgets.QApplication.processEvents()
@@ -153,7 +153,7 @@ def test_the_opening_width_is_derived_from_the_widest_page(win):
     widest = max(a.widget().minimumSizeHint().width()
                  for a in win._inspector_tabs.findChildren(QtWidgets.QScrollArea)
                  if a.widget() is not None)
-    wanted = widest + _INSPECTOR_CHROME_WIDTH + _INSPECTOR_NESTED_CHROME_WIDTH
+    wanted = widest + _INSPECTOR_CHROME_WIDTH
     expected = max(_INSPECTOR_DEFAULT_WIDTH,
                    min(wanted, win._inspector_width_ceiling(win.width())))
     assert expected <= _INSPECTOR_MAX_DEFAULT_WIDTH

@@ -142,7 +142,7 @@ def test_raw_is_the_default_and_is_the_calibrated_traces_own_welch_estimate(
         "Raw (calibrated)", "Processed (Preprocess chain)"]
     assert page._signal_combo.toolTip() == (
         "Raw: the calibrated trace.\n"
-        "Processed: the trace after the Detect tab's Preprocess chain as it is set now, "
+        "Processed: the trace after the Signal tab's filters as they are set now, "
         "applied to every compared recording. Normalize is left out.")
     assert page._recording_group.isAncestorOf(page._signal_combo)
     data, fs = _samples(session, doc_id)
@@ -257,7 +257,7 @@ def test_the_title_the_details_and_the_csv_name_the_basis(one, qtbot, tmp_path):
     assert page._plot.titleLabel.text == f"PSD — A.dat (processed: {LOWPASS_TEXT})"
     details = page.details_text().splitlines()
     assert details[0] == f"Signal: processed — {LOWPASS_TEXT}"
-    assert details[1] == "The Detect tab's Preprocess chain, applied to every curve."
+    assert details[1] == "The Signal tab's filters, applied to every curve."
     out = page.export_data(str(tmp_path / "noise.csv"))
     table = pd.read_csv(out)
     assert set(table["signal_basis"]) == {PROCESSED}
@@ -611,7 +611,7 @@ def test_the_common_chain_failures_are_plain_sentences(qapp, qtbot, tmp_path, mo
 def test_the_preprocess_scope_sentence_names_the_noise_page():
     assert SCOPE_SENTENCE == (
         "Used by Schmitt/CUSUM detection, Export processed trace and the Noise page's "
-        "Processed signal — not by the ML detector (ML tab ▸ Model preprocessing).")
+        "Processed signal — not by the ML detector, which has its own (Detect tab ▸ Machine-learning model).")
 
 
 # -- the cost of the whole-recording chain ---------------------------------------------------------

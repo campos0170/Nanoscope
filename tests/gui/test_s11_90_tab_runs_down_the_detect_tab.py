@@ -1,8 +1,8 @@
-"""S11-90: Tab runs down the Detect tab in the order it is drawn.
+"""S11-90: Tab runs down the Detect page in the order it is drawn.
 
-The Controls list and "Event reference..." are built last and drawn first, so real Tab presses
-reached them after the whole form and jumped back up the tab; in the Essential view "Show
-advanced tools..." was reached the same way.
+The page is put together from controls made in another order (the detector list is built after
+the thresholds and drawn above them, the run button is built early and drawn last), so real Tab
+presses could jump back up the page.
 """
 from __future__ import annotations
 
@@ -39,25 +39,31 @@ def _tab_stops(win, ap):
     return stops
 
 
-@pytest.mark.parametrize("level", ["advanced", "essential"])
-def test_tab_starts_at_the_top_row_and_never_moves_up(qtbot, private_settings, qapp, level):
+@pytest.mark.parametrize("folds_open", [False, True])
+def test_tab_starts_at_the_top_row_and_never_moves_up(qtbot, private_settings, qapp, folds_open):
     win = build_window(qtbot, size=(1512, 875))
     try:
         ap = win._analysis_panel
         det = ap.detection_panel
         win._reveal_detection_panel()
         det.show_detection_tab()
-        det.set_control_level(level)
+        for fold in (det.detection_advanced, det.detection_checks):
+            fold.set_expanded(folds_open)
+        det.set_runnable(True, "")
         settle(60)
-        stops = _tab_stops(win, ap)
+        stops = [w for w in _tab_stops(win, ap) if det._detection_page.isAncestorOf(w)]
 
-        tops = [w.mapTo(win, QtCore.QPoint(0, 0)).y() for w in stops]
-        assert all(later >= earlier - 12 for earlier, later in zip(tops, tops[1:])), tops
-        order = [det.control_level_selector, det.baseline_reference_button, det.detect_button,
-                 det.detector_combo]
+        order = [det.detector_list, det.k_in, det.k_out, det.min_dwell_s, det.polarity_override,
+                 det.detection_advanced.toggle,
+                 *([det.noise_policy, det.noise_window_s, det.max_dwell_s, det.merge_gap_ms]
+                   if folds_open else []),
+                 det.detection_checks.toggle,
+                 *([det.suggest_button, det.sweep_button, det.null_button, det.recovery_button]
+                   if folds_open else []),
+                 det.detect_button]
         assert [w for w in stops if w in order] == order
-        if level == "essential":
-            assert det.advanced_tools_button in stops
-            assert stops.index(det.advanced_tools_button) < stops.index(det.detector_combo)
+        tops = [w.mapTo(win, QtCore.QPoint(0, 0)).y() for w in stops]
+        assert all(later >= earlier - 12 for earlier, later in zip(tops, tops[1:])), [
+            (type(w).__name__, getattr(w, "text", str)(), y) for w, y in zip(stops, tops)][-6:]
     finally:
         close_window(win)

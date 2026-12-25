@@ -89,7 +89,7 @@ def test_the_arbitration_is_stamped_and_the_warning_names_the_filter():
     w = prov["polarity_warning"]
     assert w is not None
     assert "Savitzky-Golay" in w
-    assert "polarity override" in w
+    assert "Direction on the Detect tab" in w
     assert "disable the filter" in w
 
 
@@ -158,7 +158,7 @@ def test_ambiguous_vote_with_no_decisive_sample_mass_keeps_the_runs_but_warns():
     w = prov["polarity_warning"]          # ...but never silently.
     assert w is not None
     assert "low confidence" in w
-    assert "polarity override" in w
+    assert "Direction on the Detect tab" in w
 
 
 def test_weak_run_vote_corroborated_by_sample_mass_stands_without_a_warning():

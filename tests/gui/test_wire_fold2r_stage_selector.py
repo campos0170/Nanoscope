@@ -105,13 +105,11 @@ class _Column:
 
     def __init__(self, win: MainWindow) -> None:
         self.win = win
-        tabs = win._inspector.widget()
-        tabs.setCurrentIndex(next(i for i in range(tabs.count())
-                                  if tabs.tabText(i) == "Detect"))
+        win._reveal_detection_panel()
         settle(win)
         self.analysis: AnalysisPanel = win.findChild(AnalysisPanel)
         self.detection = self.analysis._detection
-        self.mode_tabs = self.detection.findChild(QtWidgets.QTabWidget)
+        self.mode_tabs = self.detection.mode_tabs
 
     def raise_page(self, title: str) -> None:
         for i in range(self.mode_tabs.count()):
@@ -130,8 +128,6 @@ def _build(qtbot, size) -> _Column:
     win.show()
     settle(win)
     col = _Column(win)
-    col.detection.set_control_level("advanced")
-    settle(win)
     return col
 
 
@@ -153,7 +149,6 @@ class _BareEditor:
         self.detection.resize(*_BARE_PANEL)
         self.detection.show()
         settle(self.detection)
-        self.detection.set_control_level("advanced")
         self.detection.show_signal_chain()
         settle(self.detection)
         self.area = self.detection.page_scrolls[self.detection._preprocess_page]
@@ -182,7 +177,7 @@ def test_the_filter_stage_selector_is_above_the_fold(isolated_settings, qtbot, s
     whole, on the stage the Inspector was on, and holds the keyboard."""
     col = _build(qtbot, size)
     det = col.detection
-    col.raise_page("Preprocess")
+    col.raise_page("Signal")
     # The shipped window: the in-page selector is not what is on screen.
     assert det.is_signal_chain_hosted() and not det.filter_selector.isVisible()
     door = det.preprocess_open_button
@@ -241,7 +236,7 @@ def test_the_detect_button_is_still_above_the_fold(isolated_settings, qtbot, siz
     page has nothing to scroll (range 0 at all three), so the window is taken down to its
     floor before the page is scrolled, and the test requires that the page then scrolls."""
     col = _build(qtbot, size)
-    col.raise_page("Detection")
+    col.raise_page("Detect")
     det = col.detection
     page, btn = det._detection_page, det.detect_button
     area = det.page_scrolls[page]
@@ -249,7 +244,9 @@ def test_the_detect_button_is_still_above_the_fold(isolated_settings, qtbot, siz
     assert bar.value() == 0
     assert_whole(btn, page)
     assert not area.isAncestorOf(btn) and det.page_actions[page].isAncestorOf(btn), (
-        "Detect is in the scrolled settings again, not in the pinned strip above them")
+        "Detect is in the scrolled settings again, not in the pinned strip under them")
+    det.detection_advanced.set_expanded(True)
+    det.detection_checks.set_expanded(True)
     # 450 asks for less than the window allows; it stops at its floor (521 with Results open).
     col.win.resize(col.win.width(), 450)
     settle(col.win)

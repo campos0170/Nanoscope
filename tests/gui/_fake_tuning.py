@@ -80,7 +80,7 @@ def make_suggestion(module_id: str = SCHMITT, *, current: dict | None = None,
             "Rectangular events planted in already-filtered noise are sharper than real ones, "
             "so events near or below this recording's rise time of 0.07 ms are found more often "
             "here than they would be in reality.",
-            "A low-pass in the Preprocess tab, or a larger Merge gap, reduces splitting; this "
+            "A low-pass on the Signal tab, or a larger Merge gap, reduces splitting; this "
             "tool does not change the Preprocess chain.",
         )
     candidates = pd.DataFrame([

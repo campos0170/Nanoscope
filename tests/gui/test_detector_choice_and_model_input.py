@@ -92,7 +92,6 @@ def test_the_thresholds_are_labelled_dimensionless_not_picoamps(qtbot):
     assert "σ" in panel.cusum_h.suffix()
     assert "NOISE SIGMAS" in panel.cusum_k.toolTip()
     assert "DIMENSIONLESS" in panel.cusum_h.toolTip()
-    assert "DIMENSIONLESS" in panel.detector_note.text()
 
 
 def test_switching_to_cusum_seeds_its_own_merge_and_dwell_defaults(qtbot):

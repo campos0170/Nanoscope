@@ -8,9 +8,6 @@ from PySide6 import QtCore, QtWidgets
 
 from .first_run_state import FIRST_RUN_DONE, FIRST_RUN_KEY, FIRST_RUN_PENDING, first_run_guide_due
 
-CONTROL_LEVEL_CHOICE_KEY = "onboarding/control_level_choice_v1"
-EXISTING_CONTROL_LEVEL_KEY = "inspector/detection_control_level"
-
 
 @dataclass(frozen=True)
 class GuideStep:
@@ -33,9 +30,9 @@ STEPS = (
         "numbers are already pA, sampling is 10,000 Hz, and the intended gain/offset are 1/0 with target "
         "units pA. CSV units may need declaring explicitly. Never copy this calibration to real data.",
         "I understand the time base and have checked the meaning of the current values.",
-        (("Show Calibration", "calibration"),)),
+        (("Show Recording", "calibration"),)),
     GuideStep("3 · Inspect noise and baseline",
-        "Open Event reference and choose a reference for THIS recording. Automatic retains the existing "
+        "Press Edit baseline on the Signal tab and choose a reference for THIS recording. Automatic retains the existing "
         "estimator: Estimate window settings proposes windows; Use proposed windows confirms them. The overlay "
         "before confirmation still uses the old windows. Known open-pore current accepts a signed current "
         "in calibrated pA, for example −120 pA, not its positive magnitude. Selected open-pore intervals "
@@ -53,13 +50,12 @@ STEPS = (
         "I inspected a quiet interval and checked whether the baseline tracks the open pore rather than events.",
         (("Show Open-pore baseline", "baseline"), ("Open / compute Noise spectrum…", "noise"))),
     GuideStep("4 · Detect candidates",
-        "Open Detection, inspect polarity, thresholds, dwell limits and the active processing chain, then "
-        "press Run detection yourself. Existing settings are preserved. Essential controls simplify the "
-        "view, not the analysis. Advanced controls remain available; enabled/nondefault settings are disclosed. "
+        "Open the Detect tab, inspect the direction, thresholds, dwell limits and the filters named beside "
+        "the run button, then press Detect yourself. Existing settings are preserved. Settings that are "
+        "rarely changed are folded under More settings, with their values in one line below it. "
         "A changed setting may make old results stale until you rerun.",
         "I checked the settings and compared the detected spans with the trace.",
-        (("Show Detection", "detection"), ("Use Essential controls", "essential"),
-         ("Use Advanced controls", "advanced"))),
+        (("Show Detect", "detection"),)),
     GuideStep("5 · Review the events",
         "Use Event inspector for one event and Event gallery for a collection. Inspect boundaries, baseline "
         "and shape; accept/reject deliberately. Automatically accepted candidates are not human-reviewed. "
@@ -90,7 +86,6 @@ class FirstAnalysisGuide(QtWidgets.QDialog):
     """Self-paced, modeless guidance. Checkmarks are learning notes, not validation."""
 
     actionRequested = QtCore.Signal(str)
-    controlLevelRequested = QtCore.Signal(str)
 
     def __init__(self, parent=None, *, context_provider=None, availability_provider=None):
         super().__init__(parent)
@@ -112,21 +107,6 @@ class FirstAnalysisGuide(QtWidgets.QDialog):
                                "Checkmarks mean ‘I checked this step’, not scientific certification.")
         note.setWordWrap(True)
         root.addWidget(note)
-        self.first_use_choice = QtWidgets.QGroupBox("Choose your starting control view")
-        choice_layout = QtWidgets.QVBoxLayout(self.first_use_choice)
-        choice_note = QtWidgets.QLabel(
-            "Essential shows the everyday controls; Advanced shows the full toolset. "
-            "This changes visibility only—not filters, thresholds, calibration or results. You can switch later.")
-        choice_note.setWordWrap(True)
-        choice_layout.addWidget(choice_note)
-        choices = QtWidgets.QHBoxLayout()
-        self.essential_choice = QtWidgets.QPushButton("Start with Essential")
-        self.advanced_choice = QtWidgets.QPushButton("Start with Advanced")
-        for button, level in ((self.essential_choice, "essential"), (self.advanced_choice, "advanced")):
-            button.clicked.connect(lambda _checked=False, value=level: self._choose_control_level(value))
-            choices.addWidget(button)
-        choice_layout.addLayout(choices)
-        root.addWidget(self.first_use_choice)
         split = QtWidgets.QSplitter()
         self.steps = QtWidgets.QListWidget()
         self.steps.setAccessibleName("First-analysis steps")
@@ -180,9 +160,6 @@ class FirstAnalysisGuide(QtWidgets.QDialog):
         self.refresh_context()
 
     def refresh_context(self):
-        settings = QtCore.QSettings()
-        self.first_use_choice.setVisible(not settings.contains(EXISTING_CONTROL_LEVEL_KEY)
-                                          and not settings.contains(CONTROL_LEVEL_CHOICE_KEY))
         key, text = self._context_provider() if self._context_provider else (None, "No recording selected")
         if key != self._context_key:
             self._checks = [False] * len(STEPS)
@@ -190,15 +167,6 @@ class FirstAnalysisGuide(QtWidgets.QDialog):
             self._update_step_names()
         self.context.setText(str(text))
         self._show_step(self.steps.currentRow())
-
-    def _choose_control_level(self, level):
-        if level not in {"essential", "advanced"}:
-            raise ValueError("Unknown control level")
-        # This explicit visibility preference is independent of a selected recording.
-        # Existing expert preferences are never changed merely by opening the guide.
-        QtCore.QSettings().setValue(CONTROL_LEVEL_CHOICE_KEY, level)
-        self.controlLevelRequested.emit(level)
-        self.first_use_choice.hide()
 
     def _show_step(self, index):
         if index < 0:
@@ -292,13 +260,12 @@ def claim_first_run(settings: QtCore.QSettings) -> bool:
     written.
 
     The claim has two steps. This call writes ``FIRST_RUN_KEY`` = "pending" and syncs it before it
-    returns; the Detection panel treats "pending" like "essential", so the first launch starts in
-    Essential. ``finish_first_run`` turns it into "essential" once the guide has opened. The answer
+    returns. ``finish_first_run`` turns it into "essential" once the guide has opened (the word is
+    what builds with an Essential view stored, and still read). The answer
     is True on the launch that made the claim and on every later launch that still finds it
     pending, so a first launch that died before its guide opened (a crash while the window was
-    built, a force-quit, a window closed at once) still gets the guide next time. It is a key of its
-    own because writing either control-level key would hide the "Start with Advanced" button in the
-    guide's first-use box. If the claim cannot be kept (a store that cannot be written) it is
+    built, a force-quit, a window closed at once) still gets the guide next time. If the claim
+    cannot be kept (a store that cannot be written) it is
     withdrawn and the answer is False: a first run that cannot be remembered would otherwise repeat
     on every launch.
     """

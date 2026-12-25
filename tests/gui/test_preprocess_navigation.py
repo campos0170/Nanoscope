@@ -75,11 +75,11 @@ def test_inspector_routes_open_one_workspace_without_editing_shared_settings(ben
     before = _snapshot(panel)
     win._reveal_detection_panel()
     det.show_preprocess_tab()
-    assert set(det.preprocess_route_buttons) == {"filters", "reference", "comparison"}
+    doors = {"filters": det.preprocess_open_button, "reference": det.baseline_reference_button,
+             "comparison": det.baseline_compare_button}
     owned = None
     for key in ("reference", "comparison", "filters", "reference"):
-        det.preprocess_route_buttons[key].click()
-        det.preprocess_open_button.click()
+        doors[key].click()
         ws = win._signal_conditioning
         assert ws is not None and ws.isVisible()
         if owned is None:

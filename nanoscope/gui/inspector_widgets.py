@@ -6,6 +6,8 @@ parameter either: it commits the focused field and clicks a button the panel alr
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+
 import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -84,46 +86,68 @@ def press_run_button(scope: QtWidgets.QWidget, button: QtWidgets.QAbstractButton
 
 
 class _FollowEnabled(QtCore.QObject):
-    """Keeps run-key shortcuts enabled exactly while their button is. A disabled shortcut
-    is skipped, so with the button greyed out the key reaches the focused widget as it did
-    before there was a run key (a table's cell editor commits on it, for one)."""
+    """Keeps run-key shortcuts enabled exactly while the button they press is. A disabled
+    shortcut is skipped, so with the button greyed out the key reaches the focused widget as it
+    did before there was a run key (a table's cell editor commits on it, for one)."""
 
-    def __init__(self, button: QtWidgets.QAbstractButton,
+    def __init__(self, current: Callable[[], QtWidgets.QAbstractButton],
+                 buttons: Sequence[QtWidgets.QAbstractButton],
                  shortcuts: list[QtGui.QShortcut]) -> None:
-        super().__init__(button)
+        super().__init__(buttons[0])
+        self._current = current
         self._shortcuts = shortcuts
-        self._sync(button)
-        button.installEventFilter(self)
+        self.sync()
+        for button in buttons:
+            button.installEventFilter(self)
 
-    def _sync(self, button: QtWidgets.QAbstractButton) -> None:
-        on = button.isEnabled()
+    def sync(self, *_args) -> None:
+        on = self._current().isEnabled()
         for shortcut in self._shortcuts:
             if shiboken6.isValid(shortcut) and shortcut.isEnabled() != on:
                 shortcut.setEnabled(on)
 
     def eventFilter(self, obj, event):  # noqa: N802 -- Qt API
         if event.type() == QtCore.QEvent.EnabledChange:
-            self._sync(obj)
+            self.sync()
         return False
 
 
-def install_run_key(scope: QtWidgets.QWidget,
-                    button: QtWidgets.QAbstractButton) -> list[QtGui.QShortcut]:
+def install_run_key(scope: QtWidgets.QWidget, button: QtWidgets.QAbstractButton, *,
+                    picked: tuple[Callable[[], QtWidgets.QAbstractButton], QtCore.SignalInstance,
+                                  QtWidgets.QAbstractButton] | None = None,
+                    except_in: QtWidgets.QWidget | None = None) -> list[QtGui.QShortcut]:
     """Make :data:`RUN_KEYS` press ``button`` while the keyboard is inside ``scope``.
 
     ``Qt.WidgetWithChildrenShortcut``, never a window shortcut: the key belongs to the panel
     that has the focus, so two scopes that do not contain one another can never both match
     one key press (Qt fires neither of an ambiguous pair), and a hidden scope (a tab not in
     front) matches nothing. The shortcuts are enabled only while ``button`` is, so a greyed
-    run button never swallows the key."""
+    run button never swallows the key.
+
+    ``picked`` is for a scope that belongs to two run buttons: a function that returns the one
+    to press now, the signal that says it may be the other one, and that other one.
+
+    ``except_in`` is a part of ``scope`` the button has nothing to do with: with the keyboard
+    there the key does nothing."""
+    current, moved, other = picked if picked is not None else ((lambda: button), None, None)
+
+    def press() -> None:
+        focus = QtWidgets.QApplication.focusWidget()
+        if except_in is not None and focus is not None and (
+                focus is except_in or except_in.isAncestorOf(focus)):
+            return
+        press_run_button(scope, current())
+
     shortcuts = []
     for key in RUN_KEYS:
         shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), scope)
         shortcut.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
         shortcut.setAutoRepeat(False)
-        shortcut.activated.connect(lambda s=scope, b=button: press_run_button(s, b))
+        shortcut.activated.connect(press)
         shortcuts.append(shortcut)
-    _FollowEnabled(button, shortcuts)
+    follower = _FollowEnabled(current, [b for b in (button, other) if b is not None], shortcuts)
+    if moved is not None:
+        moved.connect(follower.sync)
     return shortcuts
 
 
@@ -214,7 +238,15 @@ class InspectorScrollArea(QtWidgets.QScrollArea):
         self.setWidgetResizable(True)
         self.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.setMinimumSize(0, 0)
+        # Tab goes from control to control; the page scrolls to the one it reaches.
+        self.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.setWidget(content)
+
+    def show_ground(self):
+        """Paint nothing: a page of the Inspector is one colour, scrolled part and rows alike."""
+        self.widget().setAutoFillBackground(False)
+        self.viewport().setAutoFillBackground(False)
+        return self
 
     def sizeHint(self):  # noqa: N802
         return QtCore.QSize(240, 320)
@@ -224,9 +256,12 @@ class InspectorScrollArea(QtWidgets.QScrollArea):
 
 
 class Disclosure(QtWidgets.QWidget):
-    """Show/hide an existing widget without disabling it or changing its values."""
+    """Show/hide an existing widget without disabling it or changing its values.
 
-    def __init__(self, title: str, content: QtWidgets.QWidget, *, expanded=False, parent=None):
+    With a ``settings_key`` a click is remembered: the fold opens next time as it was left."""
+
+    def __init__(self, title: str, content: QtWidgets.QWidget, *, expanded=False, parent=None,
+                 settings_key: str = ""):
         super().__init__(parent)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -236,11 +271,16 @@ class Disclosure(QtWidgets.QWidget):
         self.toggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.toggle.setCheckable(True)
         self.toggle.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-        self.toggle.setStyleSheet('QToolButton { text-align: left; padding: 4px; }')
+        self.toggle.setStyleSheet(
+            'QToolButton { text-align: left; padding: 4px; border: none; font-weight: 600; }')
         self.content = content
         layout.addWidget(self.toggle)
         layout.addWidget(content)
         self.toggle.toggled.connect(self.set_expanded)
+        if settings_key:
+            expanded = str(QtCore.QSettings().value(settings_key, expanded)).lower() == "true"
+            self.toggle.clicked.connect(
+                lambda on: QtCore.QSettings().setValue(settings_key, bool(on)))
         self.set_expanded(expanded)
 
     def set_expanded(self, expanded: bool):
@@ -259,6 +299,7 @@ class PinnedActions(InspectorScrollArea):
     def __init__(self, content: QtWidgets.QWidget, parent=None):
         super().__init__(content, parent)
         self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setFocusPolicy(QtCore.Qt.NoFocus)      # Tab goes to what is on it, not to it
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         content.installEventFilter(self)
         self._sync_height()

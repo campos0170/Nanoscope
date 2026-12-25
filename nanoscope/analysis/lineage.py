@@ -421,7 +421,7 @@ def _judge_thresholds(made: MadeWith, now: LiveInputs, fs: float | None = None) 
     if not any(key in form for key in made.thresholds):
         return InputVerdict("thresholds", "unknown", "", "", "",
                             "Thresholds: the form's are not known, so they are not compared.")
-    # The chain notice's own judge and words ("k_in 5 → 6", "merge gap off → 1 ms"): one rule
+    # The chain notice's own judge and words ("start threshold 5 → 6", "merge gap off → 1 ms"): one rule
     # for whether a threshold moved, so the notice and this list cannot disagree. The polarity
     # the drift stage does not name is the notice's "Settings changed" too, so it is listed
     # here; it is recorded with the chain (``MadeWith.chain``).

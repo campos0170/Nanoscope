@@ -1239,8 +1239,8 @@ def pool_comparability(
                     f"{noun} were detected under "
                     f"{len(baseline_groups)} DIFFERENT baseline configurations:\n"
                     f"{_render(baseline_groups)}\n"
-                    "  Re-detect them under ONE baseline window (Preprocess ▸ "
-                    f"Baseline) {reading}, or plot a "
+                    "  Re-detect them under ONE baseline window (Signal tab ▸ "
+                    f"Edit baseline…) {reading}, or plot a "
                     f"baseline-independent metric ({alternatives})."
                 )
             elif unknown and not known:

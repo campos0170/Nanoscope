@@ -201,9 +201,9 @@ _KEYS = {
 _THRESHOLDS = {SCHMITT: ("k_in", "k_out"), CUSUM: ("cusum_k", "cusum_h")}
 _DETECTORS: dict[str, Callable[..., Any]] = {SCHMITT: detect_events, CUSUM: detect_events_cusum}
 _DETECTOR_NAMES = {SCHMITT: "Schmitt", CUSUM: "CUSUM"}
-#: The Detection tab's own row labels, so the text reads like the form it came from.
+#: The Detect tab's own row labels, so the text reads like the form it came from.
 _LABELS = {
-    "k_in": "Start (k_in)", "k_out": "End (k_out)", "merge_gap_s": "Merge gap",
+    "k_in": "Start threshold", "k_out": "End threshold", "merge_gap_s": "Merge gap",
     "cusum_k": "Drift (k)", "cusum_h": "Threshold (h)", "min_dwell_s": "Min dwell",
 }
 _MS_KEYS = ("merge_gap_s", "min_dwell_s")
@@ -563,8 +563,8 @@ class _Study:
         if direction not in (-1, 1):
             raise ValueError(
                 "The detector could not tell which way the events in this recording run, so "
-                "Suggest settings cannot tell which side of the baseline to measure on. Choose "
-                "the polarity Override (up or down) on the Detection tab and measure again.")
+                "Suggest settings cannot tell which side of the baseline to measure on. Set "
+                "Direction to Down or Up on the Detect tab and measure again.")
         self.polarity = int(direction)
         self.voted = True
         verdict = (provenance.get("polarity_evidence") or {}).get("verdict")
@@ -1068,7 +1068,7 @@ def _validate(rec: SynthRecording, request: TuningRequest) -> None:
     if request.module_id not in _DETECTORS:
         raise ValueError(
             "Suggest settings works with the Schmitt and CUSUM detectors only. Choose one of "
-            "them on the Detection tab and measure again.")
+            "them on the Detect tab and measure again.")
     rate = rec.sample_rate_hz
     if rate is None or not (math.isfinite(rate) and rate > 0):
         raise ValueError(
@@ -1235,9 +1235,9 @@ def _notes(st: _Study, out: _Outcome, changed: tuple[str, ...], false_chosen: Fa
             "uses one level for the whole recording, so on its noisier stretches it will fire "
             "more than counted here.")
     if split_chosen > _SPLIT_NOTED:
-        remedy = ("A low-pass in the Preprocess tab, or a larger Merge gap, reduces splitting; "
+        remedy = ("A low-pass on the Signal tab, or a larger Merge gap, reduces splitting; "
                   "this tool does not change the Preprocess chain." if st.module_id == SCHMITT
-                  else "A larger Merge gap on the Detection tab reduces splitting; this tool "
+                  else "A larger Merge gap on the Detect tab reduces splitting; this tool "
                        "leaves CUSUM's Merge gap as it is in the form.")
         notes.append(
             f"Events of 5 ms or longer still split into pieces in {split_chosen * 100:.0f} % of "
@@ -1283,7 +1283,7 @@ def _direction_note(st: _Study) -> str:
                 "no events stood out to vote with; the direction the detector falls back on "
                 f"(events running {way}) was used, and the planted-event table assumes it.")
     source = ("as the detector measured on this recording" if st.voted
-              else "as the polarity Override says")
+              else "as the Direction setting says")
     return f"Events were taken to go {way}, {source}."
 
 

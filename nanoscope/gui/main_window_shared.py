@@ -202,45 +202,26 @@ _FILE_DOCK_DEFAULT_WIDTH = 320
 # width, not the width itself: see _apply_default_dock_widths, which opens the dock wide
 # enough to SHOW its widest page (capped) rather than wide enough to hide half of it.
 #
-# WHY THIS STOPPED BEING ONE NUMBER. 460 opened the dock at a viewport of 420 px against
-# an Analysis control column whose natural width is 836, so the page came up with a
-# horizontal scrollbar and everything past x=420 — the protocol Save as…/Rename/Delete
-# buttons, the ML preset buttons, Null control…, Recovery map…, Merge all — was off the
-# right-hand edge of a 1512 px screen with no menu item and no shortcut behind it. A
-# scrollbar is not a door: five features were reported missing that were only off-screen.
+# 460 is the floor; the dock opens wider when a page needs more (see
+# _inspector_default_width). A page that is wider than its viewport takes a horizontal
+# scrollbar, and what lies past its edge is as good as missing: five features were once
+# reported gone that were only off-screen.
 _INSPECTOR_DEFAULT_WIDTH = 460
 # ...and the ceiling. The Inspector may not open so wide that the signal viewer — the thing
 # this application is for — stops being the widest column. On the 1512 px display this is
 # measured against, the three columns and their two separators are
 # 320 (file) + 12 (separators) + inspector + central = 1512, so an Inspector of 560 leaves
 # the viewer 620: wider than the Inspector, and wider than it than the file manager.
-# MEASURED with a fresh profile at the width the dock actually opens at (502, below): the
-# Analysis control column lays out in its 462 px viewport with NO horizontal scrollbar, and
-# every control the audit found off-screen (protocol Save as…/Rename/Delete, the ML preset
-# pair, Detect / Sweep threshold… / Null control… / Recovery map…, Merge all) sits whole
-# inside the window.
 # Above this the dock stays freely draggable — nothing here is a minimum or a maximum SIZE,
 # both docks still drag from ~137 px to the whole window — it is only where they OPEN.
 #
-# THIS IS A CEILING, NOT THE WIDTH. The dock used to open AT it, because the derivation
-# below asked each page for its *natural* width (the Analysis control column's sizeHint is
-# 646) and every page wants more than the cap, so the cap always won. Whether a control is
-# reachable is decided by the page's MINIMUM, not by its natural width, and the minimums are
-# much smaller. Asking for the minimum instead (see _inspector_default_width) opens the dock
-# at 502 px on this tree and hands the other 58 px back to the signal viewer — 678 px at
-# 1512, the widest column by 176 px. The ceiling now only bites if a page's MINIMUM grows
-# past it, which is the case it was written for.
+# THIS IS A CEILING, NOT THE WIDTH. The dock opens at the width its widest page needs at the
+# least (see _inspector_default_width); with one row of tabs and the settings folded that is
+# under 460, so it opens at 460. The ceiling only bites if a page's MINIMUM grows past it.
 _INSPECTOR_MAX_DEFAULT_WIDTH = 560
 #: Frame + vertical scrollbar between a dock's own width and the viewport its page is
-#: laid out in — measured (dock 460 -> viewport 420) and stable across the three pages.
+#: laid out in, with room to spare (dock 460 -> viewport 432 without the scrollbar).
 _INSPECTOR_CHROME_WIDTH = 40
-#: ...and one further nesting level of the same, for a page that lives inside a SECOND
-#: scroll area rather than directly in the dock's own. Measured at dock 560, as
-#: dock width minus viewport width: 6 px for a page sitting straight in the dock,
-#: 40 for the Analysis control column (one scroll area in), 64 for the Manual-measurement
-#: panel (two in). A nested page hides its minimum from its parent — that is why the dock
-#: cannot simply ask the tab widget — so the deepest allowance is the one to reserve.
-_INSPECTOR_NESTED_CHROME_WIDTH = 24
 #: One dock separator. Two of them stand between the three columns: measured at 1512, where
 #: 320 (file) + 620 (viewer) + 560 (inspector) = 1500 leaves exactly 12 px.
 _DOCK_SEPARATOR_WIDTH = 6

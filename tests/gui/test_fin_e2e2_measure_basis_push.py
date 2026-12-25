@@ -7,7 +7,7 @@ when the Analysis menu opens — so ticking *enable* on the Preprocess tab's low
 walking straight over to the Measure tab left the panel believing no chain existed. It
 fell back to ``_stored_detection_chain``, and on a channel with no stored detection the
 *Processed signal* item stayed greyed and a measurement on it was refused with "no filter
-stage is enabled on the Preprocess tab" — while the orange processed curve computed from
+stage is enabled on the Signal tab" — while the orange processed curve computed from
 that very form was drawn on the plot.
 
 The arithmetic was never the problem: on the owner's 15 s -1000 mV apo recording,
@@ -237,7 +237,7 @@ def test_with_nothing_ticked_the_refusal_still_names_the_preprocess_tab(build):
     assert not mp.processed_basis_available()
     assert mp.exact_measurement() is None, "it refuses rather than measuring raw silently"
     note = mp.basis_note()
-    assert "no filter stage is enabled on the Preprocess tab" in note
+    assert "no filter stage is enabled on the Signal tab" in note
     assert "no sample rate" not in note
 
 

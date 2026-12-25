@@ -301,7 +301,7 @@ def test_strip_locks_calibrate_and_detect_without_a_current_channel(win, tmp_pat
 def test_chip_click_reveals_the_calibration_panel(win, tmp_path):
     doc_id = _install(win, _current_doc(tmp_path))
     win._on_selection(doc_id, 0)
-    win._inspector_tabs.setCurrentWidget(win._analysis_panel)   # park on a different tab
+    win._reveal_detection_panel()   # park on a different tab
 
     win._calibration_chip.clicked.emit()
 
@@ -314,14 +314,14 @@ def test_strip_stage_click_routes_to_the_matching_reveal(win, tmp_path):
     win._on_selection(doc_id, 0)
 
     # CALIBRATE -> the Calibration tab
-    win._inspector_tabs.setCurrentWidget(win._analysis_panel)
+    win._reveal_detection_panel()
     win._workflow_strip.stageActivated.emit(Stage.CALIBRATE.value)
     assert win._inspector_tabs.currentWidget() is win._cal_scroll
 
     # DETECT -> the Analysis tab (DetectionPanel lives there)
     win._inspector_tabs.setCurrentWidget(win._cal_scroll)
     win._workflow_strip.stageActivated.emit(Stage.DETECT.value)
-    assert win._inspector_tabs.currentWidget() is win._analysis_panel
+    assert win._inspector_tabs.currentWidget() is win._analysis_panel.detection_panel._detection_page
 
 
 def test_clicking_a_strip_chip_routes_the_same_as_the_signal(win, tmp_path):
@@ -329,13 +329,13 @@ def test_clicking_a_strip_chip_routes_the_same_as_the_signal(win, tmp_path):
     a real click must reach the same reveal action."""
     doc_id = _install(win, _current_doc(tmp_path))
     win._on_selection(doc_id, 0)
-    win._inspector_tabs.setCurrentWidget(win._analysis_panel)
+    win._reveal_detection_panel()
 
     win._workflow_strip.stage_chip(Stage.CALIBRATE).clicked.emit()
     assert win._inspector_tabs.currentWidget() is win._cal_scroll
 
     win._workflow_strip.stage_chip(Stage.DETECT).clicked.emit()
-    assert win._inspector_tabs.currentWidget() is win._analysis_panel
+    assert win._inspector_tabs.currentWidget() is win._analysis_panel.detection_panel._detection_page
 
 
 def test_strip_curate_click_opens_the_event_inspector(win, tmp_path):

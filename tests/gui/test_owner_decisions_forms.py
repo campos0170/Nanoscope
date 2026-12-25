@@ -73,7 +73,7 @@ def _edited_k_in(w: MainWindow) -> tuple[float, float]:
     k_in = det.k_in.value()
     det.k_in.setValue(k_in + 2.0)
     _commit(w)
-    assert w._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 2.0:g}"
+    assert w._act_undo.text() == f"Undo Change start threshold {k_in:g} → {k_in + 2.0:g}"
     return k_in, k_in + 2.0
 
 
@@ -96,9 +96,9 @@ def test_a_first_table_landing_on_screen_keeps_the_edit(window, tmp_path):
     assert panel.form_drafts()[(doc_id, 0, S)]["detection"]["k_in"] == pytest.approx(typed)
     assert (doc_id, 0, None) not in panel.form_drafts()
     status = panel.refresh_chain_status()
-    assert status.kind == "differs" and "k_in" in status.sentence, status.sentence
+    assert status.kind == "differs" and "start threshold" in status.sentence, status.sentence
 
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {typed:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {typed:g}"
     _undo(window)
     assert _det(window).k_in.value() == pytest.approx(k_in)
     _redo(window)
@@ -122,7 +122,7 @@ def test_a_first_table_landing_off_screen_takes_the_draft(window, tmp_path):
     assert window._analysis_panel.form_key() == (doc_a, 0, S)
     assert _det(window).k_in.value() == pytest.approx(typed)
     assert window._analysis_panel._form_dirty
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {typed:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {typed:g}"
     _undo(window)
     assert _det(window).k_in.value() == pytest.approx(k_in)
 
@@ -160,7 +160,7 @@ def test_a_batch_launched_from_the_tuned_form_ran_the_edit(window, tmp_path, qtb
     # The edit produced THIS table, and since 2026-12-17 the table's own appearance is a step
     # too, so the press is a run's press like any other: one Ctrl+Z would take the detection
     # and the setting that led to it (3.6). Before that a first table had no step of its own,
-    # and the press named the edit alone ("Undo Change k_in …").
+    # and the press named the edit alone ("Undo Change start threshold …").
     assert window._act_undo.text() == "Undo Schmitt detection and 1 setting change"
     k_out = _det(window).k_out.value()
     _det(window).k_out.setValue(k_out + 0.5)
@@ -235,7 +235,7 @@ def test_undo_after_a_switch_takes_the_edit_before_it_and_keeps_the_detectors_kn
     k_in, typed = _edited_k_in(window)
     _combo(window, C)
     _commit(window)
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {typed:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {typed:g}"
 
     _undo(window)
     assert _det(window).k_in.value() == pytest.approx(k_in)
@@ -257,7 +257,7 @@ def test_an_edit_in_its_pause_at_a_switch_is_its_own_step(window, tmp_path):
 
     _combo(window, C)
     _commit(window)
-    assert window._act_undo.text() == f"Undo Change k_in {k_in:g} → {k_in + 2.0:g}"
+    assert window._act_undo.text() == f"Undo Change start threshold {k_in:g} → {k_in + 2.0:g}"
     scope = ("form", *window._analysis_panel.form_key())
     assert window._settings_history.undo_depth(scope) == 1
     _undo(window)

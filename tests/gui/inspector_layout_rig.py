@@ -25,9 +25,6 @@ def build(qtbot, size=(1512, 900), width=None):
     qtbot.addWidget(window)
     window.resize(*size)
     window.show()
-    tabs = window._inspector.widget()
-    tabs.setCurrentWidget(window._analysis_panel)
-    window._analysis_panel.detection_panel.set_control_level('advanced')
     if width is not None:
         window.resizeDocks([window._inspector], [width], QtCore.Qt.Horizontal)
     settle(window)
@@ -43,17 +40,24 @@ def show_page(window, title):
     every dock width, and "horizontal scrollbar not visible" is true of any hidden widget), so
     measuring it would prove nothing about the page on screen."""
     detection = window._analysis_panel.detection_panel
-    title = {'ML detector': 'ML', 'Manual measurement': 'Manual',
-             'Measure': 'Manual'}.get(title, title)
+    title = {'Preprocess': 'Signal', 'Detection': 'Detect', 'ML detector': 'ML',
+             'Manual measurement': 'Manual', 'Measure': 'Manual'}.get(title, title)
+    if title == 'ML':       # an entry of the Detect page's list, with a form of its own
+        detection.show_ml_tab()
+        settle(window)
+        return detection.page_scrolls[detection._ml_page]
     index = next(i for i in range(detection.mode_tabs.count())
                  if detection.mode_tabs.tabText(i) == title)
     detection.mode_tabs.setCurrentIndex(index)
-    if title == 'Preprocess':
+    if title == 'Signal':
         detection.show_signal_chain()
+    elif title == 'Detect':
+        detection.pick_detector(detection.detector_choice())
     settle(window)
-    if title == 'Preprocess' and getattr(detection, '_preprocess_workspace_hosted', False):
+    if title == 'Signal' and getattr(detection, '_preprocess_workspace_hosted', False):
         return detection.preprocess_overview_scroll
-    return detection.page_scrolls[detection.mode_tabs.currentWidget()]
+    page = detection.mode_tabs.currentWidget()
+    return page if page is window._cal_scroll else detection.page_scrolls[page]
 
 
 def owning_scroll(widget):

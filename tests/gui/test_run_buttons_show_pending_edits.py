@@ -189,7 +189,9 @@ def _type(qtbot, field, text: str) -> None:
 
 
 def _run_key_shortcuts(w: MainWindow) -> list:
-    out = list(_det(w).run_key_shortcuts) + list(w._cal_run_key_shortcuts)
+    det = _det(w)
+    out = [*det.run_key_shortcuts, *det.ml_run_key_shortcuts, *det.list_run_key_shortcuts,
+           *w._cal_run_key_shortcuts]
     if w._signal_conditioning is not None:
         out += list(w._signal_conditioning.run_key_shortcuts)
     return out
@@ -274,7 +276,7 @@ def test_undo_of_the_edit_takes_the_mark_away_and_redo_puts_it_back(window, tmp_
     window._on_edit_menu_about_to_show()             # commits the edit as one step
     _settle(window)
     assert _detect(window) == DOT
-    assert window._act_undo.text().startswith("Undo Change k_in")
+    assert window._act_undo.text().startswith("Undo Change start threshold")
     window._act_undo.trigger()
     _settle(window)
     assert _chip(window) == "" and _detect(window) == "Detect"
@@ -539,7 +541,7 @@ def test_ctrl_return_in_the_preprocess_tab_and_workspace_presses_detect(window, 
     window._reveal_detection_panel()
     det.show_preprocess_tab()
     QtWidgets.QApplication.processEvents()
-    route = det.preprocess_route_buttons["filters"]
+    route = det.baseline_reference_button
     _focus(qtbot, route)
     _key(route)
     assert len(runs) == 1
@@ -556,7 +558,7 @@ def test_ctrl_return_in_the_preprocess_tab_and_workspace_presses_detect(window, 
     assert runs[-1]["filter_cutoff_hz"] == pytest.approx(5_000.0)
 
 
-def test_ctrl_return_does_nothing_in_the_ml_tab_the_event_table_or_the_trace(window, tmp_path,
+def test_ctrl_return_does_nothing_on_an_ml_form_without_a_model_the_event_table_or_the_trace(window, tmp_path,
                                                                             qtbot):
     doc_id = _open(window, tmp_path)
     ap, det = window._analysis_panel, _det(window)
@@ -592,7 +594,7 @@ def test_the_run_keys_are_focus_scoped_and_never_ambiguous(window, tmp_path, qtb
     _open(window, tmp_path)
     window._open_signal_conditioning()
     shortcuts = _run_key_shortcuts(window)
-    assert len(shortcuts) == 4 * len(RUN_KEYS)
+    assert len(shortcuts) == 6 * len(RUN_KEYS)
     for shortcut in shortcuts:
         assert shortcut.context() == Qt.WidgetWithChildrenShortcut
         assert shortcut.key().toString() in RUN_KEYS
@@ -830,3 +832,106 @@ def test_a_plain_keypad_enter_presses_nothing_new(window, tmp_path, qtbot):
     # With Ctrl it is the run key.
     _key(panel._treat_as, Qt.Key.Key_Enter, CTRL | KEYPAD)
     assert len(commits) == 1 and window._session.calibration(doc_id, 0).gain == 2.0
+
+
+# ================================================================================================
+# D. The detector list, the table on screen and the run key are one question
+# ================================================================================================
+
+def test_the_run_key_on_the_signal_page_runs_the_detector_the_list_is_on(window, tmp_path, qtbot):
+    """With the ML model picked, the key on the Signal page used to run the Schmitt or CUSUM form
+    that was not in view."""
+    _open(window, tmp_path, detect=False)
+    det, runs = _det(window), _recorder(window)
+    ml = _clicks(det.ml_detect_button)
+    det.show_ml_tab()
+    det.show_preprocess_tab()
+    QtWidgets.QApplication.processEvents()
+    _focus(qtbot, det.baseline_reference_button)
+    _key(det.baseline_reference_button)
+    assert runs == [] and ml == [], "no model is loaded: nothing runs, and not the other detector"
+    det.ml_detect_button.setEnabled(True)
+    _key(det.baseline_reference_button)
+    assert runs == [] and ml == [True]
+    det.pick_detector("detect.schmitt")
+    _key(det.baseline_reference_button)
+    assert len(runs) == 1 and ml == [True]
+
+
+def test_picking_a_detector_leaves_a_manual_table_on_screen(window, tmp_path):
+    doc_id = _open(window, tmp_path)
+    ap, det = window._analysis_panel, _det(window)
+    selector = ap._result_selector
+    selector.setCurrentIndex(selector.findData("detect.manual"))
+    QtWidgets.QApplication.processEvents()
+    assert ap.current_detection().module_id == "detect.manual"
+    det.detectorPicked.emit("detect.schmitt")              # the entry the list is already on
+    assert ap.current_detection().module_id == "detect.manual"
+    assert ap._chosen_table[(doc_id, 0)] == "detect.manual"
+
+
+def test_a_table_that_lands_puts_the_list_on_its_detector(window, tmp_path, qtbot):
+    _open(window, tmp_path)
+    det = _det(window)
+    det.show_ml_tab()
+    assert det.ml_selected()
+    with qtbot.waitSignal(window._analysis_controller.finished, timeout=60_000):
+        window._analysis_panel.trigger_detection()
+    QtWidgets.QApplication.processEvents()
+    assert not det.ml_selected() and det.detector_list.currentData() == "detect.schmitt"
+
+
+def test_the_ml_model_picked_before_is_not_carried_into_a_project_that_names_another_page(window):
+    det = _det(window)
+    det.show_ml_tab()
+    for word, page in (("Preprocess", det._preprocess_page), ("Measure", det._measure_page),
+                       ("Detection", det._detection_page)):
+        det.pick_detector(det.ML_CHOICE)
+        assert det.show_page_word(word)
+        assert det.mode_tabs.currentWidget() is page and not det.ml_selected(), word
+
+
+def test_a_batch_does_not_run_a_form_that_is_not_in_view(window, tmp_path):
+    _open(window, tmp_path, detect=False)
+    det, said = _det(window), []
+    window._on_run_refused = said.append
+    window._analysis_controller.start = lambda *a, **k: pytest.fail("the batch started")
+    det.show_ml_tab()
+    window._batch_detect()
+    assert said == ["Batch detect runs Schmitt or CUSUM. Choose one under Detector in the Detect "
+                    "tab, check its settings and run the batch again."]
+
+
+def test_the_key_does_not_apply_a_calibration_from_the_files_part(window, tmp_path, qtbot):
+    _open(window, tmp_path, detect=False)
+    window._inspector_tabs.setCurrentWidget(window._cal_scroll)
+    QtWidgets.QApplication.processEvents()
+    presses = _clicks(_calibration(window)._btn_apply)
+    button = window._file_info_panel._edit_rate
+    _focus(qtbot, button)
+    _key(button)
+    assert presses == []
+    field = _calibration(window)._gain
+    _focus(qtbot, field)
+    _key(field)
+    assert presses == [True]
+
+
+def test_a_baseline_that_cannot_be_drawn_says_so_under_its_box(window, tmp_path):
+    _open(window, tmp_path, detect=False)
+    det, baseline = _det(window), window._analysis_panel.baseline_panel
+    det.show_preprocess_tab()
+    assert det.baseline_view_note.isHidden()
+    baseline.say_view_problem("The baseline could not be drawn here: no sample rate.")
+    assert det.baseline_view_note.isVisibleTo(det._preprocess_page)
+    assert det.baseline_view_note.text() == "The baseline could not be drawn here: no sample rate."
+    baseline.clear_view_status()
+    assert det.baseline_view_note.isHidden()
+
+
+def test_the_workspaces_door_to_the_models_preprocessing_shows_it(window, tmp_path):
+    _open(window, tmp_path, detect=False)
+    det = _det(window)
+    window._open_signal_conditioning()
+    window._reveal_ml_chain()
+    assert det.ml_selected() and det.ml_advanced.toggle.isChecked()
