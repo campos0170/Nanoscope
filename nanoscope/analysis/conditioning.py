@@ -492,13 +492,18 @@ def _stamp(value: float | None) -> float | None:
 
 def _detrend_algorithm_stamp(params: Mapping[str, Any]) -> dict[str, str]:
     """Generated algorithm identity, separate from editable conditioning inputs."""
-    from .baseline import baseline_endpoint_policy, baseline_sample_count_policy, baseline_mask_noise_policy
+    from .baseline import (
+        baseline_endpoint_policy, baseline_mask_noise_policy, baseline_sample_count_policy,
+        detrend_direction_policy,
+    )
 
     method = str(params.get("detrend_method", "block_median"))
     stamp = {}
     for key, policy in (("detrend_endpoint_policy", baseline_endpoint_policy(method)),
                         ("detrend_sample_count_policy", baseline_sample_count_policy(method)),
-                        ("detrend_mask_noise_policy", baseline_mask_noise_policy(method))):
+                        ("detrend_mask_noise_policy", baseline_mask_noise_policy(method)),
+                        ("detrend_direction_policy",
+                         detrend_direction_policy(params.get("polarity")))):
         if policy is not None:
             stamp[key] = policy
     return stamp

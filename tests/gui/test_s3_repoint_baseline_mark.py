@@ -184,12 +184,12 @@ def gate_a(tmp_path):
 
 @pytest.fixture
 def gate_b(tmp_path):
-    """20 ms open / 60 ms blocked — a pore blocked most of the time, so the proposal is
-    condemned by ``mask_fraction_ceiling`` alone, a check that says nothing about
-    `gate_a` (whose own three are base_vs_state, baseline_intrusion and overshoot).
+    """80 ms open / 20 ms blocked — the pore is open for less of the recording than a level
+    can be trusted at, so the proposal is condemned by that check alone; `gate_a`, blocked
+    for 40 % of the time, is condemned by ``mask_fraction_ceiling`` as well.
     That difference is what lets a test tell one recording's mark from the other's."""
     return _doc(tmp_path, "gate_b.dat",
-                _gating(500_000, 50_000.0, open_ms=20, blocked_ms=60,
+                _gating(500_000, 50_000.0, open_ms=80, blocked_ms=20,
                         level=120.0, depth=50.0, noise=2.0, seed=4), 50_000.0)
 
 
@@ -320,18 +320,18 @@ def test_the_mark_does_not_come_back_over_different_windows(
     _accept_condemned(window, qtbot)
     bp = window._analysis_panel.baseline_panel
 
-    bp.rough_s.setValue(2.0)         # a hand edit ends the mark: "these are not those"
-    bp.base_s.setValue(0.5)
+    bp.rough_s.setValue(4.0)         # a hand edit ends the mark: "these are not those"
+    bp.base_s.setValue(1.0)
     qtbot.wait(20)
     assert bp.accepted_condemned() == (), "a hand edit must end the mark"
-    _detect(window, qtbot)           # the table on screen is now measured with 2.0/0.5
+    _detect(window, qtbot)           # the table on screen is now measured with 4.0/1.0
 
     _install(window, plain)
     qtbot.wait(20)
     window._on_selection(doc_a, ch_a)
     qtbot.wait(50)
 
-    assert _windows(window) == (2.0, 0.5), (
+    assert _windows(window) == (4.0, 1.0), (
         f"setup: the round trip re-seeded {_windows(window)}, not the edited windows")
     assert bp.accepted_condemned() == (), (
         "the mark came back over windows that were never condemned or accepted: "

@@ -315,6 +315,43 @@ def with_recording_unit(quantity, units):
                    known=bool(declared) and units != 'mixed units', source='source-unit')
 
 
+#: The unit of a trace Preprocess's Normalize has rescaled, by mode, short enough for a column
+#: header (``sources.signal_domain_of`` is the same fact as a sentence).
+NORMALIZED_UNITS = MappingProxyType({
+    'zscore': 'σ', 'robust': 'noise σ', 'minmax': 'fraction of span',
+    'model_input': 'model input'})
+
+
+def normalized_unit(provenance):
+    """The unit of the currents of a table measured on a Normalized trace; '' when Normalize was
+    off. The run stamps the channel's own unit either way, so ask this before that stamp."""
+    if not (provenance or {}).get('normalize_enabled'):
+        return ''
+    mode = str(provenance.get('normalize_mode') or 'zscore')
+    return NORMALIZED_UNITS.get(mode, mode)
+
+
+def lacks_the_zero(provenance):
+    """Was this table detected with Normalize on by a version that took dI/I0 against the middle of
+    the scale? Later ones stamp ``zero_level``, where zero current lies on it."""
+    return bool(normalized_unit(provenance)) and 'zero_level' not in provenance
+
+
+def shared_unit(units):
+    """The one unit an axis gives several tables, from the :func:`normalized_unit` of each: None
+    where none was Normalized (a column then keeps the unit it spells), 'mixed units' where they
+    differ."""
+    seen = set(units)
+    if not any(seen):
+        return None
+    return seen.pop() if len(seen) == 1 else 'mixed units'
+
+
+def table_unit(provenance):
+    """The unit of a table's currents by its own record alone, for the file it is exported to."""
+    return normalized_unit(provenance) or (provenance or {}).get('units')
+
+
 def stored_units(session, doc_id, channel, fingerprint, stamp, *, manual=False, held=None):
     """The unit of currents measured on a channel under the ``(gain, offset)``
     ``fingerprint`` ("" when nothing declares one).
@@ -348,16 +385,20 @@ def stored_units(session, doc_id, channel, fingerprint, stamp, *, manual=False, 
 
 
 def result_units(session, result, *, held=None):
-    """The unit the currents of a stored ``AnalysisResult`` are in: :func:`stored_units`
-    for the calibration it was measured under and the unit stamped on its table."""
+    """The unit the currents of a stored ``AnalysisResult`` are in: the scale Normalize put them
+    on, else :func:`stored_units` for the calibration it was measured under and the unit stamped
+    on its table."""
+    # `_provenance`, not the property: a table counts its flags whenever that is read, and a
+    # figure asks this of every table it draws, several times in one redraw.
+    rescaled = normalized_unit(getattr(result.payload, '_provenance', None))
+    if rescaled:
+        return rescaled
     fingerprint = result.calibration_fingerprint
     try:
         live = tuple(session.calibration(result.doc_id, int(result.channel)).fingerprint())
         stamped = tuple(fingerprint) != live
     except (AttributeError, KeyError, IndexError, TypeError, ValueError):
         stamped = False
-    # Read only where it can matter: a table counts its flags whenever its provenance is read,
-    # and a figure asks this of every table it draws, several times in one redraw.
     provenance = (getattr(result.payload, 'provenance', None) or {}) if stamped else {}
     return stored_units(session, result.doc_id, result.channel, fingerprint,
                         provenance.get('units'), manual=provenance.get('detector') == 'manual',

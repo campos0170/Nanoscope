@@ -647,7 +647,6 @@ def test_ml_run_does_not_use_the_general_preprocess_chain(
 ):
     """Turning every Preprocess-tab stage on must not change what the model is fed."""
     import nanoscope.analysis.modules as modules_mod
-    import nanoscope.gui.analysis_panel as panel_mod
 
     wrapper = _use_fake_model(monkeypatch)
     calls: list[int] = []
@@ -657,10 +656,8 @@ def test_ml_run_does_not_use_the_general_preprocess_chain(
         calls.append(1)
         return real(*a, **k)
 
-    # Patch BOTH the definition site and the already-bound name in the GUI module,
-    # so a call through either import path is caught.
+    # Every route to the chain ends in this one function.
     monkeypatch.setattr(modules_mod, "preprocess_for_detection", _spy)
-    monkeypatch.setattr(panel_mod, "preprocess_for_detection", _spy)
 
     doc_id, channel = _install(window, _synth_doc(tmp_path))
     det = window._analysis_panel._detection

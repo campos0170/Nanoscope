@@ -43,7 +43,10 @@ N = 40_000
 
 #: The census, as of 2026-09-02. ``qualname`` per module file.
 DEFINITION = ("nanoscope/analysis/conditioning.py", "conditioned_trace")
-FROM_PROVENANCE = ("nanoscope/analysis/modules.py", "detection_signal")
+#: `detection_signal` is this one's array without the place of its zero.
+FROM_PROVENANCE = ("nanoscope/analysis/modules.py", "_detection_trace")
+#: The two doors to the conditioning stages: the array, and the array with its zero.
+_STAGES = {"preprocess_for_detection", "conditioned_with_zero"}
 #: WAS the census's third entry until 2026-09-02, when the queued delegation landed:
 #: ``AnalysisPanel._conditioned_from_form`` is now ``return conditioned_trace(raw, fs,
 #: params)`` and builds no chain of its own. Kept as a NAME so the test below can say
@@ -87,7 +90,7 @@ def _chain_builders() -> set[tuple[str, str]]:
             for child in ast.iter_child_nodes(node):
                 if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     names = _called_names(child)
-                    if {"preprocess_for_detection", "lowpass"} <= names:
+                    if "lowpass" in names and names & _STAGES:
                         found.add((rel, f"{prefix}{child.name}"))
                     stack.append((child, f"{prefix}{child.name}."))
                 elif isinstance(child, ast.ClassDef):

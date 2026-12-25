@@ -82,7 +82,9 @@ def choose_combo_item(combo: QtWidgets.QComboBox, want: str, what: str) -> str:
             f"panel would report THAT model's numbers.)")
     index = matches[0]
     combo.setCurrentIndex(index)
-    if combo.currentIndex() != index or combo.currentText() != keys[index]:  # pragma: no cover
+    # as it reads now: what the choice draws may have renamed it (a depth, to its scale)
+    now = str(key_for(index)) if callable(key_for) else combo.itemText(index)
+    if combo.currentIndex() != index or combo.currentText() != now:  # pragma: no cover
         raise RuntimeError(
             f"{what} {items[index]!r} did not take: the combo still reads "
             f"{combo.currentText()!r}")

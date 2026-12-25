@@ -194,7 +194,7 @@ def test_baseline_probe_uses_the_quantitative_trace_not_the_orange_preview(monke
     proposal = SimpleNamespace(
         config=object(), probe=SimpleNamespace(polarity=-1))
 
-    def fake_probe(data, fs, *, polarity):
+    def fake_probe(data, fs, *, polarity, zero=0.0):
         seen["probe_data"] = np.asarray(data).copy()
         seen["polarity"] = polarity
         return proposal
@@ -269,7 +269,7 @@ def test_baseline_probe_is_refused_under_a_user_open_pore_reference(monkeypatch,
         seen["conditioned"] = True
         return characterization_trace(data, fs, live_params)
 
-    def fake_probe(data, fs, *, polarity):
+    def fake_probe(data, fs, *, polarity, zero=0.0):
         seen["probe"] = True
         return SimpleNamespace(config=object(), probe=SimpleNamespace(polarity=-1))
 

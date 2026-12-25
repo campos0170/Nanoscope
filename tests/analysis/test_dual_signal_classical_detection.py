@@ -42,12 +42,21 @@ EVENTS = (
 )
 
 
-def _trace() -> np.ndarray:
+def _trace(depth: float = 30.0, stretch: int = 1) -> np.ndarray:
     rng = np.random.default_rng(0)
     raw = np.full(100_000, 100.0) + rng.normal(0.0, 1.5, 100_000)
     for start, stop in EVENTS:
-        raw[start:stop] -= 30.0
+        raw[start:start + stretch * (stop - start)] -= depth
     return np.ascontiguousarray(raw, dtype=np.float32)
+
+
+#: 4 to 8 ms blockades behind a 120 Hz high-pass: each one swings back above the level, and the vote
+#: on that trace takes the swings for the events.
+TRAP = {"hp_enabled": True, "hp_cutoff_hz": 120.0}
+
+
+def _trap() -> np.ndarray:
+    return _trace(depth=20.0, stretch=2)
 
 
 CASES = (
@@ -98,40 +107,41 @@ def test_no_highpass_adapter_rows_remain_identical_to_the_core(
     )
 
 
+@pytest.mark.parametrize("trap", [False, True], ids=["read right", "read wrong"])
 @pytest.mark.parametrize("module_cls,detector_params,expected_bounds", CASES)
 def test_auto_polarity_comes_from_measurement_branch(
-    context_factory, module_cls, detector_params, expected_bounds
+    context_factory, module_cls, detector_params, expected_bounds, trap
 ):
+    raw = _trap() if trap else _trace()
     params = {
         **detector_params,
         "min_dwell_s": 5e-4,
-        "hp_enabled": True,
-        "hp_cutoff_hz": 40.0,
+        **(TRAP if trap else {"hp_enabled": True, "hp_cutoff_hz": 40.0}),
     }
-    result = module_cls().run(context_factory(_trace(), fs=FS, params=params))
+    result = module_cls().run(context_factory(raw, fs=FS, params=params))
     prov = result.payload.provenance
     got = tuple(zip(result.payload.df["start_idx"], result.payload.df["end_idx"]))
 
-    candidate = preprocess_for_detection(_trace(), FS, params)
+    candidate = preprocess_for_detection(raw, FS, params)
     cfg, source = baseline_config_from_params(params)
     core = detect_events if module_cls is DetectSchmitt else detect_events_cusum
     direct, _ = core(candidate, FS, polarity=-1, baseline_config=cfg,
                      baseline_param_source=source, min_dwell_s=5e-4,
                      **detector_params)
-    assert got == tuple(zip(direct["start_idx"], direct["end_idx"]))
-    if expected_bounds is not None:
+    assert got and got == tuple(zip(direct["start_idx"], direct["end_idx"]))
+    if expected_bounds is not None and not trap:
         assert got == expected_bounds  # Independently planted Schmitt spans.
     assert prov["polarity_requested"] is None
     assert prov["polarity"] == -1
     assert prov["polarity_source"] == "measured"
     assert prov["detection_polarity"] == -1
-    # The unconstrained high-pass vote is the known trap; it remains auditable but
-    # is not allowed to choose the applied direction.
-    assert prov["detection_polarity_measured"] == +1
-    assert prov["candidate_signal_polarity_measured"] == +1
-    assert prov["polarity_domain_disagreement"] is True
-    assert prov["polarity_retry_after_highpass_mismatch"] is True
-    assert prov["candidate_localization_attempts"] == 2
+    # The unconstrained high-pass vote remains auditable, right or wrong, but is not
+    # allowed to choose the applied direction.
+    assert prov["detection_polarity_measured"] == (+1 if trap else -1)
+    assert prov["candidate_signal_polarity_measured"] == (+1 if trap else -1)
+    assert prov["polarity_domain_disagreement"] is trap
+    assert prov["polarity_retry_after_highpass_mismatch"] is trap
+    assert prov["candidate_localization_attempts"] == (2 if trap else 1)
 
 
 @pytest.mark.parametrize("module_cls,detector_params,_bounds", CASES)
@@ -279,10 +289,9 @@ def test_split_highpass_has_no_physical_depth_floor():
 
 def test_training_sidecar_keeps_both_signal_domains(context_factory):
     result = DetectSchmitt().run(context_factory(
-        _trace(), fs=FS,
+        _trap(), fs=FS,
         params={"k_in": 5.0, "k_out": 2.0, "min_dwell_s": 5e-4,
-                "hp_enabled": True, "hp_cutoff_hz": 40.0,
-                "hp_order": 4, "hp_kind": "butter"}))
+                **TRAP, "hp_order": 4, "hp_kind": "butter"}))
     meta = training_provenance(
         result.payload.provenance,
         source_file="synthetic.dat",
@@ -291,7 +300,7 @@ def test_training_sidecar_keeps_both_signal_domains(context_factory):
     contract = meta["detrend_contract"]
     assert contract["highpass_localization_only"] is True
     assert contract["characterization_hp_omitted"] is True
-    assert contract["hp_cutoff_hz"] == 40.0
+    assert contract["hp_cutoff_hz"] == TRAP["hp_cutoff_hz"]
     assert contract["hp_order"] == 4
     assert contract["hp_kind"] == "butter"
     assert contract["noise_rms_pA"] == pytest.approx(
@@ -308,9 +317,7 @@ def test_highpass_warning_describes_fixed_and_remaining_limits(
     context_factory, module_cls, detector_params, _bounds
 ):
     result = module_cls().run(context_factory(
-        _trace(), fs=FS,
-        params={**detector_params, "min_dwell_s": 5e-4,
-                "hp_enabled": True, "hp_cutoff_hz": 40.0}))
+        _trap(), fs=FS, params={**detector_params, "min_dwell_s": 5e-4, **TRAP}))
     warnings = [text for text in result.warnings if "High-pass was ON" in text]
     assert len(warnings) == 1
     text = warnings[0]

@@ -422,12 +422,13 @@ def build_contract(
 
     The direction comes from two whole-recording votes while they agree: `measured_polarity`,
     then `detect.detect_polarity` on the residual over the baseline built with the first answer.
-    Where they differ, the second cannot say, or the baseline leaves the one value that most
-    samples hold (`detect.leaves_the_commonest_value`), ``marked`` decides: the ``(start, end)``
-    spans of the events the person marked, read by :func:`marked_polarity`. With no span at
-    hand (``()``), or none that gives a sign, the first vote stands until an event is filed.
-    ``None``, from a caller that files no marked events, does as the detectors do: it takes the
-    second vote where it is measured, and on a baseline that leaves that value it is refused.
+    Where they differ, the second cannot say, the recording does not settle its direction
+    (`detect.direction_question`), or the baseline leaves the one value that most samples hold
+    (`detect.leaves_the_commonest_value`), ``marked`` decides: the ``(start, end)`` spans of the
+    events the person marked, read by :func:`marked_polarity`. With no span at hand (``()``), or
+    none that gives a sign, the first vote stands until an event is filed. ``None``, from a
+    caller that files no marked events, does as the detectors do: where the first vote is only
+    the ladder's it takes the second, if that one is measured, and it is refused where they ask.
 
     This runs the whole-recording baseline (about 0.3 s per 3 M samples) and the noise over it,
     so it belongs on a worker thread, never on a key press.
@@ -436,7 +437,9 @@ def build_contract(
         ValueError: with a sentence a person can act on, where the recording has no measurable
             noise, or its direction is in doubt and ``marked`` is ``None``.
     """
-    from .detect import DIRECTION_UNCLEAR, detect_polarity, leaves_the_commonest_value
+    from .detect import (
+        DIRECTION_UNCLEAR, detect_polarity, direction_question, leaves_the_commonest_value,
+    )
 
     sig = np.asarray(signal)
     fs = float(fs)
@@ -451,21 +454,28 @@ def build_contract(
             sig, fs, config=cfg, polarity=side, param_source=param_source, health=False,
             on_nonfinite="interpolate")
 
-    first = int(measured_polarity(votes_on, fs, config=cfg))
-    result = estimate(first)
+    first = measured_polarity(votes_on, fs, config=cfg)
+    result = estimate(int(first))
     noise = measurement_noise_rms(sig, result.baseline)
-    # Neither vote is safe alone. `measured_polarity` reads events longer than its two narrowest
-    # detrend windows (10 and 30 ms) from their edges and can get them backwards; the second
-    # vote can count the level steps of a gating pore instead of its events.
+    # Neither vote is safe alone. The first can still read a recording backwards where its
+    # excursions do not settle the direction; the second can count the level steps of a gating
+    # pore, or what a baseline that follows long events leaves of them.
     try:
         _, evidence = detect_polarity(votes_on, result.baseline)
     except ValueError:  # no noise to set a threshold with: nothing to check against
         evidence = {"verdict": "undetermined"}
     second = int(evidence["polarity"]) if evidence["verdict"] == "measured" else None
-    if leaves_the_commonest_value(result, votes_on, slice(None)):
-        if marked is None:
-            raise ValueError(DIRECTION_UNCLEAR)
-        second = None       # a coarsely digitised recording: the votes can be wrong together
+    if result.config.open_pore_reference is None:       # over a current the person gave, the vote is right
+        question = direction_question(first)
+        if not question and leaves_the_commonest_value(result, votes_on, slice(None)):
+            question = DIRECTION_UNCLEAR
+        if question:
+            if marked is None:
+                raise ValueError(question)
+            second = None       # the votes can be wrong together
+        elif marked is None and first.rests_on != "ladder":
+            second = int(first)
+    first = int(first)
     pol, pol_source = _decide_direction(sig, (first, second), marked)
     if pol != first:
         result = estimate(pol)

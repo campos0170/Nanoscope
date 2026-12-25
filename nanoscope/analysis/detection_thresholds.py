@@ -91,8 +91,8 @@ _LEVEL_CHANGING_STAGES: tuple[tuple[str, str], ...] = (
      "this table was detected after baseline-drift removal, so its thresholds follow the "
      "flattened signal, not the drifting trace drawn here."),
     ("normalize_enabled",
-     "this table was detected on a Normalized signal, whose thresholds are in sigmas of "
-     "that signal, not in the units drawn here."),
+     "this table was detected on a Normalized signal, whose thresholds are on that signal's "
+     "scale, not in the units drawn here."),
 )
 
 

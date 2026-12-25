@@ -48,14 +48,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks, peak_widths
 
 from .baseline import (
-    BaselineConfig, BaselineResult, characterisation_baseline, require_polarity,
+    BaselineConfig, BaselineResult, MeasuredDirection, characterisation_baseline,
+    measured_polarity, require_polarity,
 )
 from .cancel import CancelFlag, check_cancelled, propagate_cancel
 from .characterize import characterize
@@ -91,6 +92,8 @@ __all__ = [
     "detect_polarity",
     "forced_polarity_warning",
     "detect_events",
+    "DirectionUnclearError",
+    "direction_question",
     "follow_measured_direction",
     "gap_window_samples",
     "group_starts_by_gap",
@@ -217,6 +220,7 @@ def detect_polarity(
     baseline: np.ndarray | float,
     *,
     k: float = 5.0,
+    zero: float = 0.0,
 ) -> tuple[int, dict[str, Any]]:
     """Decide which way events point by counting coherent excursions each way.
 
@@ -225,6 +229,8 @@ def detect_polarity(
         baseline: Local open-pore current in pA, scalar or same length as
             `current`.
         k: Threshold in units of the MAD-based noise RMS of the residual.
+        zero: Where zero current lies on `current` (0, except on a trace that Normalize
+            has moved). Only `physical` is judged by it.
 
     Returns:
         `(polarity, evidence)`. `polarity` is the factor that makes
@@ -387,13 +393,13 @@ def detect_polarity(
 
     med_base = float(np.median(base))
     excursion_sign = -1 if polarity == -1 else 1
-    if verdict in ("undetermined", "tie") or med_base == 0.0:
+    if verdict in ("undetermined", "tie") or med_base == zero:
         physical = "unknown"
     else:
         # |I| falls when the current moves toward zero, i.e. when the excursion
         # opposes the sign of the open-pore current.
         physical = (
-            "blockade" if excursion_sign * np.sign(med_base) < 0 else "enhancement"
+            "blockade" if excursion_sign * np.sign(med_base - zero) < 0 else "enhancement"
         )
 
     evidence: dict[str, Any] = {
@@ -420,7 +426,13 @@ def detect_polarity(
     return polarity, evidence
 
 
-def forced_polarity_warning(evidence: dict[str, Any], polarity: int) -> str | None:
+#: How the advisory of `forced_polarity_warning` begins.
+OVERRIDE_DOUBTED = "Override is forcing events"
+
+
+def forced_polarity_warning(evidence: dict[str, Any], polarity: int,
+                            signal: np.ndarray | None = None, fs: float = 0.0,
+                            zero: float = 0.0) -> str | None:
     """The advisory for a polarity the USER forced against a direction measured decisively,
     or ``None``.
 
@@ -441,23 +453,45 @@ def forced_polarity_warning(evidence: dict[str, Any], polarity: int) -> str | No
     quoted as runs and the sample mass as samples (`reported_vote`), the same rule the
     arbitration warning follows, so no count is printed under the wrong noun. Nothing is
     computed here that changes a detection: it reads the evidence the run already made.
+
+    With the ``signal`` the run detected on, the recording is asked as well, and where its own
+    excursions say a direction that goes before the vote: over a baseline that follows long events
+    the residual can vote decisively for either side. Where the recording does not settle its
+    direction (:func:`direction_question`) the Override is what the app told the person to set,
+    and nothing doubts it. A run over an open-pore current the person supplied hands in no
+    ``signal``: the vote over that current is the best measurement there is.
     """
-    try:
-        measured = int(evidence["polarity"])
-        forced = int(polarity)
-        confidence = float(evidence["confidence"])
-    except (KeyError, TypeError, ValueError):
+    if polarity not in (-1, 1):
         return None
-    if (evidence.get("verdict") != "measured" or measured not in (-1, 1)
-            or forced not in (-1, 1) or measured == forced
-            or not confidence >= _RUN_VOTE_DECISIVE):
+    known = None
+    if signal is not None:
+        known = _recordings_direction(signal, fs, float(evidence.get("k", 5.0)), zero=zero)
+    if known is not None and known.question:
         return None
+    forced = int(polarity)
+
+    def decisive(vote: dict[str, Any]) -> bool:
+        try:
+            return (vote.get("verdict") == "measured" and int(vote["polarity"]) == -forced
+                    and float(vote["confidence"]) >= _RUN_VOTE_DECISIVE)
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    if known is not None and known.rests_on != "ladder":
+        if int(known) == forced:
+            return None
+        if not decisive(evidence):
+            evidence = _by_the_recording(known, evidence)
+    if not decisive(evidence):
+        return None
+    measured, confidence = -forced, float(evidence["confidence"])
     word = {-1: "down", 1: "up"}
     n_measured = evidence["n_down"] if measured == -1 else evidence["n_up"]
     n_forced = evidence["n_down"] if forced == -1 else evidence["n_up"]
-    unit = "samples" if evidence.get("reported_vote") == "coherent_samples" else "runs"
+    unit = "samples" if evidence.get("reported_vote") in (
+        "coherent_samples", "long_excursions") else "runs"
     return (
-        f"Override is forcing events {word[forced]} (polarity={forced:+d}), but the "
+        f"{OVERRIDE_DOUBTED} {word[forced]} (polarity={forced:+d}), but the "
         f"recording measures events {word[measured]} ({n_measured} {word[measured]} against "
         f"{n_forced} {word[forced]} coherent {unit}, confidence {confidence:.2f}); if that "
         "is not intended, set Override to auto (measure)."
@@ -487,6 +521,21 @@ def _exclusion_samples(
         if i1 > i0:
             out.append((i0, i1))
     return _merge_intervals(out)
+
+
+def _kept_samples(excluded: Sequence[tuple[int, int]], n: int) -> np.ndarray | None:
+    """Which of ``n`` samples are analysed, or None where nothing is excluded."""
+    if not excluded:
+        return None
+    kept = np.ones(n, dtype=bool)
+    for i0, i1 in excluded:
+        kept[i0:i1] = False
+    return kept
+
+
+def _analysed(trace: np.ndarray, kept: np.ndarray | None) -> np.ndarray:
+    """``trace`` without what is excluded: nothing in there has a say in the direction."""
+    return trace if kept is None else trace[kept]
 
 
 # ---------------------------------------------------------------------------
@@ -742,6 +791,57 @@ DRAWN_DIRECTION_UNCLEAR = (
 )
 
 
+class DirectionUnclearError(ValueError):
+    """An Auto run stopped because the recording does not settle which way its events run. The
+    text says what to set; ``likelier`` is the direction it would have taken."""
+
+    def __init__(self, text: str, likelier: int) -> None:
+        super().__init__(text)
+        self.likelier = int(likelier)
+
+
+#: Ends what a run asks. An Override gives the automatic baseline its side and not its level, which
+#: is the one the pore is on most of the time. On pores blocked for 55 to 85 % of the time the right
+#: Override alone found 0 to 31 % of the events (means of four recordings each); with the open-pore
+#: current given it was 80 to 100 %.
+_BLOCKED_MOST_OF_THE_TIME = (
+    " If the pore is blocked most of the time, also choose Known open-pore current under Event "
+    "reference and enter that current in pA: without it most events are missed.")
+
+
+def direction_doubt(known: MeasuredDirection) -> tuple[str, str] | None:
+    """Where ``known`` (`baseline.measured_polarity`) leaves the direction open: why, and what to
+    set. None where it does not."""
+    if not known.question:
+        return None
+    way, other = ("up", "down") if known > 0 else ("down", "up")
+    share = f"for {100.0 * known.share:.0f} % of the time"
+    set_to = "Set Override, under Polarity, to events"
+    return {
+        "blocked_or_raised": (
+            f"{share} the current is further from zero than the level it is on most of the time",
+            f"{set_to} {other} if the events are blockades, or to events {way} if they raise the "
+            "current."),
+        "two_levels": (
+            f"{share} the current is {'above' if known > 0 else 'below'} the level it is on most "
+            "of the time, and it has no zero to tell the open pore by",
+            f"{set_to} down if the upper level is the open pore, or to events up if the lower one "
+            "is."),
+        "brief_against_long": (
+            f"long excursions run {way} and the brief ones within them run {other}",
+            f"{set_to} {way} if the long ones are the events, or to events {other} if the brief "
+            "ones are."),
+    }[known.question]
+
+
+def direction_question(known: MeasuredDirection) -> str | None:
+    """What an Auto run asks where :func:`direction_doubt` has something to say, or None."""
+    doubt = direction_doubt(known)
+    return doubt and (
+        f"The direction of the events cannot be measured on this recording: {doubt[0]}. {doubt[1]}"
+        f"{_BLOCKED_MOST_OF_THE_TIME}")
+
+
 def leaves_the_commonest_value(result: BaselineResult, cur: np.ndarray, span: slice) -> bool:
     """Does the baseline leave the one value that more than half the samples of ``cur`` hold?
 
@@ -764,6 +864,24 @@ def leaves_the_commonest_value(result: BaselineResult, cur: np.ndarray, span: sl
     return float(np.mean(away)) > _COMMONEST_VALUE_LEFT
 
 
+def _recordings_direction(
+    signal: np.ndarray, fs: float, k: float, config: BaselineConfig | None = None,
+    zero: float = 0.0,
+) -> MeasuredDirection | None:
+    """`measured_polarity` for excursions beyond ``k`` sigma, or where those leave the direction
+    open and the 5 sigma of the door settle it, for the door's. Remembered for the array the door
+    was handed. None on a trace it refuses, which every later step refuses in its own words."""
+    try:
+        known = measured_polarity(signal, fs, config=config, k=k, zero=zero)
+        if known.question:
+            usual = measured_polarity(signal, fs, config=config, zero=zero)
+            if usual.rests_on != "ladder" and not usual.question:
+                return usual
+        return known
+    except ValueError:
+        return None
+
+
 def follow_measured_direction(
     result: BaselineResult,
     cur: np.ndarray,
@@ -778,62 +896,132 @@ def follow_measured_direction(
     span: slice = slice(None),
     cancel: CancelFlag | None = None,
     ask: str | None = DIRECTION_UNCLEAR,
+    zero: float = 0.0,
+    kept: np.ndarray | None = None,
 ) -> tuple[BaselineResult, tuple[int, dict[str, Any]] | None]:
-    """The estimate an Auto run measures on, and `detect_polarity`'s vote over it.
+    """The estimate an Auto run measures on, and the vote over it that `detect_polarity` returns.
 
-    Under Direction: Auto the door guesses which way the events run before it masks them, and
-    events longer than its two narrowest detrend windows (10 and 30 ms) can outvote the truth
-    (S11-10): the mask points away from the events, the baseline is pulled into them and depths
-    read a few percent shallow. So ``result``, the door's estimate of ``signal``, is judged by
-    the detector's vote on the residual ``cur - result.baseline[span]``. Where that measures a
-    direction the door did not mask, the estimate is taken once more with it, as a run with
-    that Override takes it. It is kept when the two agree, nothing was measured, or it has no
-    side (a user's open-pore reference). Once: there is no second rebuild.
+    Under Direction: Auto the door measures which way the events run before it masks them, for
+    excursions beyond 5 sigma. This settles it for the run, whose excursions are those beyond
+    ``k``, and makes ``result``, the door's estimate of ``signal``, the one a run with that
+    Override takes:
 
-    The vote is None where there is no noise to take one with; the caller then meets the same
-    refusal it did before.
+    * Where the recording's own excursions beyond ``k`` say it (`measured_polarity`, resting on
+      brief or long ones), that is the direction. The vote on the residual
+      ``cur - result.baseline[span]`` does not overturn it: over a baseline that follows events
+      longer than its window, what is left of them votes the other way.
+    * Where they do not, that vote decides (S11-10). It is kept when the two agree or nothing was
+      measured.
+    * An estimate with no side (a user's open-pore reference) is right as it is, and the vote
+      over it is the best measurement there is.
+
+    ``zero`` is where zero current lies on ``signal``: it tells a blockade from an event that
+    raises the current. ``kept`` marks the samples analysed where some are excluded: only they
+    are asked. The estimate is taken once more at most. The vote is None where there is
+    no noise to take one with; the caller then meets the same refusal it did before.
 
     Raises:
-        ValueError: ``ask``, where the estimate leaves the value most samples hold
-            (:func:`leaves_the_commonest_value`): both votes can then be wrong together. Nothing
-            is raised with ``ask`` None, for a detector that has no Override to set and for a
-            caller that judges the estimate itself.
+        DirectionUnclearError: where the recording does not settle its direction
+            (:func:`direction_question`), or with the text ``ask`` where the estimate leaves the
+            value most samples hold (:func:`leaves_the_commonest_value`). Nothing is raised with
+            ``ask`` None, for a detector that has no Override to set and for a caller that judges
+            the estimate itself.
     """
+    known = None
+    if result.polarity in (-1, 1):
+        # what is asked about is the span analysed: the voltage can be another beyond it
+        known = _recordings_direction(
+            _analysed(signal if cur.size == signal.size else signal[span], kept),
+            fs, k, config, zero)
+        question = None if known is None else direction_question(known)
+        if ask and question:
+            raise DirectionUnclearError(question, known)
+        if known is not None and known.rests_on == "ladder":
+            known = None
     result, vote = _follow_the_vote(
-        result, cur, signal, fs, k=k, config=config, param_source=param_source, health=health,
-        cache=cache, span=span, cancel=cancel)
+        result, cur, signal, fs, known=known, k=k, config=config, param_source=param_source,
+        health=health, cache=cache, span=span, cancel=cancel, zero=zero, kept=kept)
     if ask and leaves_the_commonest_value(result, cur, span):
-        raise ValueError(ask)
+        raise DirectionUnclearError(ask, result.polarity)
     return result, vote
 
 
 def _follow_the_vote(
-    result: BaselineResult, cur: np.ndarray, signal: np.ndarray, fs: float, *, k: float,
-    config: BaselineConfig | None, param_source: str, health: bool, cache: bool, span: slice,
-    cancel: CancelFlag | None,
+    result: BaselineResult, cur: np.ndarray, signal: np.ndarray, fs: float, *,
+    known: MeasuredDirection | None, k: float, config: BaselineConfig | None, param_source: str,
+    health: bool, cache: bool, span: slice, cancel: CancelFlag | None, zero: float,
+    kept: np.ndarray | None,
 ) -> tuple[BaselineResult, tuple[int, dict[str, Any]] | None]:
-    """:func:`follow_measured_direction` without its question."""
+    """:func:`follow_measured_direction` without its questions. ``known``: the direction the
+    recording's excursions say, or None where the vote on the residual is to say it."""
+    def says(vote: tuple[int, dict[str, Any]], direction: int) -> bool:
+        return vote[1]["verdict"] == "measured" and vote[0] == direction
+
+    def vote_over(estimate: BaselineResult) -> tuple[int, dict[str, Any]]:
+        return detect_polarity(_analysed(cur, kept), _analysed(estimate.baseline[span], kept),
+                               k=k, zero=zero)
+
     try:
-        vote = detect_polarity(cur, result.baseline[span], k=k)
+        vote = vote_over(result)
     except ValueError:
         return result, None
-    measured = vote[0]
-    if (vote[1]["verdict"] != "measured" or result.polarity not in (-1, 1)
-            or measured == result.polarity):
-        return result, vote
-    check_cancelled(cancel)
-    again = characterisation_baseline(
-        signal, fs, config=config, polarity=measured, param_source=param_source,
-        health=health, cache=cache)
-    try:
-        revote = detect_polarity(cur, again.baseline[span], k=k)
-    except ValueError:
-        return again, None
-    # The record describes the residual the rows are measured on. Should that one point the
-    # other way again, the first vote stands: it is what chose this direction.
-    if revote[1]["verdict"] == "measured" and revote[0] == measured:
-        return again, revote
-    return again, vote
+    wanted = int(known) if known is not None else vote[0]
+    if result.polarity in (-1, 1) and wanted != result.polarity and (
+            known is not None or vote[1]["verdict"] == "measured"):
+        check_cancelled(cancel)
+        result = characterisation_baseline(
+            signal, fs, config=config, polarity=wanted, param_source=param_source,
+            health=health, cache=cache)
+        try:
+            revote = vote_over(result)
+        except ValueError:
+            return result, None
+        # The record describes the residual the rows are measured on. Should that one point the
+        # other way again, the first vote stands: it is what chose this direction.
+        if known is not None or says(revote, wanted):
+            vote = revote
+    if known is not None and not says(vote, wanted):
+        vote = wanted, _by_the_recording(known, vote[1], zero)
+    return result, vote
+
+
+def _by_the_recording(known: MeasuredDirection, evidence: dict[str, Any],
+                      zero: float = 0.0) -> dict[str, Any]:
+    """The evidence of a run whose direction the recording's own excursions decided against the
+    vote on the residual, ``evidence``. The counts are the ones that decided (`detect_polarity`,
+    Gotcha 4: counts and confidence are one vote); the residual's stay under ``n_*_runs``."""
+    down, up = known.n_down, known.n_up
+    base = float(evidence.get("median_baseline_pA", zero)) - zero
+    return {
+        **evidence,
+        "n_down": down,
+        "n_up": up,
+        "ratio": down / up if up else float("inf"),
+        "confidence": abs(down - up) / (down + up),
+        "verdict": "measured",
+        "polarity": int(known),
+        "direction": "down" if known < 0 else "up",
+        "physical": "unknown" if base == 0.0 else (
+            "blockade" if known * np.sign(base) < 0 else "enhancement"),
+        "decided_by": "recording",
+        "reported_vote": f"{known.rests_on}_excursions",
+        "run_confidence": evidence.get("run_confidence", evidence["confidence"]),
+        "n_down_runs": evidence.get("n_down_runs", evidence["n_down"]),
+        "n_up_runs": evidence.get("n_up_runs", evidence["n_up"]),
+    }
+
+
+def recording_direction_warning(evidence: Mapping[str, Any]) -> str | None:
+    """What a run says whose direction the recording decided against the residual, or None."""
+    if evidence.get("decided_by") != "recording":
+        return None
+    return (
+        f"events {evidence['direction']} were measured on the recording itself "
+        f"(confidence {evidence['confidence']:.2f}); over the baseline of this run they do not "
+        f"stand out ({evidence['n_down_runs']} down / {evidence['n_up_runs']} up coherent runs). "
+        "A baseline that follows long events does this: compare it with the trace, and lengthen "
+        "its window if it dips into them."
+    )
 
 
 @propagate_cancel
@@ -859,6 +1047,7 @@ def detect_events(
     pore_id: str = "",
     recording: str = "",
     units: str = "pA",
+    zero_level: float = 0.0,
     cancel: CancelFlag | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Find translocation events with a Schmitt trigger and characterise them.
@@ -930,10 +1119,14 @@ def detect_events(
         merge_gap_s: Merge events separated by less than this gap.
         exclude_regions: `[(t0,t1),...]` in seconds to ignore (clogs, bubbles,
             voltage changes). Excluded time is subtracted from
-            `analyzed_duration_s` and events overlapping it are removed.
+            `analyzed_duration_s`, events overlapping it are removed, and nothing in
+            there has a say in the direction of an Auto run.
         pore_id: Physical pore identifier stamped into every event row.
         recording: Source recording name stamped into every event row.
         units: Signal units label carried into provenance/labels.
+        zero_level: Where zero current lies on `signal`: 0, except on a trace that
+            Normalize has moved. dI/I0 is measured from there, and on Auto it tells a
+            blockade from an event that raises the current. Stamped when it is not 0.
         cancel: Zero-arg predicate polled between the pipeline's stages and,
             through `characterize`, inside its per-event loops. `None` uses the
             AMBIENT token (`analysis.cancel.cancel_scope`), which is what makes a
@@ -1033,6 +1226,17 @@ def detect_events(
     polarity_requested = polarity
     est_polarity = None if polarity is None else int(polarity)
 
+    # -- excluded regions ----------------------------------------------------
+    ex = _exclusion_samples(exclude_regions, n, fs)
+    excluded_samples = sum(i1 - i0 for i0, i1 in ex)
+    analyzed_duration_s = (n - excluded_samples) / fs
+    if analyzed_duration_s <= 0:
+        raise ValueError(
+            "exclude_regions removes the entire recording; nothing left to "
+            "analyse."
+        )
+    kept = _kept_samples(ex, n)
+
     # -- baseline ------------------------------------------------------------
     check_cancelled(cancel)
     baseline_provided = baseline is not None
@@ -1058,7 +1262,7 @@ def detect_events(
         if polarity is None:
             result, vote = follow_measured_direction(
                 result, cur, work, fs, k=k_in, config=baseline_config,
-                param_source=baseline_param_source, cancel=cancel)
+                param_source=baseline_param_source, cancel=cancel, zero=zero_level, kept=kept)
         base = _as_baseline(result.baseline, n)
         baseline_method = result.config.method
         baseline_prov = result.provenance()
@@ -1073,17 +1277,17 @@ def detect_events(
 
     resid = cur - base
     noise = float(noise_rms(resid))
+    supplied = baseline_provided or bool(baseline_prov.get("baseline_reference_applied"))
     if not np.isfinite(noise) or noise <= 0:
         raise ValueError(_unmeasurable_noise_message(
-            noise, "noise RMS", supplied_baseline=(
-                baseline_provided or bool(baseline_prov.get("baseline_reference_applied"))
-            ) and bool(np.any(cur != cur[0])),
+            noise, "noise RMS", supplied_baseline=supplied and bool(np.any(cur != cur[0])),
             stepped=filter_cutoff_hz is None and _on_one_value(cur) is not None,
         ))
 
     # -- polarity: measure it (always, for the evidence record) --------------
     check_cancelled(cancel)
-    measured_polarity, evidence = vote or detect_polarity(cur, base, k=k_in)
+    measured_polarity, evidence = vote or detect_polarity(
+        _analysed(cur, kept), _analysed(base, kept), k=k_in, zero=zero_level)
     if polarity is None:
         polarity = measured_polarity
         polarity_source = "measured"
@@ -1104,13 +1308,18 @@ def detect_events(
     # finds almost nothing against and nothing else on the result explains
     # (`forced_polarity_warning`).
     polarity_warning = None
-    if evidence["verdict"] == "undetermined":
+    if polarity_source == "provided":
+        polarity_warning = forced_polarity_warning(
+            evidence, polarity, None if supplied else _analysed(work, kept), fs, zero_level)
+    if polarity_warning is None and evidence["verdict"] == "undetermined":
         polarity_warning = (
             "polarity is undetermined (no coherent excursions above threshold); "
             f"proceeding with polarity={polarity:+d}."
         )
     elif polarity_source == "provided":
-        polarity_warning = forced_polarity_warning(evidence, polarity)
+        pass
+    elif evidence.get("decided_by") == "recording":
+        polarity_warning = recording_direction_warning(evidence)
     elif (
         polarity_source == "measured"
         and evidence.get("decided_by") == "coherent_samples"
@@ -1156,14 +1365,6 @@ def detect_events(
     # at the edge; instead we detect on the full trace and drop any event that
     # overlaps an exclusion (below), which removes straddlers and internals
     # alike. Excluded time is still subtracted from the analysed duration.
-    ex = _exclusion_samples(exclude_regions, n, fs)
-    excluded_samples = sum(i1 - i0 for i0, i1 in ex)
-    analyzed_duration_s = (n - excluded_samples) / fs
-    if analyzed_duration_s <= 0:
-        raise ValueError(
-            "exclude_regions removes the entire recording; nothing left to "
-            "analyse."
-        )
 
     # -- Schmitt trigger, vectorised ----------------------------------------
     check_cancelled(cancel)
@@ -1305,6 +1506,7 @@ def detect_events(
         "polarity_measured": measured_polarity,
         "polarity_evidence": evidence,
         "polarity_warning": polarity_warning,
+        **({"zero_level": float(zero_level)} if zero_level else {}),
         "baseline_method": baseline_method,
         "baseline_provided": baseline_provided,
         "baseline_median_pA": float(np.median(base)),
@@ -1414,6 +1616,7 @@ def detect_events(
         pore_id=pore_id,
         recording=recording,
         units=units,
+        zero_level=zero_level,
         cancel=cancel,
     )
 

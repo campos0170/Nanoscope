@@ -228,7 +228,7 @@ LEVEL_SCHEMA: dict[str, tuple[str, str, str]] = {
     "dwell_s":    ("float64", "s",      "level duration, (end_idx-start_idx)/fs"),
     "level_pA":   ("float64", "pA",     "mean ABSOLUTE current of the level"),
     "depth_pA":   ("float64", "pA",     "median excursion from the event baseline, positive"),
-    "frac_depth": ("float64", "-",      "depth_pA / |baseline_pA| of the parent event"),
+    "frac_depth": ("float64", "-",      "depth_pA / |baseline_pA| of the parent event, as there"),
     "step_pA":    ("float64", "pA",     "signed depth change from the previous level; NaN at level_idx 0"),
 }
 
@@ -944,7 +944,7 @@ def fit_event_levels(
             ``AnalysisResult.params['tau_samples']`` after ``modules.fit_levels``) to
             re-fit one edited event with provably the same estimator as its neighbours.
             Must be finite and > 0; ``1.0`` means "uncorrelated".
-        provenance: The detection provenance, for ``noise_rms_pA``.
+        provenance: The detection provenance, for ``noise_rms_pA`` and ``zero_level``.
         accepted_only: Fit only curated-in events. The default matches every export
             path in this app: a rejected event is not part of the result.
         cancel: Cooperative cancellation, polled per event.
@@ -996,6 +996,7 @@ def fit_event_levels(
             f"baseline has {base.size} samples but signal has {signal.size}")
 
     sig = _resolve_sigma(sigma, provenance, signal, base, pol)
+    zero = float((provenance or {}).get("zero_level") or 0.0)
 
     # THE AUTOCORRELATION CORRECTION, measured ONCE per recording. Estimating it per
     # event is not an option: the median event here is 20 samples and an ACF needs
@@ -1120,7 +1121,7 @@ def fit_event_levels(
             stops[-1] = dev.size          # ...and the last owns the exit ramp
         n_lv = int(starts.size)
         base_pA = float(getattr(row, "baseline_pA", np.nan))
-        abs_base = abs(base_pA)
+        abs_base = abs(base_pA - zero)
         prev_depth = np.nan
 
         for j in range(n_lv):

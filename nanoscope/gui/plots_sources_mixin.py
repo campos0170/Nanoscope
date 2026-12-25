@@ -25,7 +25,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
 from ..analysis import modules
-from ..core.quantity_display import column_entry, result_units, stored_units
+from ..core.quantity_display import column_entry, normalized_unit, result_units, stored_units
 from ..core.sources import PlotSource, amplitude_units_label
 from .plot_interaction import keep_plot_history
 from .plots_constants import (
@@ -1193,17 +1193,21 @@ class _PlotsSourcesMixin:
         return out
 
     def _units_of_source(self, src: PlotSource) -> str | None:
-        """The unit the currents in ``src``'s table are in: the recording's, "" when it
-        declares none, None when nothing says (a bare frame or the hand table: the columns
-        keep the unit their names spell). While the recording is open, the stored table and
-        a copy of its rows answer as the Events table does, and rows of an earlier run by the
-        gain they were measured under. Once it is closed, or missing when a project opens,
-        the rows keep the unit they were last named with; failing that, their run's stamp.
+        """The unit the currents in ``src``'s table are in: the scale Normalize put them on, else
+        the recording's, "" when it declares none, None when nothing says (a bare frame or the
+        hand table: the columns keep the unit their names spell). While the recording is open,
+        the stored table and a copy of its rows answer as the Events table does, and rows of an
+        earlier run by the gain they were measured under. Once it is closed, or missing when a
+        project opens, the rows keep the unit they were last named with; failing that, their
+        run's stamp.
         So do rows measured under a gain the session does not remember (``Session.unit_labels``),
         for example because the recording was closed since, or because an older version saved the
         project without that memory."""
-        res = self._stored_result_of(src)
         provenance = src.provenance or {}
+        rescaled = normalized_unit(provenance)
+        if rescaled:
+            return rescaled
+        res = self._stored_result_of(src)
         stamp = provenance.get("units")
         named, held = self._named_units.get(src.key, (None, None))
         # A new table under this key (one whose events were edited) keeps the name only when it

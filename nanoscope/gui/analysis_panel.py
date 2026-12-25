@@ -53,6 +53,7 @@ from ..analysis.baseline import (
     characterisation_baseline,
     collect_baseline_warnings,
     estimated_wander,
+    quoted_scale,
     remove_baseline_wander,
     baseline_wander_result,
 )
@@ -139,6 +140,8 @@ from ..analysis.modules import (
     FIT_UNRECORDED,
     FitVerdict,
     any_preprocess_enabled,
+    characterization_params,
+    conditioned_with_zero,
     detection_params_from_provenance,
     detection_signal,
     detection_signal_key,
@@ -148,7 +151,6 @@ from ..analysis.modules import (
     fit_dwell,
     judge_stored_fit,
     omit_default_cusum_edge_settings,
-    preprocess_for_detection,
     reconcile_result,
 )
 from ..analysis.remeasure import (
@@ -172,7 +174,7 @@ from ..analysis.scoring import ADDED_COLUMN, ensure_added_column, score_detectio
 from ..core.analysis import AnalysisResult, OverlayHint, OverlayKind
 from ..core.confidence import NOT_KEPT_NOTE, ConfidenceTrack
 from ..core import clock
-from ..core.quantity_display import result_units
+from ..core.quantity_display import normalized_unit, result_units
 from ..core.segment import persistent_key
 from ..core.session import Session
 from ..core.sources import (
@@ -195,7 +197,9 @@ from .hand_row_preview import HandRowPreview
 from .inspector_widgets import _commit_focused_field
 from .measure_panel import MeasurePanel
 from .merge_panel import MergePanel
-from .panels import DetectionPanel, EventTable, ScorePanel, StatsPanel, SweepDialog, _near
+from .panels import (
+    DetectionPanel, EventTable, ScorePanel, StatsPanel, SweepDialog, _near, study_direction_text,
+)
 from .overlays import (EDGE_CORRECTED, EDGE_HAND, EDGE_MARK_HEX, STEP_LEVEL_HEX,
                        THRESHOLD_TRACK_HEX)
 from .trace_view import TraceView
@@ -2181,7 +2185,9 @@ class AnalysisPanel(QtWidgets.QWidget):
         has_map = self._sel is not None and self._sel in self._recovery
         usable = has_map and detector == _MODULE_ID
         self._stats.set_recovery_available(
-            usable, self._RECOVERY_OTHER_TABLE if has_map and not usable else "")
+            usable, self._RECOVERY_OTHER_TABLE if has_map and not usable else
+            study_direction_text(getattr(self._recovery[self._sel], "attrs", None))
+            if usable else "")
 
     def _load_stored_detection(self, doc_id: str, channel: int) -> None:
         """Show the stored detection for this selection, if any. Prefers the
@@ -4235,8 +4241,12 @@ class AnalysisPanel(QtWidgets.QWidget):
         polarity is Auto the recording is built with ``polarity=None``, so the detector
         measures the sign on the real run exactly as a Detect run on Auto does, and
         `truth.null_control` holds that sign for the event-free and surrogate runs. Off
-        (the Schmitt studies), an Auto polarity is voted here by `derive_polarity`, as
-        it always was.
+        (the Schmitt studies), an Auto polarity is the one a Detect run of this form takes:
+        that run is made here, Baseline panel, High-pass and all, and its direction read off
+        it. Where it stops to ask for the direction the study stops with the same question.
+        (They used to vote with `derive_polarity`, which reads the drift of a drifting trace,
+        the steps of a gating pore, and events that fill two fifths of the recording, the
+        wrong way round.)
 
         The SAME conditioning chain detection applies (every enabled stage of
         `preprocess_for_detection`, the baseline-drift removal and the High-pass among
@@ -4245,8 +4255,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         ``filter_cutoff_hz`` in the detect kwargs -- `detect_events` for the three
         Schmitt studies, `detect_events_cusum` for the CUSUM Null control. The
         conditioning keys are stripped from those kwargs, so the detector never sees
-        them. Polarity is the user's override, else measured from the data: here for
-        Schmitt, by the detector for CUSUM (above).
+        them. Polarity is the user's override, else measured as described above.
 
         WITH HIGH-PASS ON THIS IS NOT THE TRACE A DETECT RUN READS ITS EVENTS FROM. A
         Detect run only localises on the high-passed trace and measures the direction
@@ -4280,22 +4289,30 @@ class AnalysisPanel(QtWidgets.QWidget):
         ch = self._session.calibrated(doc_id, channel)
         raw = ch.data
         fs = ch.sample_rate_hz
-        units = ch.units
-        name = self._session.document(doc_id).display_name
+        units = normalized_unit(detect_params) or ch.units
+        doc = self._session.document(doc_id)
+        name, meta = doc.display_name, doc.meta
         params = dict(detect_params)
+        detect_form = {**params, **self._baseline.params(), "pore_id": meta.stem_key}
+
+        def direction_of_a_detect_run() -> int:
+            from ..analysis.context import SimpleAnalysisContext
+            from ..analysis.modules import DetectSchmitt
+
+            run = DetectSchmitt().run(SimpleAnalysisContext(ch, meta, detect_form))
+            return int(run.payload.provenance["polarity"])
 
         def build():
-            from ..analysis.baseline import derive_polarity
             from ..analysis.truth import SynthRecording
 
-            data = np.ascontiguousarray(raw, dtype=np.float32)
-            data = preprocess_for_detection(data, fs, params)
             pol = params.get("polarity")
             if pol is None and not detector_measures_polarity:
-                pol = int(derive_polarity(data))
+                pol = direction_of_a_detect_run()
+            data = np.ascontiguousarray(raw, dtype=np.float32)
+            data, zero = conditioned_with_zero(data, fs, params)
             return SynthRecording(data=data, sample_rate_hz=float(fs),
                                   polarity=None if pol is None else int(pol),
-                                  name=name, units=units)
+                                  name=name, units=units, zero_level=zero)
 
         return build
 
@@ -4308,6 +4325,13 @@ class AnalysisPanel(QtWidgets.QWidget):
         drop = {"polarity", "k_in", *DETREND_PARAM_KEYS, *FILTER_PARAM_KEYS}
         out = {k: v for k, v in params.items() if k not in drop}
         return {k: v for k, v in out.items() if v is not None}
+
+    @staticmethod
+    def _study_direction(polarity: Any, params: Mapping[str, Any]) -> dict[str, Any]:
+        """What a study is stamped with to say which way it looked, and who said so. Read by
+        `panels.study_direction_text`."""
+        return {"direction": int(polarity),
+                "direction_from": "measured" if params.get("polarity") is None else "override"}
 
     #: The two Schmitt-only studies refuse another detector's dict. The buttons are
     #: disabled with CUSUM selected; these are for any other route to the handlers.
@@ -4331,7 +4355,10 @@ class AnalysisPanel(QtWidgets.QWidget):
 
         def job():
             from ..analysis.truth import sweep_threshold
-            return sweep_threshold(build(), detect_kwargs=kw)
+            rec = build()
+            out = sweep_threshold(rec, detect_kwargs=kw)
+            out.attrs.update(self._study_direction(rec.polarity, params))
+            return out
 
         # ``_pending`` is set only once a job exists: the run gate can refuse (a batch
         # pass holds the analysis domain) and announces that itself, and a ``_pending``
@@ -5043,13 +5070,21 @@ class AnalysisPanel(QtWidgets.QWidget):
         condition = characterization_trace
 
         def job():
-            from ..analysis.baseline import characterisation_baseline
-            from ..analysis.baseline_probe import probe_and_propose
             # Conditioned INSIDE the job: the chain itself is ~120 ms on a 3 M-sample
             # recording, which belongs off the GUI thread with the probe rather than
             # in front of it.
-            data = condition(raw, float(fs), params)
-            proposal = probe_and_propose(data, float(fs),
+            data, zero = condition(raw, float(fs), params), 0.0
+            if params.get("normalize_enabled"):
+                _, zero = conditioned_with_zero(
+                    np.ascontiguousarray(raw, dtype=np.float32), float(fs),
+                    characterization_params(params))
+            with quoted_scale(normalized_unit(params), zero):
+                return measure(data, zero)
+
+        def measure(data, zero):
+            from ..analysis.baseline import characterisation_baseline
+            from ..analysis.baseline_probe import probe_and_propose
+            proposal = probe_and_propose(data, float(fs), zero=zero,
                                          polarity=None if pol is None else int(pol))
             # ...AND THE VERDICT ON WHAT IT PROPOSES, in the same job.
             #
@@ -5080,7 +5115,7 @@ class AnalysisPanel(QtWidgets.QWidget):
                     # condemns the windows.
                     checked, _ = follow_measured_direction(
                         checked, data, data, float(fs), k=_direction_vote_k(params),
-                        config=proposal.config, cache=False, ask=None)
+                        config=proposal.config, cache=False, ask=None, zero=zero)
                 health = checked.health
             except Exception:  # noqa: BLE001
                 # A refusal here must not cost the user the proposal: an estimator that
@@ -5315,9 +5350,10 @@ class AnalysisPanel(QtWidgets.QWidget):
             from ..analysis.truth import null_control
             # A dict copy so the stamps are this panel's annotation and never a
             # mutation of what `null_control` handed back.
+            rec = build()
             if detector is None:
                 # The Schmitt call shape, unchanged: no ``detector=``.
-                out = dict(null_control(build(), detect_kwargs=kw, rng=seed))
+                out = dict(null_control(rec, detect_kwargs=kw, rng=seed))
             else:
                 # The Baseline panel's block, resolved by the resolver a run uses and
                 # ON THE WORKER, where a run resolves it: a value the estimator refuses
@@ -5325,15 +5361,25 @@ class AnalysisPanel(QtWidgets.QWidget):
                 # not as an exception inside a button's slot.
                 cfg = baseline_config_from_params(params)[0]
                 out = dict(null_control(
-                    build(), detect_kwargs={**kw, "baseline_config": cfg}, rng=seed,
+                    rec, detect_kwargs={**kw, "baseline_config": cfg}, rng=seed,
                     detector=detector))
             out["seed"] = int(seed)
             out["detector"] = module_id
             out["thresholds"] = dict(thresholds)
+            # On Auto the CUSUM detector measured it, and `null_control` hands it back.
+            looked = rec.polarity if rec.polarity is not None else out.get("polarity")
+            if looked is not None:
+                out.update(self._study_direction(looked, params))
             return out
 
         if self._controller.run_callable(job, label="null_control"):
             self._pending, self._pending_sel = "null", self._sel
+
+    #: The map plants events that are fractions of the open-pore current. High-pass takes that
+    #: current out of the trace, and every cell then read 0 %.
+    _RECOVERY_NEEDS_HIGHPASS_OFF = (
+        "Recovery map needs High-pass off: the events it plants are fractions of the open-pore "
+        "current, which High-pass removes. Turn High-pass off and run it again.")
 
     def _on_recovery_requested(self, params: dict[str, Any]) -> None:
         if self._refuse_reference_surrogate(params):
@@ -5345,6 +5391,9 @@ class AnalysisPanel(QtWidgets.QWidget):
             return
         if self._sel is None:
             return
+        if params.get("hp_enabled"):
+            self.runRefused.emit(self._RECOVERY_NEEDS_HIGHPASS_OFF)
+            return
         build = self._surrogate_builder(params)
         kw = {k: v for k, v in params.items()
               if k != "polarity" and k not in DETREND_PARAM_KEYS
@@ -5352,7 +5401,10 @@ class AnalysisPanel(QtWidgets.QWidget):
 
         def job():
             from ..analysis.truth import recovery_map
-            return recovery_map(build(), detect_kwargs=kw)
+            rec = build()
+            out = recovery_map(rec, detect_kwargs=kw)
+            out.attrs.update(self._study_direction(rec.polarity, params))
+            return out
 
         if self._controller.run_callable(job, label="recovery_map"):
             self._pending, self._pending_sel = "recovery", self._sel
@@ -5539,9 +5591,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         (:meth:`_surrogate_builder`). The direction is the user's override when there is one. On
         Auto the recording is handed over with none, for both detectors, and the analysis has
         the selected detector measure it on the real trace and holds it, as CUSUM's Null control
-        does: `derive_polarity`, which the Schmitt studies vote with, finds no evidence on a
-        recording whose slow drift is as large as its events and then answers "up" whichever
-        way they run.
+        does.
         ``detect_kwargs`` are what a Detect run hands the detector for this form (the Baseline
         panel's windows as one `BaselineConfig`, resolved on the worker; ``None`` for a limit
         that is off, as a run passes it), without the direction and the conditioning keys.
@@ -6587,7 +6637,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         self._stats.set_units(result_units(self._session, shown)
                               if shown is not None and shown.payload is events
                               else self._selection_units())
-        self._stats.set_summary(summary)
+        self._stats.set_summary(summary, events.provenance)
         # The Results status line's count. This is its one writer, and it reruns on every
         # curation through `_refresh_summary_from_table`.
         self._results_summary.setText(
@@ -6746,8 +6796,9 @@ class AnalysisPanel(QtWidgets.QWidget):
             self._overlay_ids.append(self._trace_view.add_overlay(doc_id, channel, hint))
         # ...and the fitted sub-state levels ON TOP of those spans, whenever a level fit
         # is stored for this selection. Tracked in the same _overlay_ids list, so every
-        # path that clears/rebuilds the spans clears/rebuilds the levels with them.
-        step = self._level_step_hint(df)
+        # path that clears/rebuilds the spans clears/rebuilds the levels with them. Not those
+        # of a table on the scale of Normalize, which the trace here is not on.
+        step = None if normalized_unit(res.payload.provenance) else self._level_step_hint(df)
         if step is not None:
             self._overlay_ids.append(self._trace_view.add_overlay(doc_id, channel, step))
 
@@ -7684,7 +7735,8 @@ class AnalysisPanel(QtWidgets.QWidget):
         common = dict(table=name, module_id=ctx.module_id, basis_kind=ctx.basis_kind,
                       basis_text=ctx.basis_text, signal=ctx.signal, fs=ctx.fs,
                       polarity=ctx.polarity, noise_rms=ctx.noise_rms, baseline=base,
-                      hand_counts=summary)
+                      zero_level=float((ctx.provenance or {}).get("zero_level") or 0.0),
+                      units=normalized_unit(ctx.provenance), hand_counts=summary)
         if end <= start:
             return HandRowPreview(refusal="The span is empty.", **common)
         stored = self._session.results.get(doc_id, channel, ctx.module_id)
@@ -8934,8 +8986,11 @@ class AnalysisPanel(QtWidgets.QWidget):
 
     def _medians_unit(self, res: AnalysisResult) -> str:
         """The one unit of a "median depth a → b" sentence about ``res``: the stored depths'
-        and the live channel's, or "" when those differ or neither is declared."""
+        and the live channel's, or "" when those differ or neither is declared. A table detected
+        with Normalize on is re-measured on its own scale."""
         stored = result_units(self._session, res)
+        if normalized_unit(res.payload.provenance):
+            return stored
         return stored if stored == self._selection_units((res.doc_id, int(res.channel))) else ""
 
     def _show_comparison(self, comparison: Any, units: str = "pA") -> None:

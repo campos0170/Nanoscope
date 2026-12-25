@@ -58,6 +58,7 @@ import pandas as pd
 
 from ..core import clock
 from ..core.atomic_write import staged_write_set
+from ..core.quantity_display import table_unit
 from .baseline import BASELINE_PARAM_KEYS
 from .events import (
     KIND_MANUAL,
@@ -781,7 +782,7 @@ def training_provenance(
         "detector": str(detector),
         "fs": float(fs) if fs is not None else None,
         "polarity": prov.get("polarity"),
-        "units": prov.get("units"),
+        "units": table_unit(prov),
         "selection": selected,
         "columns": written_columns,
         # Use the same complete schema as the sidecar's top-level declaration.
@@ -834,7 +835,7 @@ def training_provenance(
         "noise_policy_reason",
         "threshold_in_pA", "threshold_out_pA",
         "threshold_in_range_pA", "threshold_out_range_pA",
-        "detrend_sample_count_policy", "detrend_mask_noise_policy",
+        "detrend_sample_count_policy", "detrend_mask_noise_policy", "detrend_direction_policy",
         # WHICH OPEN-PORE ESTIMATOR MEASURED THESE DEPTHS. Without these an exported
         # table is unreadable a year later: on a recording with the owner's event
         # statistics the same events yield depths 4.7x apart depending on the
@@ -1252,7 +1253,7 @@ def write_events_export(
         "detector": str(detector),
         "fs": float(prov["fs"]) if prov.get("fs") is not None else None,
         "polarity": prov.get("polarity"),
-        "units": prov.get("units"),
+        "units": table_unit(prov),
         "n_rows": int(len(df)),
         "columns": list(df.columns),
         **clock_stamp(df, meta=meta, t0_s=t0_s, provenance=prov),
@@ -1339,7 +1340,7 @@ def write_levels_export(
         "detector": str(detector),
         "fs": float(prov["fs"]) if prov.get("fs") is not None else None,
         "polarity": prov.get("polarity"),
-        "units": prov.get("units"),
+        "units": table_unit(prov),
         "n_rows": int(len(out)),
         "n_events": int(levels["event_id"].nunique()) if not levels.empty else 0,
         "columns": list(out.columns),

@@ -171,7 +171,7 @@ invent a ``mask_sigma``, a ``dilate_ms`` or a ``despike_size``, and it keeps
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -202,6 +202,7 @@ from .baseline import (
     reference_state_dwell_s,
     reference_states,
     require_finite,
+    scale_in_use,
     upper_mad_sigma,
 )
 from .cancel import check_cancelled
@@ -477,6 +478,8 @@ class BaselineProbe:
     #: the tree is by keyword, and appending rather than inserting keeps it that way
     #: for anything outside it that builds a probe positionally.
     state_dwell_s: float | None = None
+    #: What ``sigma_pA`` is in: pA, or the scale of a Normalized trace.
+    unit: str = field(default_factory=lambda: scale_in_use()[0])
 
     @property
     def gating_credible(self) -> bool:
@@ -801,6 +804,7 @@ def probe_timescales(
     fs: float,
     *,
     polarity: int | None = None,
+    zero: float = 0.0,
 ) -> BaselineProbe:
     """Measure this recording's timescales. Proposes nothing; see `propose_baseline`.
 
@@ -824,6 +828,8 @@ def probe_timescales(
         polarity: ``{-1, +1}``, or ``None`` to measure it with
             `baseline.measured_polarity`. Everything here is one-sided, so a wrong
             polarity measures the wrong population.
+        zero: Where zero current lies on ``signal``: 0, except on a trace that
+            Normalize has moved.
 
     Raises:
         ValueError: non-finite input (checked FIRST, per 2.7 -- a NaN reaching the
@@ -844,7 +850,7 @@ def probe_timescales(
     duration = n / fs
 
     rough_s = reference_rough_s(n, fs)
-    pol = int(polarity) if polarity is not None else measured_polarity(x, fs)
+    pol = int(polarity) if polarity is not None else measured_polarity(x, fs, zero=zero)
     if rough_s < PROBE_MIN_ROUGH_S:
         return _unusable(
             fs, n, pol,
@@ -2058,7 +2064,7 @@ def _ranking_reason(
 
 
 def probe_and_propose(
-    signal: np.ndarray, fs: float, *, polarity: int | None = None
+    signal: np.ndarray, fs: float, *, polarity: int | None = None, zero: float = 0.0
 ) -> BaselineProposal:
     """`probe_timescales`, then `propose_baseline`, then `rank_windows`.
 
@@ -2078,7 +2084,7 @@ def probe_and_propose(
     the rule without the measurement still has `propose_baseline` by name.
     """
     return rank_windows(
-        signal, fs, propose_baseline(probe_timescales(signal, fs, polarity=polarity)))
+        signal, fs, propose_baseline(probe_timescales(signal, fs, polarity=polarity, zero=zero)))
 
 
 def proposal_summary(
@@ -2096,7 +2102,8 @@ def proposal_summary(
     rows: list[tuple[str, str]] = []
     if p is not None:
         rows.append(("Noise (robust sigma)",
-                     f"{p.sigma_pA:.2f} pA" if np.isfinite(p.sigma_pA) else "n/a"))
+                     f"{p.sigma_pA:{'.2f' if p.unit == 'pA' else '.3g'}} {p.unit}"
+                     if np.isfinite(p.sigma_pA) else "n/a"))
         rows.append(("Longest state",
                      f"{p.longest_state_s * 1e3:.0f} ms  ({p.n_states} states)"
                      if p.longest_state_s > 0 else "none found"))

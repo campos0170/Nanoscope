@@ -691,34 +691,38 @@ def test_a_cancel_arriving_mid_chain_is_seen_at_the_next_stage():
     assert ticks["n"] <= 4, "it stopped at a stage boundary, not at the end"
 
 
-def test_the_surrogate_chain_runs_off_the_gui_thread(qtbot, tmp_path, qapp):
+def test_the_surrogate_chain_runs_off_the_gui_thread(qtbot, tmp_path, qapp, monkeypatch):
     """Measured on the owner's 2,993,798-sample ABF: 81 ms with no stage enabled, 130 ms
     with the notch on, 361 ms with all six — linear in n, so his 50 M-sample ATP file pays
-    ~17x that. It used to run inline, in front of the click."""
+    ~17x that. It used to run inline, in front of the click. The Detect run that gives a study
+    its direction takes longer still."""
     win, _docs = _window(qtbot, tmp_path, n_docs=1, n=100_000)
-    seen: list[str] = []
+    seen: dict[str, str] = {}
     import nanoscope.gui.analysis_panel as ap_mod
+    from nanoscope.analysis.modules import DetectSchmitt
 
-    real = ap_mod.preprocess_for_detection
+    def watch(owner, name):
+        real = getattr(owner, name)
 
-    def spy(sig, fs, params):
-        seen.append(threading.current_thread().name)
-        return real(sig, fs, params)
+        def spy(*args, **kwargs):
+            seen.setdefault(name, threading.current_thread().name)
+            return real(*args, **kwargs)
 
-    ap_mod.preprocess_for_detection = spy
+        monkeypatch.setattr(owner, name, spy)
+
+    watch(DetectSchmitt, "run")
+    watch(ap_mod, "conditioned_with_zero")
     try:
         params = dict(win._analysis_panel._form_params())
         params["notch_enabled"] = True
         win._analysis_panel._on_sweep_requested(params)
-        _settle(qapp, lambda: bool(seen), timeout_s=30.0)
+        _settle(qapp, lambda: len(seen) == 2, timeout_s=30.0)
     finally:
-        ap_mod.preprocess_for_detection = real
         win._cancel_load()
         wt.drain_detached(5000)
 
-    assert seen, "the chain never ran"
-    assert seen[0] != threading.main_thread().name, (
-        f"conditioning ran on {seen[0]} — that is the GUI thread")
+    assert set(seen) == {"run", "conditioned_with_zero"}, "one of them never ran"
+    assert threading.main_thread().name not in seen.values(), f"on the GUI thread: {seen}"
 
 
 def test_a_controller_that_vanished_mid_run_does_not_block_the_app_forever(qapp):

@@ -32,6 +32,7 @@ from ..core.analysis import (
     register_module,
 )
 from ..core.identity import doc_id_for_meta
+from ..core.quantity_display import normalized_unit
 from ..core.acquisition import stamp_acquisition_bandwidth, stamp_reference_availability
 from ..core.types import ChannelKind
 from .baseline import (
@@ -47,16 +48,20 @@ from .baseline import (
     baseline_endpoint_policy,
     baseline_sample_count_policy,
     baseline_mask_noise_policy,
+    FIRST_VOTE_DIRECTION,
+    detrend_direction_policy,
     require_current_detrend_policy,
     baseline_progress_scope,
     characterisation_baseline,
     collect_baseline_warnings,
+    quoted_scale,
     remove_baseline_wander,
     resolve_param_source,
 )
 from .cancel import check_cancelled
 from .detect import (
-    detect_events, detect_polarity, follow_measured_direction, forced_polarity_warning,
+    OVERRIDE_DOUBTED, DirectionUnclearError, detect_events, detect_polarity, follow_measured_direction,
+    forced_polarity_warning, recording_direction_warning,
 )
 from .detect_cusum import (
     DEFAULT_CUSUM_H,
@@ -83,12 +88,12 @@ from .filters import (
     lowpass,
     median_filter,
     noise_rms,
-    normalize,
+    normalize_with_zero,
     notch,
     notch_frequencies,
     notch_settle_s,
     notch_unsettled_s,
-    robust_normalize,
+    robust_normalize_with_zero,
     running_mean,
     running_mean_samples,
     savgol,
@@ -383,7 +388,8 @@ def any_preprocess_enabled(params: Mapping[str, Any]) -> bool:
 
 
 def preprocess_for_detection(
-    signal: np.ndarray, fs: float | None, params: Mapping[str, Any]
+    signal: np.ndarray, fs: float | None, params: Mapping[str, Any],
+    *, direction_policy: str | None = None,
 ) -> np.ndarray:
     """Apply the pre-detection signal conditioning DetectSchmitt runs BEFORE detect_events.
 
@@ -412,11 +418,14 @@ def preprocess_for_detection(
     the whole trace, so putting it last is what keeps the six conditioning stages -- and
     :func:`smoothing_depth_retention`, whose answer is a RATIO and therefore survives any
     rescale -- measuring exactly what they measured before the stage existed. Everything
-    DOWNSTREAM is a different matter: ``depth_pA``, the baseline, the thresholds and every
-    exported column are still spelled "pA" while carrying sigmas or span-fractions. The
-    detector cannot detect that, so the disclosure is the panel's job -- see
-    ``DetectionPanel._refresh_normalize_units_note``, which keeps a banner up on every
-    page of the Signal-filters group for as long as the stage is on.
+    DOWNSTREAM is a different matter: ``depth_pA``, the baseline and the thresholds keep
+    their names and carry sigmas or span-fractions. ``quantity_display.normalized_unit``
+    names that scale for every surface that shows them, and
+    ``DetectionPanel._refresh_normalize_units_note`` keeps a banner up on every page of the
+    Signal-filters group for as long as the stage is on.
+
+    ``direction_policy`` is for replaying a stored table (`baseline.FIRST_VOTE_DIRECTION`);
+    a new run leaves it out.
 
     The LOW-PASS is deliberately NOT applied here. :func:`detect_events` owns it (it
     must, to measure the real rise time and flag filter-limited events), and applying
@@ -466,7 +475,7 @@ def preprocess_for_detection(
         # no time constant -- so an unknown rate is no reason to skip the one stage whose
         # effect is a factor on every sample, and skipping it here would let the preview
         # disagree with the run.
-        return _apply_normalize(arr, params)
+        return _apply_normalize(arr, params)[0]
     fs_f = float(fs)
 
     check_cancelled()
@@ -508,6 +517,7 @@ def preprocess_for_detection(
             method=str(params.get("detrend_method", "block_median")),
             window_s=float(params.get("detrend_window_s", DEFAULT_DETREND_WINDOW_S)),
             polarity=params.get("polarity"),
+            direction_policy=direction_policy,
             **detrend_method_kwargs(params),
         )
 
@@ -518,21 +528,41 @@ def preprocess_for_detection(
     # 7. Normalize LAST, so the six stages above -- and the depth-retention probe, whose
     #    answer is a ratio and so survives any rescale -- keep measuring what they always
     #    measured. See this function's docstring for what it costs downstream.
-    arr = _apply_normalize(arr, params)
+    arr, _ = _apply_normalize(arr, params)
 
     check_cancelled()
     return np.ascontiguousarray(arr, dtype=np.float32)
 
 
-def _apply_normalize(arr: np.ndarray, params: Mapping[str, Any]) -> np.ndarray:
-    """Stage 7 of the conditioning chain: the dimensionless rescale, or a no-op.
+def conditioned_with_zero(
+    signal: np.ndarray, fs: float | None, params: Mapping[str, Any],
+    *, direction_policy: str | None = None,
+) -> tuple[np.ndarray, float]:
+    """:func:`preprocess_for_detection`, and where zero current lies on the trace it returns.
+
+    That is 0 unless Normalize is on, which subtracts a location as well as dividing. From this
+    point dI/I0 is the ratio it was before the rescale, and Auto can tell a blockade from an event
+    that raises the current. (A High-pass takes the open pore itself away, and no number brings
+    that back: such a run measures its rows without it.)"""
+    if not params.get("normalize_enabled"):
+        return preprocess_for_detection(
+            signal, fs, params, direction_policy=direction_policy), 0.0
+    arr = preprocess_for_detection(
+        signal, fs, {**params, "normalize_enabled": False}, direction_policy=direction_policy)
+    check_cancelled()
+    return _apply_normalize(arr, params)
+
+
+def _apply_normalize(arr: np.ndarray, params: Mapping[str, Any]) -> tuple[np.ndarray, float]:
+    """Stage 7 of the conditioning chain: the dimensionless rescale, or a no-op. With it, where
+    a value of 0 in ``arr`` lands on that scale.
 
     Its own helper for the same reason `_apply_smoothers` is one: two call sites reach it
     (the ordinary chain and the unknown-rate early return), and a second copy of the call
     is how a stage starts being applied on one path and not the other.
     """
     if not params.get("normalize_enabled"):
-        return arr
+        return arr, 0.0
     mode = str(params.get("normalize_mode", "zscore"))
     if mode == MODEL_INPUT_MODE:
         # THE ONLY PLACE THE TWO KERNELS ARE CHOSEN BETWEEN. `robust_normalize` is
@@ -541,12 +571,12 @@ def _apply_normalize(arr: np.ndarray, params: Mapping[str, Any]) -> np.ndarray:
         # the OPPOSITE degenerate-input contract: it falls back on a flat trace where
         # `normalize` raises). Dispatching here keeps that separation while letting
         # one params key select either.
-        return robust_normalize(
+        return robust_normalize_with_zero(
             arr,
             clip_sigma=float(
                 params.get("normalize_clip_sigma", MODEL_INPUT_CLIP_SIGMA)),
         )
-    return normalize(arr, mode=mode)
+    return normalize_with_zero(arr, mode=mode)
 
 
 def _apply_smoothers(
@@ -882,13 +912,20 @@ def detection_signal(
     an old project, hand-built EventSet or ML run with no classical chain is otherwise
     left alone rather than guessed at. Returns contiguous float32.
     """
+    return _detection_trace(signal, fs, prov)[0]
+
+
+def _detection_trace(
+    signal: np.ndarray, fs: float | None, prov: Mapping[str, Any]
+) -> tuple[np.ndarray, float]:
+    """:func:`detection_signal`, and where zero current lies on it (:func:`conditioned_with_zero`)."""
     require_current_detrend_policy(prov)
     arr = np.ascontiguousarray(signal, dtype=np.float32)
     cutoff = prov.get("filter_cutoff_hz")
     if fs is None:
         if cutoff is not None:
             raise ValueError("The saved low-pass filter requires a known sample rate.")
-        return arr
+        return arr, 0.0
     fs_f = float(fs)
     kind = str(prov.get("filter_kind") or "bessel")
     order = 8
@@ -928,13 +965,16 @@ def detection_signal(
         or prov.get("characterization_hp_omitted")
     ):
         preprocess = characterization_params(preprocess)
-    arr = preprocess_for_detection(arr, fs_f, preprocess)
+    # A drift stage that does not say how it read the direction on Auto used the first vote.
+    arr, zero = conditioned_with_zero(
+        arr, fs_f, preprocess,
+        direction_policy=prov.get("detrend_direction_policy") or FIRST_VOTE_DIRECTION)
 
     if cutoff is None:
-        return np.ascontiguousarray(arr, dtype=np.float32)
+        return np.ascontiguousarray(arr, dtype=np.float32), zero
     return np.ascontiguousarray(
         lowpass(arr, fs_f, cutoff, order=order, kind=kind), dtype=np.float32
-    )
+    ), zero
 
 
 def detection_signal_key(prov: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -961,7 +1001,11 @@ def detection_signal_key(prov: Mapping[str, Any]) -> tuple[Any, ...]:
     )
     method = str(prov.get("detrend_method", "block_median"))
     kernel_keys = tuple(k for _p, k, _d in DETREND_METHOD_PARAMS.get(method, ()))
-    return tuple(effective.get(k) for k in (*keys, *kernel_keys))
+    key = tuple(effective.get(k) for k in (*keys, *kernel_keys))
+    # Only where the table has one: every selected amplitude in a saved project carries this
+    # key, and is compared with those applied since.
+    direction_policy = prov.get("detrend_direction_policy")
+    return key if direction_policy is None else (*key, direction_policy)
 
 
 def _fingerprint(params: Mapping[str, Any]) -> tuple[float, float]:
@@ -1178,17 +1222,25 @@ def normalized_units_warning(prov: Mapping[str, Any]) -> str:
             "the bound, so depth is no longer monotone in the real picoamps above it "
             "and a histogram grows a spike at the edge that looks like a population."
         )
+    if "zero_level" in prov:
+        ratio = ("frac_depth (dI/I0) is measured from where Normalize put zero current, so it "
+                 "is the ratio the recording itself gives"
+                 + (", or a lower bound of it for an event the clip cut."
+                    if mode == MODEL_INPUT_MODE else "."))
+    else:
+        # A table made before the zero was carried along (`keeps_ratio`).
+        ratio = ("Do not reach for frac_depth as the way out either: the version that made this "
+                 "table divided by the baseline's distance from the middle of that scale instead "
+                 "of from zero current, so its dI/I0 is wrong (measured on a 100 pA blockade in a "
+                 "1000 pA pore: 0.100 raw against 105 through 'robust'). Detect again to measure "
+                 "it.")
     return (
         f"Preprocess ▸ Normalize was ON, so the detector measured a DIMENSIONLESS "
         f"trace [{domain}]. depth_pA, baseline_pA, ecd_pA_s, max_dev_pA, mean_dev_pA "
-        f"and other current-derived pA/pA·s export fields retain physical-unit labels "
-        f"while carrying transformed values — the label is written from the channel, "
-        f"not measured, so nothing "
-        f"downstream can see it.{clipped} Do not pool these depths with an "
-        f"un-normalized run, and do not reach for frac_depth as the way out: the "
-        f"rescale subtracts a location as well as dividing, so |baseline_pA| lands "
-        f"at ~0 and dI/I0 blows up (measured on a 100 pA blockade in a 1000 pA pore: "
-        f"0.100 raw against 105 through 'robust'). Index, time, source, review and "
+        f"and the other currents are on that scale and not in picoamps, whatever the column "
+        f"names say; tables, figures and exports name the unit "
+        f"“{normalized_unit(prov)}”.{clipped} Do not pool these depths with an "
+        f"un-normalized run. {ratio} Index, time, source, review and "
         f"status fields keep their ordinary meanings. Model-input clipping can also "
         f"move threshold crossings or change the event count."
     )
@@ -1683,11 +1735,15 @@ def stamp_preprocess_provenance(
     prov.pop("detrend_endpoint_policy", None)
     prov.pop("detrend_sample_count_policy", None)
     prov.pop("detrend_mask_noise_policy", None)
+    prov.pop("detrend_direction_policy", None)
     if prov["detrend_enabled"]:
         prov["detrend_method"] = str(params.get("detrend_method", "block_median"))
         mask_policy = baseline_mask_noise_policy(prov["detrend_method"])
         if mask_policy is not None:
             prov["detrend_mask_noise_policy"] = mask_policy
+        direction_policy = detrend_direction_policy(params.get("polarity"))
+        if direction_policy is not None:
+            prov["detrend_direction_policy"] = direction_policy
         count_policy = baseline_sample_count_policy(prov["detrend_method"])
         if count_policy is not None:
             prov["detrend_sample_count_policy"] = count_policy
@@ -1866,9 +1922,7 @@ def _recharacterize_highpass_candidates(
     # exported provenance keys. What happened to the direction on this path is told by the
     # high-pass clause (`highpass_measurement_warning`); the Override itself is judged once,
     # on the trace without the High-pass (`_polarity_warning_from_evidence`, below).
-    if (candidate_polarity_source == "provided" and candidate_polarity_warning is not None
-            and candidate_polarity_warning == forced_polarity_warning(
-                candidate_polarity_evidence or {}, detection_polarity)):
+    if str(candidate_polarity_warning or "").startswith(OVERRIDE_DOUBTED):
         candidate_polarity_warning = None
 
     prov["highpass_localization_only"] = True
@@ -1882,19 +1936,22 @@ def _recharacterize_highpass_candidates(
     # post-hoc remeasurement. The stamp above switches it to the characterization
     # domain while preserving legacy high-pass results that lack the stamp.
     with collect_baseline_warnings() as measurement_detrend_warns:
-        measurement = detection_signal(raw_signal, fs, prov)
+        measurement, zero = _detection_trace(raw_signal, fs, prov)
+    if prov.get("normalize_enabled"):
+        prov["zero_level"] = float(zero)
 
     requested_polarity = params.get("polarity")
-    base_result = characterisation_baseline(
-        measurement,
-        fs,
-        config=baseline_config,
-        # Auto polarity must be measured in the physical, non-high-passed domain.
-        # The one-sided baseline mask therefore gets the user's override when one
-        # exists and otherwise uses the baseline door's robust multi-scale vote.
-        polarity=(None if requested_polarity is None else int(requested_polarity)),
-        param_source=baseline_param_source,
-    )
+    with quoted_scale(normalized_unit(prov), zero):
+        base_result = characterisation_baseline(
+            measurement,
+            fs,
+            config=baseline_config,
+            # Auto polarity must be measured in the physical, non-high-passed domain.
+            # The one-sided baseline mask therefore gets the user's override when one
+            # exists and otherwise uses the baseline door's robust multi-scale vote.
+            polarity=(None if requested_polarity is None else int(requested_polarity)),
+            param_source=baseline_param_source,
+        )
     current = np.asarray(measurement, dtype=np.float64)
     # Schmitt historically uses k_in for the direction vote below; CUSUM uses the app-wide
     # 5-sigma polarity threshold.
@@ -1905,10 +1962,11 @@ def _recharacterize_highpass_candidates(
     )
     vote = None
     if requested_polarity is None:  # as a Detect run without the High-pass does (S11-10)
-        base_result, vote = follow_measured_direction(
-            base_result, current, measurement, fs, k=polarity_k, config=baseline_config,
-            param_source=baseline_param_source,
-        )
+        with quoted_scale(*base_result.scale):
+            base_result, vote = follow_measured_direction(
+                base_result, current, measurement, fs, k=polarity_k, config=baseline_config,
+                param_source=baseline_param_source, zero=zero,
+            )
     base = np.asarray(base_result.baseline, dtype=np.float64)
     measurement_noise = float(noise_rms(current - base))
     if not np.isfinite(measurement_noise) or measurement_noise <= 0:
@@ -1922,7 +1980,7 @@ def _recharacterize_highpass_candidates(
     # only polarity vote can point localization at the edge lobes rather than at the
     # events.
     measured_polarity, measurement_polarity_evidence = vote or detect_polarity(
-        current, base, k=polarity_k
+        current, base, k=polarity_k, zero=zero
     )
     measurement_polarity = (
         int(measured_polarity)
@@ -1959,6 +2017,7 @@ def _recharacterize_highpass_candidates(
         pore_id=pore_id,
         recording=recording,
         units=units,
+        zero_level=zero,
     )
     # Preserve the detector functions' public contract: their final conservative
     # dwell-vs-rise check is OR-ed with characterize's half-height-width test.
@@ -2019,6 +2078,9 @@ def _recharacterize_highpass_candidates(
         measurement_polarity_evidence,
         measurement_polarity,
         measured=requested_polarity is None,
+        signal=measurement,
+        fs=fs,
+        zero=zero,
     )
     # Top-level polarity describes both the sign used to localize and the sign used
     # for quantitative rows. ``polarity_requested`` remains the user's request (None
@@ -2073,7 +2135,8 @@ class _HighpassPolarityMismatch(RuntimeError):
 
 
 def _polarity_warning_from_evidence(
-    evidence: Mapping[str, Any], polarity: int, *, measured: bool
+    evidence: Mapping[str, Any], polarity: int, *, measured: bool,
+    signal: np.ndarray | None = None, fs: float = 0.0, zero: float = 0.0,
 ) -> str | None:
     """The adapter-level polarity advisory for the characterization-domain vote.
 
@@ -2081,7 +2144,7 @@ def _polarity_warning_from_evidence(
     direction that vote measures decisively: :func:`forced_polarity_warning`, the one
     sentence the two detectors write for the same case."""
     if not measured:
-        return forced_polarity_warning(evidence, polarity)
+        return forced_polarity_warning(evidence, polarity, signal, fs, zero)
     verdict = str(evidence.get("verdict", "undetermined"))
     if verdict == "undetermined":
         return (
@@ -2089,6 +2152,8 @@ def _polarity_warning_from_evidence(
             "excursions above threshold); proceeding with "
             f"polarity={int(polarity):+d}."
         )
+    if evidence.get("decided_by") == "recording":
+        return recording_direction_warning(evidence)
     if evidence.get("decided_by") == "coherent_samples":
         return (
             "polarity run vote was ambiguous on the characterization trace and the "
@@ -2151,17 +2216,27 @@ def _run_highpass_dual_path(
         with baseline_progress_scope(
             lambda f, m, lo=candidate_lo, hi=candidate_hi: ctx.report_progress(
                 lo + (hi - lo) * f, f"detecting candidates ({m})")
-        ):
-            df, prov = detector(
-                candidate_signal,
-                fs,
-                units=ch.units,
-                recording=ctx.meta.path.name,
-                pore_id=str(ctx.params.get("pore_id", "")),
-                baseline_config=baseline_config,
-                baseline_param_source=baseline_param_source,
-                **_detect_kwargs(detector_params, module_id),
-            )
+        ), quoted_scale(normalized_unit(ctx.params)):
+            # A high-passed trace has no zero to go by, and only the starts and ends of long
+            # events. Where its direction is in doubt, the pass takes the likelier one: the trace
+            # without the high-pass settles it below, asks if it cannot, and has this pass
+            # repeated if it says the other. (Not from inside the handler: the exception keeps
+            # the first run's arrays alive.)
+            for _ in range(2):
+                try:
+                    df, prov = detector(
+                        candidate_signal,
+                        fs,
+                        units=ch.units,
+                        recording=ctx.meta.path.name,
+                        pore_id=str(ctx.params.get("pore_id", "")),
+                        baseline_config=baseline_config,
+                        baseline_param_source=baseline_param_source,
+                        **_detect_kwargs(detector_params, module_id),
+                    )
+                    break
+                except DirectionUnclearError as unclear:
+                    detector_params["polarity"] = unclear.likelier
         stamp_preprocess_provenance(prov, ctx.params, fs, detrend_warns)
         # On a retry the low-level engine quite correctly records the forced value as
         # its request. The result contract records what the USER requested; reset it
@@ -2312,12 +2387,12 @@ class DetectSchmitt:
             # see collect_baseline_warnings). This is deliberately the historical
             # one-array path when high-pass is off; its numerics stay untouched.
             with collect_baseline_warnings() as detrend_warns:
-                signal = preprocess_for_detection(
+                signal, zero = conditioned_with_zero(
                     ch.data, ch.sample_rate_hz, ctx.params)
             with baseline_progress_scope(
                 lambda f, m: ctx.report_progress(
                     0.02 + 0.86 * f, f"detecting candidates ({m})")
-            ):
+            ), quoted_scale(normalized_unit(ctx.params), zero):
                 df, prov = detect_events(
                     signal,
                     ch.sample_rate_hz,
@@ -2326,11 +2401,14 @@ class DetectSchmitt:
                     pore_id=str(ctx.params.get("pore_id", "")),
                     baseline_config=base_cfg,
                     baseline_param_source=base_source,
+                    **({"zero_level": zero} if zero else {}),
                     **_detect_kwargs(ctx.params, self.id),
                 )
             stamp_preprocess_provenance(
                 prov, ctx.params, float(ch.sample_rate_hz), detrend_warns
             )
+            if prov["normalize_enabled"]:
+                prov["zero_level"] = float(zero)      # said where it is 0 too: `keeps_ratio`
         ctx.report_progress(1.0, f"{len(df)} event(s)")
 
         params_record["noise_policy"] = prov.get("noise_policy", "global")
@@ -2453,12 +2531,12 @@ class DetectCusum:
             )
         else:
             with collect_baseline_warnings() as detrend_warns:
-                signal = preprocess_for_detection(
+                signal, zero = conditioned_with_zero(
                     ch.data, ch.sample_rate_hz, ctx.params)
             with baseline_progress_scope(
                 lambda f, m: ctx.report_progress(
                     0.02 + 0.86 * f, f"detecting candidates ({m})")
-            ):
+            ), quoted_scale(normalized_unit(ctx.params), zero):
                 df, prov = detect_events_cusum(
                     signal,
                     ch.sample_rate_hz,
@@ -2467,11 +2545,14 @@ class DetectCusum:
                     pore_id=str(ctx.params.get("pore_id", "")),
                     baseline_config=base_cfg,
                     baseline_param_source=base_source,
+                    **({"zero_level": zero} if zero else {}),
                     **_detect_kwargs(ctx.params, self.id),
                 )
             stamp_preprocess_provenance(
                 prov, ctx.params, float(ch.sample_rate_hz), detrend_warns
             )
+            if prov["normalize_enabled"]:
+                prov["zero_level"] = float(zero)      # said where it is 0 too: `keeps_ratio`
         ctx.report_progress(1.0, f"{len(df)} event(s)")
 
         # Same two stamps, same moment, same reasons as the Schmitt path -- see
@@ -2768,7 +2849,9 @@ def depth_floor_from_provenance(
         return None
     if baseline_pA is None:
         return None
-    base = np.abs(np.asarray(baseline_pA, dtype=np.float64).ravel())
+    # ``|baseline_pA|`` is counted from where Normalize put zero current, as in the column.
+    base = np.abs(np.asarray(baseline_pA, dtype=np.float64).ravel()
+                  - float(prov.get("zero_level") or 0.0))
     base = base[np.isfinite(base) & (base > 0)]
     if base.size == 0:
         return None

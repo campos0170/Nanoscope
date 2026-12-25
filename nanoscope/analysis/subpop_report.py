@@ -82,6 +82,7 @@ import numpy as np
 import pandas as pd
 
 from ..core.atomic_write import staged_write_set
+from ..core.quantity_display import normalized_unit
 from . import event_features as EF
 from . import subpop_cluster as SC
 from . import subpop_gmm as SG
@@ -591,6 +592,19 @@ def rows_in_hand(events: Any, n_rows: int) -> tuple[dict[str, Any], str | None]:
 # ===========================================================================
 
 
+def _i0_of_a_normalized_trace(detrended, events) -> float | None:
+    """The open-pore level on the scale the depths are on, counted from zero current.
+
+    None where ``raw``, in pA, already is on it."""
+    prov = _table_provenance(events)
+    zero = prov.get("zero_level") if normalized_unit(prov) else None
+    return None if zero is None else abs(float(np.median(detrended)) - float(zero))
+
+
+def _table_provenance(events) -> Mapping[str, Any]:
+    return getattr(events, "provenance", None) or {}
+
+
 def feature_table(
     detrended,
     raw,
@@ -626,7 +640,8 @@ def feature_table(
             not a slice of it** -- the onsets are absolute, and its length is the
             fallback clock for an ``events`` that carries no provenance.
         raw: The recording's raw current in pA, used only for
-            ``i0_pA = abs(median(raw))``. Ignored when ``i0_pA`` is given.
+            ``i0_pA = abs(median(raw))``. Ignored when ``i0_pA`` is given, and where the events
+            were measured on a Normalized trace, which has a level of its own.
         fs: Sample rate, Hz.
         events: The detected regions -- an :class:`EventSet` or a frame with
             ``start_idx``/``end_idx``. **Every row is gated**, so pass the set you
@@ -682,7 +697,8 @@ def feature_table(
     )
 
     scalars = EF.feature_scalars(
-        detrended, raw, i0_pA=i0_pA, polarity=config.polarity
+        detrended, raw, polarity=config.polarity,
+        i0_pA=_i0_of_a_normalized_trace(detrended, events) if i0_pA is None else i0_pA,
     )
     kept = df.loc[gate.kept_index]
     feats = EF.event_features(
@@ -1443,6 +1459,7 @@ def run_subpopulations(
         "n_kept": n,
         "gate_baseline_pA": float(gate.scalars.baseline_pA),
         "gate_noise_pA": float(gate.scalars.noise_pA),
+        "gate_unit": normalized_unit(_table_provenance(events)) or "pA",
         "gate_duty": float(gate.scalars.duty),
         "min_depth_sigma": float(gate.min_depth_sigma),
         "config": config.as_dict(),
@@ -1702,8 +1719,10 @@ def _report_text(rep: SubpopReport) -> str:
         f"passed the >={_fmt(m.get('min_depth_sigma'), 1)}-sigma sustained gate : "
         f"{rep.n_kept}"
         + (f"  ({100 * rep.n_kept / rep.n_fired:.1f} %)" if rep.n_fired else ""),
-        f"event-excluded baseline : {_fmt(m.get('gate_baseline_pA'), 3)} pA",
-        f"event-excluded noise    : {_fmt(m.get('gate_noise_pA'), 4)} pA (1.4826 x MAD)",
+        f"event-excluded baseline : {_fmt(m.get('gate_baseline_pA'), 3)} "
+        f"{m.get('gate_unit', 'pA')}",
+        f"event-excluded noise    : {_fmt(m.get('gate_noise_pA'), 4)} "
+        f"{m.get('gate_unit', 'pA')} (1.4826 x MAD)",
         f"event-like duty cycle   : {_fmt(m.get('gate_duty'), 4)}",
         f"features                : {', '.join(m.get('features', ()))}",
     ]

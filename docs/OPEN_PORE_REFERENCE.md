@@ -3,6 +3,8 @@
 NanoScope can use information you supply about the **signed open-pore current** for
 one recording and channel. This is optional: **Automatic (existing estimator)**
 retains the previous estimator, detection algorithms, noise calculation and defaults.
+A pore that is in its events for more than half of the time needs it: the automatic
+baseline settles on the level the pore is on most of the time.
 
 An open-pore reference is the unblocked current against which events are detected
 and measured. It is **not** the red event-level line: that line represents the level

@@ -760,8 +760,8 @@ def test_cusum_null_counts_what_cusum_detect_counts(window, qtbot, tmp_path, low
     assert "n_opposite" in stored and int(stored["n_opposite"]) == int(
         table.provenance["n_opposite_isolated"])
     assert stored["thresholds"]["filter_cutoff_hz"] == sent["filter_cutoff_hz"]
-    label = ("CUSUM (k 0.75, h 28, no low-pass)" if lowpass_hz is None
-             else "CUSUM (k 0.75, h 28, low-pass 5 kHz)")
+    label = ("CUSUM (k 0.75, h 28, no low-pass, events down)" if lowpass_hz is None
+             else "CUSUM (k 0.75, h 28, low-pass 5 kHz, events down)")
     assert text.startswith(_cusum_lead(
         label, stored["n_opposite"], rows, stored["n_event_free"])), text
 
@@ -1143,7 +1143,7 @@ def test_null_control_under_a_table_of_neither_detector_says_what_it_measured(
         assert "run Null control" not in shown[0], (
             f"press {press}: the readout still asks for the click that was just made: "
             f"{shown[0]!r}")
-        assert shown == _hidden(SCHMITT_LABEL, "Schmitt"), shown
+        assert shown == _hidden(SCHMITT_LABEL[:-1] + ", events down)", "Schmitt"), shown
 
     # The same press with CUSUM on the form: the readout follows the result on file.
     _choose(window, qtbot, CUSUM)

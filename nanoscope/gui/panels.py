@@ -111,7 +111,8 @@ from .numeric_text import parse_strict_number
 from .time_controls import SecondsSpinBox
 
 from ..core import clock
-from ..core.quantity_display import quantity_for, column_entry, to_display, with_recording_unit
+from ..core.quantity_display import (NORMALIZED_UNITS, column_entry, quantity_for, to_display,
+                                     with_recording_unit)
 from ..core.sources import detector_name
 from ..analysis import events as events_mod
 from ..analysis import baseline as baseline_mod
@@ -273,6 +274,17 @@ _DETREND_LABELS: dict[str, str] = dict(DETREND_METHOD_LABELS)
 #: 'constant' is a no-op detrend (a flat level; subtracting it changes nothing but the
 #: DC offset), so offering it would only invite an enabled stage that does nothing.
 _DETREND_OMITTED: frozenset[str] = frozenset({"constant"})
+
+
+def study_direction_text(stamp: Mapping[str, Any] | None) -> str:
+    """Which way a study looked for events and who said so (`AnalysisPanel._study_direction`);
+    "" for one that carries no direction, as those made before they were stamped with it."""
+    direction = (stamp or {}).get("direction")
+    if direction not in (-1, 1):
+        return ""
+    said = ("set by Override" if stamp.get("direction_from") == "override"
+            else "as Detect measures it on this recording")
+    return f"Direction: events {'down' if direction < 0 else 'up'}, {said}."
 
 
 def _near(value: float, target: float | None, *, rtol: float = 1e-9) -> bool:
@@ -1523,10 +1535,11 @@ class DetectionPanel(QWidget):
         self.normalize_enabled.setToolTip(
             "Rescale the conditioned trace onto a dimensionless scale. Applied LAST, "
             "after every other stage.\n\n"
-            "WARNING: this divides the picoamps out. Current-derived amplitudes, "
-            "baselines, thresholds and pA/pA·s export fields downstream retain their "
-            "legacy labels but are no longer in physical units. Centering also makes "
-            "fractional blockade (dI/I0) invalid.")
+            "WARNING: this divides the picoamps out. Amplitudes, baselines, thresholds and "
+            "charges are then multiples of that scale, and tables, figures and exports name "
+            "it (σ, noise σ, fraction of span, model input). dI/I0 is measured from where "
+            "zero current lands, so it stays the recording's own ratio, except for events "
+            "the model input clips.")
         # Sentence-length mode labels; capped so they cannot floor the page (_narrow_combo).
         self.normalize_mode = _narrow_combo()
         # Combo data == the kernel's mode strings, taken from
@@ -1575,12 +1588,11 @@ class DetectionPanel(QWidget):
         # The page's own restatement of the cost, always visible (not only when on) so
         # someone reading the menu before ticking it learns what it does first.
         normalize_note = QLabel(
-            "Current-derived amplitudes, baselines and pA/pA·s export fields downstream "
-            "of detection retain labels written from the channel, not from the transformed "
-            "data. This stage removes the picoamps, and nothing downstream can put them "
-            "back — a "
+            "This stage removes the picoamps, and nothing downstream can put them back: a "
             "depth reads in sigma (z-score / robust) or in fractions of the trace's "
-            "full span (min–max); fractional blockade (dI/I0) is invalid after centering. "
+            "full span (min–max), and tables, figures and exports name that scale. "
+            "Fractional blockade (dI/I0) stays the recording's own ratio, except for events "
+            "the model input clips. "
             "Use it to feed a model or to compare recordings on a "
             "common scale, NOT to measure a conductance.")
         normalize_note.setWordWrap(True)
@@ -2133,8 +2145,8 @@ class DetectionPanel(QWidget):
             "Whether that is a blockade or an enhancement depends on the sign of the "
             "open-pore current: on a negative baseline an ordinary blockade goes UP.\n\n"
             "auto (measure) reads the direction from the data; the Found in data line above "
-            "reports what it found. Forcing the wrong direction raises no error, it simply "
-            "finds almost nothing.")
+            "reports what it found. Forcing the wrong direction raises no error: brief events "
+            "are then missing, and between long blockades the open stretches are listed instead.")
         pol_form.addRow("Found in data", self.polarity_readout)
         pol_form.addRow("Override", self.polarity_override)
         detection_layout.addWidget(pol_box)
@@ -6419,13 +6431,14 @@ class DetectionPanel(QWidget):
             self.normalize_units_label.setText(
                 f"⚠ NORMALIZE IS ON (model input): the detector measures a "
                 f"DIMENSIONLESS trace. Every current-derived depth, baseline and threshold "
-                f"below — and pA/pA·s export fields that retain those labels — is in "
-                f"event-excluded noise sigmas divided by {clip:g}, not picoamps, and is "
+                f"below, and in the tables, figures and exports of a run with it on, is in "
+                f"event-excluded noise sigmas divided by {clip:g}, not in pA (they say "
+                f"“{NORMALIZED_UNITS[mode]}”), and is "
                 f"BOUNDED to [−1, +1]. Anything deeper than {clip:g}σ is CLIPPED: two "
                 f"events of different real depth come out identical above that, so a "
                 f"depth histogram, a fit or a subpopulation split across the bound is "
-                f"not measuring what it says. Fractional blockade (dI/I0) is invalid "
-                f"because normalization recenters the baseline toward zero; clipping can "
+                f"not measuring what it says. dI/I0 is measured from where zero current "
+                f"lands; that of a clipped event is a lower bound. Clipping can "
                 f"also change detected boundaries and counts.")
             self.normalize_units_label.setVisible(True)
             return
@@ -6436,10 +6449,10 @@ class DetectionPanel(QWidget):
         }.get(mode, "dimensionless units")
         self.normalize_units_label.setText(
             f"⚠ NORMALIZE IS ON ({mode}): the detector measures a DIMENSIONLESS trace. "
-            f"Current-derived depths, baselines and thresholds below — and pA/pA·s "
-            f"export fields that retain those labels — are in {unit}, not picoamps. "
-            f"Fractional blockade (dI/I0) is invalid because normalization recenters "
-            f"the baseline toward zero.")
+            f"Current-derived depths, baselines and thresholds below, and in the tables, "
+            f"figures and exports of a run with it on, are in {unit}, not in pA (they say "
+            f"“{NORMALIZED_UNITS.get(mode, mode)}”). dI/I0 is measured from where zero current "
+            f"lands, so it stays the recording's own ratio.")
         self.normalize_units_label.setVisible(True)
 
     def _on_filter_kind_changed(self, *_a) -> None:
@@ -6773,10 +6786,10 @@ class DetectionPanel(QWidget):
                 self._clear_response(
                     f"{state_note} Normalize is data-dependent, and model-input mode "
                     "also clips, so there is no fixed |H(f)| to draw. It changes the "
-                    "UNIT: the detector then measures a dimensionless trace. "
-                    "Current-derived depth/baseline readouts and pA/pA·s export fields "
-                    "retain their legacy labels while no longer being in physical units; "
-                    "fractional blockade (dI/I0) is invalid after centering.")
+                    "UNIT: the detector then measures a dimensionless trace, and tables, "
+                    "figures and exports name its scale in place of pA. dI/I0 is measured "
+                    "from where zero current lands, so it stays the recording's own ratio, "
+                    "except for events the model input clips.")
             else:
                 self._clear_response(
                     f"{state_note} Baseline drift removal is an ESTIMATOR (it fits and "
@@ -7231,7 +7244,7 @@ class StatsPanel(QWidget):
     _FRAC_DEPTH_ENHANCEMENT = events_mod.FRAC_DEPTH_ENHANCEMENT
 
     @classmethod
-    def frac_depth_note(cls, value: Any) -> str:
+    def frac_depth_note(cls, value: Any, provenance: Mapping[str, Any] | None = None) -> str:
         """The warning that must travel with a ``dI/I0`` above 1, or ``""``.
 
         THE SENTENCE MOVED TO :func:`nanoscope.analysis.events.frac_depth_note`, beside
@@ -7242,7 +7255,7 @@ class StatsPanel(QWidget):
         ``dI/I0 2.36`` bare. This delegate stays so the two existing call sites and
         their tests keep working, and so there is still exactly one sentence.
         """
-        return events_mod.frac_depth_note(value)
+        return events_mod.frac_depth_note(value, provenance)
 
     # -- row labels (they carry the units and the row set) ----------------
     def _row_labels(self) -> list[str]:
@@ -7287,15 +7300,17 @@ class StatsPanel(QWidget):
         return ""
 
     # -- public API -------------------------------------------------------
-    def set_summary(self, stats: dict[str, Any]) -> None:
-        """Fill the summary table from a plain stats dict (AnalysisPanel builds it)."""
+    def set_summary(self, stats: dict[str, Any],
+                    provenance: Mapping[str, Any] | None = None) -> None:
+        """Fill the summary table from a plain stats dict (AnalysisPanel builds it).
+        ``provenance`` is the detection's (`frac_depth_note`)."""
         for i, (_, key) in enumerate(self._SUMMARY_ROWS):
             val = stats.get(key)
             if key == "median_dwell_us" and isinstance(val, (int, float, np.integer, np.floating)):
                 val = to_display(val, quantity_for(key))
             item = self.summary_table.item(i, 0)
             text = self._fmt(val)
-            note = self.frac_depth_note(val) if key == "median_frac_depth" else ""
+            note = self.frac_depth_note(val, provenance) if key == "median_frac_depth" else ""
             item.setText(f"{text}  ⚠ >1" if note else text)
             # The marker is a GLYPH plus a colour, never colour alone: a screenshot is
             # exactly how this number leaves the app, and a screenshot of an orange cell
@@ -7478,8 +7493,8 @@ class StatsPanel(QWidget):
         that IS on file for this recording and channel and is not shown, because the
         table on screen belongs to another detector. The owner passes it with
         ``null_result=None``, and the readout then says so (:meth:`_fdr_hidden_text`):
-        ``false-positive rate: measured for CUSUM (k 0.75, h 28, low-pass 5 kHz); shown
-        with a CUSUM table.``
+        ``false-positive rate: measured for CUSUM (k 0.75, h 28, low-pass 5 kHz, events
+        down); shown with a CUSUM table.``
 
         Without it the label read "not measured (run Null control)" under a Keras,
         Manual or Reconciled table, where pressing the button files one more result
@@ -7586,8 +7601,9 @@ class StatsPanel(QWidget):
 
     @classmethod
     def _fdr_detector_label(cls, null_result: Mapping[str, Any]) -> str:
-        """``"CUSUM (k 0.75, h 28, low-pass 5 kHz)"`` / ``"CUSUM (k 0.75, h 28, no
-        low-pass)"`` / ``"Schmitt (k_in 5, k_out 2)"``, or ``""``.
+        """``"CUSUM (k 0.75, h 28, low-pass 5 kHz, events down)"`` / ``"CUSUM (k 0.75,
+        h 28, no low-pass, events down)"`` / ``"Schmitt (k_in 5, k_out 2, events down)"``,
+        or ``""``.
 
         Read from the ``detector`` and ``thresholds`` the owner stamps on a Null control
         result. ``""`` when the result carries no ``detector``: that is every result
@@ -7598,6 +7614,9 @@ class StatsPanel(QWidget):
         The CUSUM label also names the low-pass (``filter_cutoff_hz`` in the stamp;
         ``None`` is "no low-pass"), because the low-pass changes how often CUSUM fires
         on noise. A CUSUM stamp with no such key says nothing about the low-pass.
+
+        The way the study looked for events comes last ("events down"), where the result is
+        stamped with it.
         """
         detector = null_result.get("detector")
         if not detector:
@@ -7632,6 +7651,8 @@ class StatsPanel(QWidget):
                 parts.append(f"{CUSUM_EDGES_LABELS.get(edges, edges)} edges")
             if thresholds.get("cusum_rejoin"):
                 parts.append("rejoin")
+        if null_result.get("direction") in (-1, 1):
+            parts.append("events down" if null_result["direction"] < 0 else "events up")
         return f"{name} ({', '.join(parts)})" if parts else name
 
     @classmethod
@@ -7749,6 +7770,9 @@ class StatsPanel(QWidget):
             lines.append(
                 f"For comparison, {n_opposite} opposite-direction detection(s) on the "
                 f"recording itself, away from detected events.")
+        looked = study_direction_text(null_result)
+        if looked:
+            lines.append(looked)
         return "\n\n".join(lines)
 
     _NO_DETECTION_REASON = ("Run detection first — the fits are computed from the accepted "
@@ -7792,7 +7816,8 @@ class StatsPanel(QWidget):
         The map is measured with the Schmitt detector, so the owner passes ``True``
         only for a Schmitt table (or, with no table, the Schmitt form). ``reason`` is
         why a map that exists is not on offer; it is appended to the tooltip after a
-        blank line, so the greyed-out box says what it is waiting for.
+        blank line, so the greyed-out box says what it is waiting for. For a map on offer it
+        is which way the study looked for events (`study_direction_text`).
 
         THE TICK IS THE USER'S. With no map at all (no ``reason``) the box is unticked,
         as it always was. With a map that is only not on offer for THIS table (a
@@ -10530,6 +10555,7 @@ class SweepDialog(QDialog):
         # frame as it arrived.
         self._surrogate_is_null = bool(sweep_df.attrs.get("surrogate_is_a_null", True))
         self._surrogate_note = str(sweep_df.attrs.get("surrogate_note", "") or "")
+        self._direction = study_direction_text(sweep_df.attrs)
 
         root = QVBoxLayout(self)
 
@@ -10617,7 +10643,7 @@ class SweepDialog(QDialog):
             )
         if not self._surrogate_is_null and self._surrogate_note:
             base += "\n\n" + self._surrogate_note
-        return base
+        return f"{base}\n\n{self._direction}" if self._direction else base
 
     def _accept_k(self) -> None:
         if self._k_recommended is None:
@@ -10642,7 +10668,8 @@ class EstimatorCompareDialog(QDialog):
     Three things are shown, in the order he needs them:
 
     1. **the sentence** -- median depth before and after, the factor, and how many
-       events have a stamped baseline that moves more than 10 in the channel's unit;
+       events have a stamped baseline that moves more than 10 in the channel's unit
+       (than the noise, on a table detected with Normalize on);
     2. **old vs new depth, per event**, against the y = x line, so a uniform
        rescaling and a per-event mess look different (they are: a clean file sits
        ON the line, the apo file fans out above it);

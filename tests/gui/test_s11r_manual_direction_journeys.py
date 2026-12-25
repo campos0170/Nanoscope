@@ -1,10 +1,9 @@
 """Which way a Manual table's events run, through the doors that file rows into it.
 
-A recording of 40 ms blockades is one where the two whole-recording votes differ and the first is
-wrong, and a gating pore one where the second is wrong. There the events the person marks decide:
-on the empty table made from the Table selector,
-through the preview, the add, a converted measurement, a copied row and a rebuild. A table that
-holds rows keeps its direction.
+Beside a few long blockades, brief spikes the other way are taken for the events by the first of the
+two whole-recording votes; on a gating pore the second one is wrong. There the events the person
+marks decide: on the empty table made from the Table selector, through the preview, the add, a
+converted measurement, a copied row and a rebuild. A table that holds rows keeps its direction.
 """
 
 from __future__ import annotations
@@ -30,8 +29,9 @@ from nanoscope.gui.main_window import MainWindow
 
 FS = 50_000.0
 N = 250_000
-I0, DEPTH, DWELL = 1000.0, 300.0, 2_000                       # 40 ms: the first vote says "up"
+I0, DEPTH, DWELL = 1000.0, 300.0, 2_000
 SPANS = [(int(s), int(s) + DWELL) for s in np.linspace(0.05 * N, 0.95 * N, 7).astype(int)]
+SPIKES = [end + at for _, end in SPANS[:-1] for at in (12_000, 24_000)]   # the first vote says "up"
 OPEN_LEVEL = (20_000, 22_000)                                  # no event in it
 UPWARD = (68_000, 68_200)                                      # a short stretch a test may raise
 
@@ -41,6 +41,8 @@ def _signal() -> np.ndarray:
     x = np.full(N, I0, dtype=np.float64) + rng.normal(0.0, 8.0, N)
     for s, e in SPANS:
         x[s:e] -= DEPTH
+    for s in SPIKES:
+        x[s:s + 25] += 0.5 * DEPTH
     return np.ascontiguousarray(x, dtype=np.float32)
 
 

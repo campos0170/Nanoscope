@@ -29,9 +29,10 @@ What these pin:
 * a mixed pool WARNS, naming both domains and the mode (and, for ``model_input``, the
   clip — the remedy sentence has to name a number);
 * a uniform pool stays quiet, and the geometry columns stay quiet always;
-* the normalize remedy does NOT offer ``frac_depth``. dI/I0 survives a change of gain
-  or of unit (both pure scales) and does NOT survive Normalize, which is affine: it
-  subtracts a location too, so the denominator |baseline_pA| lands at ~0. MEASURED —
+* the normalize remedy offers ``frac_depth`` only where every normalized table kept it
+  (``ratio_kept``). dI/I0 survives a change of gain or of unit (both pure scales), and
+  Normalize only where the table says where zero current landed: that is affine and
+  subtracts a location too, so |baseline_pA| alone is ~0. MEASURED —
   see ``test_frac_depth_is_destroyed_by_normalize_not_merely_rescaled``.
 """
 
@@ -229,6 +230,21 @@ def test_the_normalize_remedy_refuses_to_offer_frac_depth():
     w = _pool("pA", signal_domain_of(NORM_ROBUST)).domain_warnings[0]
     assert "frac_depth is NOT a way out" in w
     assert _PLOTS_ALTERNATIVES in w
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_the_advice_on_two_gains_names_the_ratio_only_where_normalize_kept_it(kept):
+    """Two tables on ONE normalized scale: the sentence on their gains is the only one."""
+    domain = signal_domain_of(NORM_ROBUST)
+    v = pool_comparability(
+        [PooledItem(label, "one window", calibration_fingerprint=(gain, 0.0),
+                    signal_domain=domain, ratio_kept=label == "a" or kept)
+         for label, gain in (("a", 2.0), ("b", 3.0))],
+        quantity="depth_pA", depends_on_baseline=True, depends_on_gain=True,
+        alternatives=_PLOTS_ALTERNATIVES)
+    [said] = v.warnings
+    assert said.startswith("CAUTION") and "dwell_s" in said
+    assert ("frac_depth" in said) is kept
 
 
 def test_a_units_mismatch_is_the_same_half_with_a_different_remedy():

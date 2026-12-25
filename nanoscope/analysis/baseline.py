@@ -137,7 +137,7 @@ import math
 import threading
 import warnings
 from contextlib import contextmanager
-from dataclasses import dataclass, replace as _dc_replace
+from dataclasses import dataclass, field, replace as _dc_replace
 from typing import Any, Iterable, Mapping
 
 import numpy as np
@@ -197,6 +197,7 @@ __all__ = [
     "baseline_endpoint_policy",
     "baseline_sample_count_policy",
     "baseline_mask_noise_policy",
+    "detrend_direction_policy",
     "SAMPLE_COUNT_POLICY",
     "MASK_NOISE_POLICY",
     "BLOCK_ENDPOINT_POLICY",
@@ -219,6 +220,8 @@ __all__ = [
     "ConstantBaselineWarning",
     "AmplifiedWanderWarning",
     "collect_baseline_warnings",
+    "quoted_scale",
+    "scale_in_use",
     "baseline_progress_scope",
     "DEFAULT_BASELINE",
     "STUDY_EXPORT_BASELINE",
@@ -968,6 +971,18 @@ def baseline_mask_noise_policy(method: str) -> str | None:
     return MASK_NOISE_POLICY if method == "masked_median" else None
 
 
+#: How the Baseline drift stage reads the direction on Auto: off the recording itself
+#: (`measured_polarity`). A table that does not say so was made with `derive_polarity` of the whole
+#: trace, which reads a drift as large as the events, and events for two fifths of the time, the
+#: wrong way round; it is replayed with `FIRST_VOTE_DIRECTION`.
+DETREND_DIRECTION_POLICY, FIRST_VOTE_DIRECTION = "measured-v1", "global-median-v0"
+
+
+def detrend_direction_policy(polarity: int | None) -> str | None:
+    """How the stage reads the direction; None where the user set it."""
+    return DETREND_DIRECTION_POLICY if polarity is None else None
+
+
 def require_current_detrend_policy(provenance: Mapping[str, Any]) -> None:
     """Refuse exact replay of a saved signal made with another baseline algorithm.
 
@@ -1035,6 +1050,38 @@ def collect_baseline_warnings():
         _warn_sink.sink = outer
         if outer is not None:
             outer.extend(sink)
+
+
+#: What the currents in this module's sentences are multiples of, on THIS thread.
+_quoted = threading.local()
+
+
+@contextmanager
+def quoted_scale(unit: str, zero: float = 0.0):
+    """Inside the block, sentences about a baseline name ``unit`` where they otherwise say pA,
+    and count dI/I0 from ``zero``: the trace is one Normalize has rescaled. With an empty
+    ``unit`` nothing changes."""
+    outer = scale_in_use()
+    if unit:
+        _quoted.scale = (str(unit), float(zero))
+    try:
+        yield
+    finally:
+        _quoted.scale = outer
+
+
+def scale_in_use() -> tuple[str, float]:
+    """The unit and the zero `quoted_scale` gave this thread; pA and 0 outside one."""
+    return getattr(_quoted, "scale", ("pA", 0.0))
+
+
+def _amount(value: float, spec: str) -> str:
+    """A current for a sentence: as ``spec`` says in pA, and to three figures on a Normalize
+    scale, where every value may lie under 1."""
+    unit, _ = scale_in_use()
+    if unit != "pA":
+        spec = "+.3g" if spec.startswith("+") else ".3g"
+    return f"{float(value):{spec}} {unit}"
 
 
 def _warn_baseline(
@@ -1719,13 +1766,14 @@ def level_occupancy_warning(
     other reading the baseline every row is measured from moves too, so both halves of
     every ``frac_depth`` change and nothing here can say by how much for a given row.
     """
+    unit, zero = scale_in_use()
     alt_occ = 0.0 if alt_occupancy is None else float(alt_occupancy)
     if alt_offset_pA is not None and tracked_pA is not None:
         other = float(tracked_pA) + float(alt_offset_pA)
         depth = abs(float(alt_offset_pA))
-        here = (f"{depth / abs(tracked_pA):.3f}"
-                if tracked_pA else "undefined")
-        there = f"{depth / abs(other):.3f}" if other else "undefined"
+        here = (f"{depth / abs(tracked_pA - zero):.3f}"
+                if tracked_pA - zero else "undefined")
+        there = f"{depth / abs(other - zero):.3f}" if other - zero else "undefined"
         # THE SENTENCE MUST NAME ITS OWN BASIS. ``depth`` is |alt_offset_pA|, the
         # SEPARATION between the two levels this probe found -- not a depth from the
         # event table, and the two are not the same number: measured against the app's
@@ -1744,21 +1792,21 @@ def level_occupancy_warning(
         # say by how much for any given row.
         levels = (
             f"This recording has TWO conductance levels: the tracked one at "
-            f"{float(tracked_pA):.1f} pA, which holds {level_occupancy:.0%} of the "
-            f"recording, and another at {other:.1f} pA holding {alt_occ:.0%}. The "
+            f"{_amount(tracked_pA, '.1f')}, which holds {level_occupancy:.0%} of the "
+            f"recording, and another at {_amount(other, '.1f')} holding {alt_occ:.0%}. The "
             "estimator called the first the open pore because the pore is there most "
             "of the time -- that is its whole rule, and no check in the Baseline "
             "health block reads the physics that would confirm it. Read the other way "
             f"up, this is a pore BLOCKED {level_occupancy:.0%} of the time whose "
-            f"returns to a {other:.1f} pA open pore are what got masked as events. "
-            f"The {depth:.1f} pA SEPARATION between the two levels is the same "
+            f"returns to a {_amount(other, '.1f')} open pore are what got masked as events. "
+            f"The {_amount(depth, '.1f')} SEPARATION between the two levels is the same "
             "whichever one you call the open pore -- that is this probe's own "
             "measurement, and it is NOT a depth from the event table, whose depth_pA "
             "is measured per event and varies from event to event. What the choice "
-            f"changes is what a {depth:.1f} pA excursion is a fraction OF: dI/I0 reads "
+            f"changes is what a {_amount(depth, '.1f')} excursion is a fraction OF: dI/I0 reads "
             f"{here} against this baseline and {there} against the other one. Every "
-            f"depth and every dI/I0 in the table is referenced to {float(tracked_pA):.1f} "
-            "pA, so if the other level is the open pore the whole column is measured "
+            f"depth and every dI/I0 in the table is referenced to {_amount(tracked_pA, '.1f')}, "
+            "so if the other level is the open pore the whole column is measured "
             "from the wrong current -- and by how much, row by row, is not something "
             "this block can tell you."
         )
@@ -3777,16 +3825,16 @@ def baseline_health(
                     f"<= {BASELINE_INTRUSION_MAX:.0%} of the state depth",
                     gate_note if gating else
                     f"across {intr['n_states']} states the tracked baseline sits "
-                    f"{intr['intrusion_pA']:.2f} pA inside them -- {frac:.1%} of their "
-                    f"{intr['depth_pA']:.1f} pA excursion, taken against the open pore "
+                    f"{_amount(intr['intrusion_pA'], '.2f')} inside them -- {frac:.1%} of their "
+                    f"{_amount(intr['depth_pA'], '.1f')} excursion, taken against the open pore "
                     f"{INTRUSION_PAD_S * 1e3:g}-{(INTRUSION_PAD_S + INTRUSION_FLANK_S) * 1e3:g} "
                     "ms either side of each one."
                     if not deep else
-                    f"the tracked baseline sits {intr['intrusion_pA']:.2f} pA INSIDE the "
+                    f"the tracked baseline sits {_amount(intr['intrusion_pA'], '.2f')} INSIDE the "
                     f"states, measured against the open pore "
                     f"{INTRUSION_PAD_S * 1e3:g}-{(INTRUSION_PAD_S + INTRUSION_FLANK_S) * 1e3:g} "
                     f"ms either side of each of {intr['n_states']} of them. That is "
-                    f"{frac:.1%} of their own {intr['depth_pA']:.1f} pA excursion, and it "
+                    f"{frac:.1%} of their own {_amount(intr['depth_pA'], '.1f')} excursion, and it "
                     "comes off every depth this baseline measures: depth_pA and frac_depth "
                     f"read about {frac:.0%} low, and a voltage series measured this way "
                     "puts one recording out of line with the rest. This is the same "
@@ -3803,8 +3851,9 @@ def baseline_health(
                     f"<= {BASELINE_INTRUSION_MAX:.0%} of the state depth",
                     f"not measurable, and benign: every one of the {n_wide} states "
                     f"the {state_w:g} s pass found is shallower than "
-                    f"{INTRUSION_MIN_DEPTH_SIGMA:g} sigma ({INTRUSION_MIN_DEPTH_SIGMA * noise:.1f} "
-                    "pA), and a ratio of two depths measured that shallow is a "
+                    f"{INTRUSION_MIN_DEPTH_SIGMA:g} sigma "
+                    f"({_amount(INTRUSION_MIN_DEPTH_SIGMA * noise, '.1f')}), "
+                    "and a ratio of two depths measured that shallow is a "
                     "reading of the noise. There is no excursion here deep enough "
                     "for a baseline to sit inside.",
                 ))
@@ -3836,8 +3885,8 @@ def baseline_health(
                 "rough_sigma_ratio", "warn", "rough-pass sigma vs final noise",
                 rough_ratio,
                 f"{ROUGH_SIGMA_RATIO_MIN:.2f} .. {ROUGH_SIGMA_RATIO_MAX:.2f}",
-                f"COULD NOT BE MEASURED: the final detrended noise is {noise:.2f} pA "
-                f"(rough-pass sigma {rough_sigma_pA:.2f} pA), so the two-pass ratio "
+                f"COULD NOT BE MEASURED: the final detrended noise is {_amount(noise, '.2f')} "
+                f"(rough-pass sigma {_amount(rough_sigma_pA, '.2f')}), so the two-pass ratio "
                 "this check exists to judge is not a number. More than half of this "
                 "trace's residual sits at exactly one current -- a railed/saturated "
                 "amplifier or quantised data, not a measured open pore -- and no "
@@ -3851,7 +3900,7 @@ def baseline_health(
             # ``upper_mad_sigma_pA`` can be NaN on its own (an empty upper half in
             # PASS 1's residual while the FINAL residual still has noise): never
             # print "nan pA" inside a PASS row -- say what it means instead.
-            upper_says = (f"one-sided upper MAD {upper_mad_sigma_pA:.2f} pA"
+            upper_says = (f"one-sided upper MAD {_amount(upper_mad_sigma_pA, '.2f')}"
                           if np.isfinite(upper_mad_sigma_pA) else
                           "one-sided upper MAD not measurable (no pass-1 residual "
                           "above its median)")
@@ -3859,11 +3908,11 @@ def baseline_health(
                 "rough_sigma_ratio", level, "rough-pass sigma vs final noise",
                 rough_ratio,
                 f"{ROUGH_SIGMA_RATIO_MIN:.2f} .. {ROUGH_SIGMA_RATIO_MAX:.2f}",
-                f"rough-pass sigma {rough_sigma_pA:.2f} pA against a final noise of "
-                f"{noise:.2f} pA (ratio {rough_ratio:.2f}); {upper_says}."
+                f"rough-pass sigma {_amount(rough_sigma_pA, '.2f')} against a final noise of "
+                f"{_amount(noise, '.2f')} (ratio {rough_ratio:.2f}); {upper_says}."
                 if level == "ok" else
-                (f"the rough pass measures {rough_sigma_pA:.2f} pA of scatter against a final "
-                 f"detrended noise of {noise:.2f} pA (ratio {rough_ratio:.2f}). Far above 1 means "
+                (f"the rough pass measures {_amount(rough_sigma_pA, '.2f')} of scatter against a final "
+                 f"detrended noise of {_amount(noise, '.2f')} (ratio {rough_ratio:.2f}). Far above 1 means "
                  "pass 1 is measuring DRIFT, not events -- a 300 pA sinusoid at a 0.2 s period "
                  "takes rough-sigma from 8.9 to 241 pA, puts the 3.5-sigma threshold out of "
                  "reach and collapses the mask to exactly zero while the median baseline error "
@@ -3937,22 +3986,22 @@ def baseline_health(
         # recording) makes the ratio infinite rather than undefined -- an offset there
         # is a step by construction -- and the sentence has to say that in words
         # instead of dividing by zero.
-        ratio_says = (f"{abs(edge_off) / edge_drift:.2f}x the {edge_drift:.2f} pA"
+        ratio_says = (f"{abs(edge_off) / edge_drift:.2f}x the {_amount(edge_drift, '.2f')}"
                       if edge_drift > 0.0 else
-                      "beyond anything the drift can account for: 0.00 pA is all")
+                      f"beyond anything the drift can account for: {_amount(0.0, '.2f')} is all")
         checks.append(BaselineCheck(
             "edge_tracking", "warn" if untracked else "ok",
             "baseline vs the trace at the recording's ends", float(edge_off),
             f"within {EDGE_OFFSET_SIGMA:g} sigma of the interior, or a step larger "
             f"than {EDGE_DRIFT_RATIO:g}x the drift over one {w_edge / fs:g} s window",
             f"across the {edge_which} {w_edge / fs:g} s the tracked baseline sits "
-            f"{edge_off:+.2f} pA from this recording's own level there "
+            f"{_amount(edge_off, '+.2f')} from this recording's own level there "
             f"({abs(edge_off) / noise:.2f} sigma), and the interior is the reference: "
             "the estimate tracks the trace at both ends as well as it does in the "
             "middle."
             if not visible else
             f"the {edge_which} {w_edge / fs:g} s of this recording sits "
-            f"{edge_off:+.2f} pA ({abs(edge_off) / noise:.1f} sigma) off the tracked "
+            f"{_amount(edge_off, '+.2f')} ({abs(edge_off) / noise:.1f} sigma) off the tracked "
             f"baseline, but that is {ratio_says} this baseline moves per "
             f"{w_edge / fs:g} s elsewhere "
             "in the recording, so it is a STEP the drift cannot explain -- a real "
@@ -3961,7 +4010,7 @@ def baseline_health(
             "as an estimator failure. (The owner's -600 mV file opens like this: 23 pA "
             "below its open pore for 70 ms, ratio 8.0x.)"
             if not untracked else
-            f"the tracked baseline sits {edge_off:+.2f} pA from this recording's own "
+            f"the tracked baseline sits {_amount(edge_off, '+.2f')} from this recording's own "
             f"level across its {edge_which} {w_edge / fs:g} s "
             f"({abs(edge_off) / noise:.1f} sigma, against the interior), and that is "
             f"only {ratio_says} this same "
@@ -4057,8 +4106,8 @@ def baseline_health(
     tracked_pA = float(np.median(b))
     alt_says = (
         "" if alt_offset is None else
-        f"the other level this recording visits is {alt_offset:+.1f} pA from the "
-        f"tracked one ({(tracked_pA + alt_offset):.1f} pA against {tracked_pA:.1f} pA) "
+        f"the other level this recording visits is {_amount(alt_offset, '+.1f')} from the "
+        f"tracked one ({_amount(tracked_pA + alt_offset, '.1f')} against {_amount(tracked_pA, '.1f')}) "
         f"and holds {alt_occ:.1%} of the recording"
     )
     # The branches in the order they are ASKED, not in the order they read: a baseline
@@ -4068,7 +4117,7 @@ def baseline_health(
     # of them and the reader has to be able to see which one they got.
     level_msg = (
         f"the tracked baseline is more than {INTRUSION_MIN_DEPTH_SIGMA:g} sigma "
-        f"({INTRUSION_MIN_DEPTH_SIGMA * noise:.1f} pA) away from the trace for "
+        f"({_amount(INTRUSION_MIN_DEPTH_SIGMA * noise, '.1f')}) away from the trace for "
         f"{off_frac:.1%} of this recording -- the level every depth here is measured "
         f"from holds only {level_occ:.1%} of the recording it was measured on. The "
         "estimator's rule is that the open pore is the level the pore is at MOST of "
@@ -4105,16 +4154,17 @@ def baseline_health(
         "outcome of a vote across many visits to both, not a measurement of one of "
         "them. THIS IS WHAT A BASELINE THAT HAS SETTLED ON THE BLOCKADE READS LIKE: a "
         f"pore blocked {level_occ:.0%} of the time, its brief returns to the open pore "
-        f"masked as the events, and every depth referenced to {tracked_pA:.1f} pA "
-        f"instead of {(tracked_pA + alt_offset if alt_offset is not None else float('nan')):.1f} "
-        "pA. It is NOT a proof of that reading -- the same numbers are what a pore "
+        f"masked as the events, and every depth referenced to {_amount(tracked_pA, '.1f')} "
+        "instead of "
+        f"{_amount(tracked_pA + alt_offset if alt_offset is not None else float('nan'), '.1f')}. "
+        "It is NOT a proof of that reading -- the same numbers are what a pore "
         f"genuinely off-level {off_frac:.0%} of the time gives -- which is exactly why "
         "this is not certified either way. Narrow the tracking window until the pore "
         "holds the level across it, analyse a stretch where the pore is open, or set "
         "the baseline from the open-pore current you know for this pore."
         if unheld else
         f"{level_occ:.1%} of this recording sits within {INTRUSION_MIN_DEPTH_SIGMA:g} "
-        f"sigma ({INTRUSION_MIN_DEPTH_SIGMA * noise:.1f} pA) of the tracked baseline "
+        f"sigma ({_amount(INTRUSION_MIN_DEPTH_SIGMA * noise, '.1f')}) of the tracked baseline "
         f"and {alt_says} -- a decisive majority for the level that was tracked, which "
         "is what this row can check, and NOT a verification that THAT level is the "
         "open pore. Nothing here can be: the same trace read the other way up is a "
@@ -4124,7 +4174,7 @@ def baseline_health(
         "reading a depth."
         if alt_is_level else
         f"{level_occ:.1%} of this recording sits within {INTRUSION_MIN_DEPTH_SIGMA:g} "
-        f"sigma ({INTRUSION_MIN_DEPTH_SIGMA * noise:.1f} pA) of the tracked baseline "
+        f"sigma ({_amount(INTRUSION_MIN_DEPTH_SIGMA * noise, '.1f')}) of the tracked baseline "
         "and nothing else in the trace holds enough of it to be a second level "
         f"(the deepest mode outside the baseline holds {alt_occ:.1%}, under the "
         f"{ALT_LEVEL_OCCUPANCY_MIN:.1%} this block reads as a level). So the "
@@ -4250,6 +4300,8 @@ class BaselineResult:
     #: measurement from an untracked one.
     fallback_token: str = FALLBACK_TOO_SHORT
     reference_details: dict[str, Any] | None = None
+    #: The unit of the trace's currents and the place of its zero, for `warnings` (`quoted_scale`).
+    scale: tuple[str, float] = field(default_factory=scale_in_use, compare=False, repr=False)
 
     @property
     def takes_a_side(self) -> bool:
@@ -4324,12 +4376,13 @@ class BaselineResult:
         # in all four. See `ALT_LEVEL_OCCUPANCY_MIN` for why it fires on the owner's own
         # recordings too, and why that is the honest outcome rather than a false alarm.
         if level_occupancy_unverified(occ, alt_occ):
-            out.append(level_occupancy_warning(
-                float(occ),
-                alt_occupancy=None if alt_occ is None else float(alt_occ),
-                alt_offset_pA=None if alt_off is None else float(alt_off),
-                tracked_pA=self.median_pA,
-            ))
+            with quoted_scale(*self.scale):
+                out.append(level_occupancy_warning(
+                    float(occ),
+                    alt_occupancy=None if alt_occ is None else float(alt_occ),
+                    alt_offset_pA=None if alt_off is None else float(alt_off),
+                    tracked_pA=self.median_pA,
+                ))
         # ONE FACT, ONE SENTENCE. The fallback above and `tracking_window_fits` in the
         # health block are the SAME sentence written twice: `_with_fallback` stamps the
         # fallback text onto a check so the block renders a row for it, and this
@@ -4944,9 +4997,10 @@ def _polarity_rung_windows(n: int, fs: float) -> tuple[tuple[float, int], ...]:
 
 
 def _polarity_rungs(
-    x: np.ndarray, fs: float
+    x: np.ndarray, fs: float, k: float = _POLARITY_K
 ) -> "Iterable[tuple[float, int, bool]]":
-    """Yield ``(window_s, vote, measured)`` rung by rung, narrowest first."""
+    """Yield ``(window_s, vote, measured)`` rung by rung, narrowest first. ``k``: the level, in
+    sigma, of the excursions the two narrowest keep (`_brief_excursions`); no vote moves with it."""
     xf = np.asarray(require_finite(x), dtype=np.float64)
     fs_f = float(fs)
     rungs = _polarity_rung_windows(xf.size, fs_f)
@@ -4964,7 +5018,8 @@ def _polarity_rungs(
         )
         check_cancelled()
         vote, measured = _polarity_measured(resid)
-        yield float(win), vote, bool(measured)
+        yield _Rung(float(win), vote, bool(measured),
+                    _brief_excursions(resid, k) if win in _BRIEF_RUNGS_S else None)
 
 
 def _polarity_ladder(
@@ -4980,11 +5035,415 @@ def _polarity_ladder(
     return tuple(_polarity_rungs(x, fs))
 
 
+class _Rung(tuple):
+    """``(window_s, vote, measured)`` of one rung, and as ``seen`` the excursions the two
+    narrowest count (`_brief_excursions`)."""
+
+    seen: "_Excursions | None"
+
+    def __new__(cls, window_s: float, vote: int, measured: bool,
+                seen: "_Excursions | None" = None) -> "_Rung":
+        rung = super().__new__(cls, (window_s, vote, measured))
+        rung.seen = seen
+        return rung
+
+
+@dataclass(frozen=True)
+class _Excursions:
+    """The excursions of one residual, each way, and its noise (`_brief_excursions`)."""
+
+    noise: float
+    down: tuple[np.ndarray, np.ndarray]
+    up: tuple[np.ndarray, np.ndarray]
+
+    @property
+    def step(self) -> int:
+        """Every how manieth to look at one by one, for at most some 20 000."""
+        return max(1, (self.down[0].size + self.up[0].size) // 20_000)
+
+    def side(self, direction: int) -> tuple[np.ndarray, np.ndarray]:
+        return self.down if direction < 0 else self.up
+
+
+class MeasuredDirection(int):
+    """``-1`` or ``+1`` as `measured_polarity` answers it, with what the answer rests on.
+
+    ``rests_on``: ``'brief'``, excursions the 10 and 30 ms windows see whole; ``'long'``, the time
+    the current spends in longer ones; ``'ladder'``, neither was clear and the rungs voted.
+    ``n_down`` and ``n_up``: how many brief excursions run each way and come back, or the samples
+    in long ones; 0 and 0 where the rungs voted.
+    ``share``: the part of the recording spent in the excursions of this direction.
+    ``question``: None, or why the recording does not settle its direction
+    (`_DIRECTION_QUESTIONS`). The number is then the likelier answer, and a run that can ask
+    should ask.
+    """
+
+    rests_on: str
+    n_down: int
+    n_up: int
+    share: float
+    question: str | None
+
+    def __new__(cls, direction: int, rests_on: str = "ladder", *, n_down: int = 0, n_up: int = 0,
+                share: float = 0.0, question: str | None = None) -> "MeasuredDirection":
+        self = super().__new__(cls, direction)
+        self.rests_on, self.question = rests_on, question
+        self.n_down, self.n_up, self.share = int(n_down), int(n_up), float(share)
+        return self
+
+
+#: The rungs that see a brief event whole. Of a longer one they see the two edges, one run each
+#: way: which way they count more is then chance, and yet they carry the most weight (S11-10).
+_BRIEF_RUNGS_S = (0.01, 0.03)
+
+#: An excursion that reached the level asked for lasts until it is back within this many sigma.
+_EXCURSION_OUT = 2.0
+
+#: What makes their count a direction rather than edges: a lead of two standard deviations of a
+#: fair coin and of a tenth of the runs, and neither rung against the other.
+_BRIEF_LEAD_SIGMAS, _BRIEF_LEAD = 2.0, 0.1
+
+#: The windows long excursions are looked for behind, seconds, and the whole recording after them.
+_LONG_WINDOWS_S = (0.1, 0.3, 1.0, 3.0, 10.0)
+
+#: They are read on the median of each millisecond, of at most about 32 samples: brief events and
+#: most of the noise are gone from it, and the medians over seconds cost next to nothing.
+_LONG_BLOCK_S, _LONG_BLOCK_TAPS = 1e-3, 32
+
+#: A window counts only while the level the current is on most of the time stays put behind it:
+#: half of its samples within this many sigma. Behind a wider one the drift poses as excursions.
+_LONG_QUIET_SIGMAS = 2.5
+
+#: Long excursions decide from this share of the recording on, and with this lead in time
+#: (up minus down over both, summed over the windows).
+_LONG_LEAST_TIME, _LONG_LEAD = 0.005, 0.3
+
+#: A long event jumps to its level and back: within three blocks at either end the current moves by
+#: at least this part of its height. Drift that wanders past the threshold and back creeps.
+_LONG_JUMP = 0.5
+
+#: Brief excursions against long ones: the brief ones stand where at least this share of them
+#: leaves from the level the current is on most of the time, as events on a gating pore do.
+_BRIEF_ON_THE_LEVEL = 0.25
+
+#: Brief excursions away from zero that are fewer than this share of the long blockades they stand
+#: against are spikes.
+_SPIKES_AMONG_LONG = 0.25
+
+#: Share of the long excursions' time that the 0.1 s window must see for the residual to weigh them
+#: against the brief ones.
+_LONG_IN_THE_RESIDUAL = 0.25
+
+#: Above these shares of the recording, excursions do not settle a direction by themselves: when
+#: they run away from zero (they are as well the openings of a pore blocked most of the time), and
+#: on a trace that has no zero to go by (either level can be the open pore). Brief ones may fill more
+#: of it: a hundred events of 1 ms a second are a tenth of the time, and a clog lasts longer.
+_UNSURE_AWAY_FROM_ZERO, _UNSURE_WITHOUT_ZERO = 0.1, 0.45
+_UNSURE_BRIEF_AWAY_FROM_ZERO = 0.25
+
+#: Why a recording cannot settle its direction (`MeasuredDirection.question`).
+_DIRECTION_QUESTIONS = ("blocked_or_raised", "two_levels", "brief_against_long")
+
+
+def _coherent_runs(mask: np.ndarray, min_run: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    """``(starts, ends)`` of the runs of at least ``min_run`` True samples."""
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], mask.view(np.int8), [0]))))
+    starts, ends = edges[::2], edges[1::2]
+    keep = ends - starts >= min_run
+    return starts[keep], ends[keep]
+
+
+def _brief_excursions(resid: np.ndarray, k: float) -> "_Excursions | None":
+    """The runs `derive_polarity` counts on this residual, beyond ``k`` sigma, kept as spans.
+
+    One excursion is one run, from where it leaves `_EXCURSION_OUT` sigma to where it is back
+    within: the edge of a long event is a ramp on a decimated median, and noise on the ramp would
+    count it many times over. None without noise to set a threshold with. The centre and the noise
+    of a long trace are read on every n-th sample, at least a quarter of a million of them.
+    """
+    few = resid[::max(1, resid.size // 250_000)]
+    centre = float(np.median(few))
+    noise = float(1.4826 * np.median(np.abs(few - centre)))
+    if not noise > 0:
+        return None
+    reach, still = k * noise, min(k, _EXCURSION_OUT) * noise
+    sides = []
+    for beyond, out in ((resid < centre - reach, resid < centre - still),
+                        (resid > centre + reach, resid > centre + still)):
+        reached = _coherent_runs(beyond, 2)[0]
+        starts, ends = _coherent_runs(out)
+        whole = np.unique(np.searchsorted(starts, reached, side="right") - 1)
+        sides.append((starts[whole], ends[whole]))
+    return _Excursions(noise, *sides)
+
+
+def _brief_lead(rung: "_Excursions") -> int:
+    """How many more excursions run up than down on one rung, or 0 where their counts are no more
+    than the edges of long events."""
+    down, up = rung.down[0].size, rung.up[0].size
+    least = max(_BRIEF_LEAD_SIGMAS * math.sqrt(up + down), _BRIEF_LEAD * (up + down))
+    return up - down if up != down and abs(up - down) >= least else 0
+
+
+@dataclass(frozen=True)
+class _Returning:
+    """Brief excursions that return to the level they left (`_that_come_back`), one entry each."""
+
+    start: np.ndarray
+    end: np.ndarray
+    before: np.ndarray              # the level just before and just after
+    after: np.ndarray
+    height: np.ndarray
+
+
+def _that_come_back(xf: np.ndarray, fs: float, spans: tuple[np.ndarray, np.ndarray],
+                    step: int = 1) -> _Returning:
+    """Of every ``step``-th of ``spans``, the excursions that return to the level they left. The
+    edge of a long event does not, and a brief event does."""
+    beside, skip = max(2, floor_sample_count(3e-4 * fs)), 2
+    starts, ends = spans[0][::step], spans[1][::step]
+    whole = (starts > skip + beside) & (ends < xf.size - skip - beside)
+    starts, ends = starts[whole], ends[whole]
+    reach = np.arange(beside)
+    before = xf[(starts - skip - beside)[:, None] + reach].mean(axis=1)
+    after = xf[(ends + skip)[:, None] + reach].mean(axis=1)
+    height = np.abs(xf[(starts + ends) // 2] - 0.5 * (before + after))
+    back = np.abs(before - after) < 0.5 * height
+    return _Returning(starts[back], ends[back], before[back], after[back], height[back])
+
+
+def _toward_zero(level: float, height: float, direction: int, least: float) -> int:
+    """+1 where excursions of ``height`` in ``direction`` lower a current of ``level`` (from zero),
+    -1 where they raise it, and 0 where the trace has no zero to go by: a level that is nothing
+    beside them, or within ``least``."""
+    if not abs(level) > max(0.2 * height, least):
+        return 0
+    return 1 if level * direction < 0 else -1
+
+
+def _in_doubt(share: float, toward_zero: int, away_from_zero: float) -> str | None:
+    """The question left by excursions that fill ``share`` of the recording (`_toward_zero`), where
+    those that run away from zero may fill ``away_from_zero`` of it."""
+    if toward_zero < 0 and share > away_from_zero:
+        return "blocked_or_raised"
+    if toward_zero == 0 and share > _UNSURE_WITHOUT_ZERO:
+        return "two_levels"
+    return None
+
+
+@dataclass(frozen=True)
+class _LongView:
+    """The long excursions of a recording (`_long_view`)."""
+
+    direction: int                  # 0: none, or no clear lead
+    time_down: float                # share of the recording, behind the window that shows most
+    time_up: float
+    brisk: float                    # share of that time which the 0.1 s window sees as well
+    toward_zero: int                # +1: the current falls; -1: it rises; 0: no zero to go by
+    count: int                      # how many of them run in ``direction``
+    usual: np.ndarray               # per block: the level the current is on most of the time
+    reach: float                    # what lies within this of it is on it
+    block: int                      # samples
+    #: behind every window, below the level and above it: (time, number) of what comes back
+    returning: tuple[tuple[tuple[float, int], tuple[float, int]], ...] = ()
+
+    @property
+    def slow(self) -> bool:
+        """Most of them last longer than about 50 ms."""
+        return self.brisk < 0.5
+
+    def outweighed(self, direction: int, share: float, count: int) -> bool:
+        """Does some window show excursions the other way for more of the time than the ``share``
+        this direction rests on, and at least half as many as its ``count``? Those that creep are
+        counted here, and those behind a window the level does not keep still for: of blockades with
+        slow edges, or on a level that wanders, the gaps between them may be all that jumps, and
+        behind a smoothing filter the two lobes it leaves beside each."""
+        views = (view if direction > 0 else view[::-1] for view in self.returning)
+        return any(against[0] - along[0] > share and 2 * against[1] >= count
+                   for against, along in views)
+
+    def leaves_from_usual(self, brief: _Returning) -> np.ndarray:
+        """Which of these brief excursions leave from the usual level and return to it."""
+        def on_it(at: np.ndarray, level: np.ndarray) -> np.ndarray:
+            return np.abs(level - self.usual[np.minimum(at // self.block, self.usual.size - 1)]
+                          ) <= self.reach
+
+        return on_it(brief.start, brief.before) & on_it(brief.end, brief.after)
+
+
+def _long_view(xf: np.ndarray, fs: float, noise: float, k: float,
+               zero: float = 0.0) -> "_LongView | None":
+    """The excursions longer than the narrow rungs see, judged by the TIME spent in them.
+
+    Behind each window that keeps the commonest level still (`_LONG_QUIET_SIGMAS`), the time in
+    excursions beyond ``k`` sigma that jump out and come back (`_LONG_JUMP`) is added up below and
+    above it. A count would not do: a level near the threshold chatters into thousands of runs, and
+    a window about as long as the events sees some of them, and some of the gaps, as edges. What
+    comes back at all, behind any window, is kept to hold the answer against
+    (`_LongView.outweighed`).
+
+    ``zero`` is where zero current lies on the trace (`measured_polarity`).
+    """
+    block = max(1, floor_sample_count(_LONG_BLOCK_S * fs))
+    n = xf.size // block
+    if n < 8:
+        return None
+    level = np.median(
+        xf[:n * block].reshape(n, block)[:, ::max(1, block // _LONG_BLOCK_TAPS)], axis=1)
+    rate, threshold = fs / block, k * noise
+    seen: list[tuple[float, float, float, tuple[int, int], np.ndarray]] = []
+    returning: list[tuple[tuple[float, int], tuple[float, int]]] = []
+    for window in (*_LONG_WINDOWS_S, 0.0):
+        if window * _POLARITY_LADDER_WINDOWS > n / rate:
+            continue
+        check_cancelled()
+        resid = level if window == 0.0 else level - np.asarray(decimated_median(
+            level, rate, window, max(1, floor_sample_count(window * rate) // 100)), dtype=np.float64)
+        resid = resid - np.median(resid)
+        still = np.median(np.abs(resid)) <= _LONG_QUIET_SIGMAS * noise
+        every, jumping = [], []         # (time, number) of each, below and above
+        for beyond in (resid < -threshold, resid > threshold):
+            starts, ends = _coherent_runs(beyond)
+            whole = (starts > 0) & (ends < n)
+            starts, ends = starts[whole], ends[whole]
+            middle, left, right = (starts + ends) // 2, level[starts - 1], level[ends]
+            height = np.maximum(np.abs(level[middle] - 0.5 * (left + right)), threshold)
+            # against either block outside: one can hold the edge, the other a neighbour's end
+            first, last = level[np.minimum(starts + 1, middle)], level[np.maximum(ends - 2, middle)]
+            jump = np.minimum(
+                np.maximum(np.abs(first - left), np.abs(first - level[np.maximum(starts - 2, 0)])),
+                np.maximum(np.abs(last - right), np.abs(last - level[np.minimum(ends + 1, n - 1)])))
+            returns = np.abs(left - right) < 0.5 * height
+            for found, kept in ((returns, every), (returns & (jump >= _LONG_JUMP * height), jumping)):
+                kept.append((float((ends - starts)[found].sum()) / n, int(np.count_nonzero(found))))
+        returning.append((every[0], every[1]))
+        if still:
+            (down, n_down), (up, n_up) = jumping
+            seen.append((window, down, up, (n_down, n_up), resid))
+    total = sum(down + up for _, down, up, _, _ in seen)
+    if not total > 0:
+        return _LongView(0, 0.0, 0.0, 0.0, 0, 0, level, threshold, block, tuple(returning))
+    lead = sum(up - down for _, down, up, _, _ in seen) / total
+    side = 1 if lead > 0 else -1
+    _, down, up, counts, resid = max(seen, key=lambda view: side * (view[2] - view[1]))
+    on_level, most = np.abs(resid) <= threshold, max(down, up)
+    direction = side if most >= _LONG_LEAST_TIME and abs(lead) >= _LONG_LEAD else 0
+    toward_zero = 0
+    if direction and not on_level.all():
+        toward_zero = _toward_zero(float(np.median(level[on_level])) - zero,
+                                   float(np.median(np.abs(resid[~on_level]))), direction, threshold)
+    # a recording too short for that window holds nothing that would be long behind it
+    brisk = next((d + u for w, d, u, _, _ in seen if w == _LONG_WINDOWS_S[0]),
+                 0.0 if _LONG_WINDOWS_S[0] * _POLARITY_LADDER_WINDOWS <= n / rate else most)
+    return _LongView(direction, down, up, brisk / most if most else 0.0, toward_zero,
+                     counts[side > 0], level - resid, threshold, block, tuple(returning))
+
+
+def _told_by_excursions(xf: np.ndarray, fs: float, seen: "list[_Excursions]",
+                        k: float, zero: float = 0.0) -> "MeasuredDirection | None":
+    """The direction, where the excursions themselves settle it; None where the rungs must vote.
+
+    Brief excursions and long ones are asked apart. Where only one of them has an answer, or both
+    the same, that is the direction. Where they differ:
+
+    * Brief excursions that also leave from the level the current is on most of the time are the
+      events: a gating pore, or a clogged one whose events go further down. A few among many long
+      blockades are spikes.
+    * Brief excursions found only inside the long ones are either the flicker of long blockades or
+      the events in the open stretches of a pore blocked most of the time. The shape of the trace
+      is the same. Taken as blockades, the reading that lowers the current is the one kept.
+    * But where a good part of the long ones last less than about 50 ms, brief ones that outnumber
+      them can be spikes. The baseline of a run does not follow excursions of that length, so the
+      rungs vote and then the residual, which goes by the time spent on either side. Not where the
+      long ones run away from zero for more of the time than goes unasked.
+    * A few brief ones have no lead that chance could not give them, and yet a slow raise or two do
+      not outweigh them. Where they are more numerous than the long ones the rungs vote, unless
+      about as many run the other way: spikes that run both ways say nothing.
+
+    No answer stands that some window outweighs (`_LongView.outweighed`): the rungs vote.
+
+    Excursions are read against the level the current is on most of the time. Where that reading is
+    no better than its opposite (`_in_doubt`), the answer carries a ``question``.
+    """
+    if not seen:
+        return None
+    leads = [_brief_lead(rung) for rung in seen]
+    votes = sum((lead > 0) - (lead < 0) for lead in leads)
+    brief = (votes > 0) - (votes < 0)
+    long = _long_view(xf, fs, min(rung.noise for rung in seen), k, zero)
+
+    def by_long(question: str | None = None) -> "MeasuredDirection":
+        return MeasuredDirection(
+            long.direction, "long", question=question, share=max(long.time_down, long.time_up),
+            n_down=round(long.time_down * xf.size), n_up=round(long.time_up * xf.size))
+
+    def by_brief() -> "MeasuredDirection | None":
+        rung = max(zip(leads, seen), key=lambda pair: brief * pair[0])[1]
+        starts, ends = rung.side(brief)
+        share, away = float((ends - starts).sum()) / xf.size, _UNSURE_BRIEF_AWAY_FROM_ZERO
+        both = long is not None and long.direction == brief
+        if both:                        # the rung cuts short what is about as long as its window
+            share = max(share, long.time_down, long.time_up)
+            away = _UNSURE_AWAY_FROM_ZERO if long.slow else away
+        commonest = float(np.median(xf[::max(1, xf.size // 250_000)]))
+        height = float(np.median(np.abs(xf[(starts + ends) // 2] - commonest)))
+        question = _in_doubt(
+            share, _toward_zero(commonest - zero, height, brief, k * rung.noise), away)
+        down, up = (rung.step * _that_come_back(xf, fs, side, rung.step).start.size
+                    for side in (rung.down, rung.up))
+        if both and brief * (up - down) * (long.time_up + long.time_down) < (
+                brief * (long.time_up - long.time_down) * (up + down)):
+            return by_long(question)    # the same answer, with less against it
+        if brief * (down - up) >= max(4, _BRIEF_LEAD_SIGMAS * math.sqrt(up + down)):
+            return None                 # two edge lobes of a smoothing filter beside each event
+        if brief * (up - down) <= 0:    # too close together to come back between them
+            down, up = rung.down[0].size, rung.up[0].size
+        return MeasuredDirection(brief, "brief", n_down=down, n_up=up, share=share,
+                                 question=question)
+
+    if brief and (long is None or long.direction in (0, brief)):
+        told = by_brief()
+        if told is None:
+            return None
+        count = long.count if told.rests_on == "long" else told.n_up if brief > 0 else told.n_down
+        return None if long is not None and long.outweighed(brief, told.share, count) else told
+    if long is None or not long.direction or long.outweighed(
+            long.direction, max(long.time_down, long.time_up), long.count):
+        return None
+
+    most = max(long.time_down, long.time_up)
+    doubt = _in_doubt(most, long.toward_zero,
+                      _UNSURE_AWAY_FROM_ZERO if long.slow else _UNSURE_BRIEF_AWAY_FROM_ZERO)
+    own = against = on_level = few = 0
+    for rung in seen:
+        other = _that_come_back(xf, fs, rung.side(-long.direction), rung.step)
+        from_usual = long.leaves_from_usual(other)
+        own += other.start.size
+        against += _that_come_back(xf, fs, rung.side(long.direction), rung.step).start.size
+        on_level += int(np.count_nonzero(from_usual))
+        few = max(few, rung.step * int(np.count_nonzero(
+            from_usual & (other.height > _POLARITY_K * rung.noise))))
+    if brief and own - against >= max(4, _BRIEF_LEAD_SIGMAS * math.sqrt(own + against)):
+        if long.toward_zero > 0 and few < _SPIKES_AMONG_LONG * long.count:
+            return by_long()
+        inside = on_level < _BRIEF_ON_THE_LEVEL * own
+        if long.brisk >= _LONG_IN_THE_RESIDUAL and not (inside and long.toward_zero > 0):
+            return by_long(doubt) if doubt else None
+        if long.toward_zero < 0 or not inside:
+            return by_brief()
+        return by_long(None if long.toward_zero > 0 else "brief_against_long")
+    if own - against >= math.sqrt(own + against) and (
+            few > long.count or (few == long.count and long.toward_zero <= 0)):
+        return None
+    return by_long(doubt)
+
+
 class _PolarityMemo:
     """Memoise the mask DIRECTION for one trace object. Same contract as
     `_BaselineCache`, one rung down, and sound for the same reason the ladder exists:
     the direction depends on ``(samples, fs)`` and on NOTHING else, so measuring it
-    once per trace is not an optimisation of a decision, it IS the decision.
+    once per trace is not an optimisation of a decision, it IS the decision. (A run's own
+    threshold and a zero that Normalize moved are part of the key.)
 
     WHY. `characterisation_baseline` has to know the polarity BEFORE it can build its
     cache key -- the key contains it -- so the ladder ran on every call, hit or miss.
@@ -5018,14 +5477,14 @@ class _PolarityMemo:
     __slots__ = ("_entries", "_max")
 
     def __init__(self, maxsize: int = 8) -> None:
-        self._entries: dict[tuple[Any, ...], tuple[Any, int]] = {}
+        self._entries: "dict[tuple[Any, ...], tuple[Any, MeasuredDirection]]" = {}
         self._max = int(maxsize)
 
     @staticmethod
     def _key(signal: np.ndarray, fs: float) -> tuple[Any, ...]:
         return (id(signal), int(signal.size), signal.dtype.str, float(fs))
 
-    def get(self, key: tuple[Any, ...], signal: np.ndarray) -> "int | None":
+    def get(self, key: tuple[Any, ...], signal: np.ndarray) -> "MeasuredDirection | None":
         hit = self._entries.get(key)
         if hit is None:
             return None
@@ -5035,7 +5494,8 @@ class _PolarityMemo:
             return None
         return polarity
 
-    def put(self, key: tuple[Any, ...], signal: np.ndarray, polarity: int) -> None:
+    def put(self, key: tuple[Any, ...], signal: np.ndarray,
+            polarity: "MeasuredDirection") -> None:
         import weakref
 
         entries = self._entries
@@ -5053,7 +5513,7 @@ class _PolarityMemo:
             return
         if len(self._entries) >= self._max:
             self._entries.pop(next(iter(self._entries)), None)
-        self._entries[key] = (ref, int(polarity))
+        self._entries[key] = (ref, polarity)
 
     def clear(self) -> None:
         self._entries.clear()
@@ -5068,7 +5528,9 @@ def _polarity_for(
     cfg: "BaselineConfig | None" = None,
     *,
     key: "np.ndarray | None" = None,
-) -> int:
+    k: float = _POLARITY_K,
+    zero: float = 0.0,
+) -> "MeasuredDirection":
     """Which way the events run -- a property of the RECORDING, not of the parameters.
 
     `derive_polarity` is frozen and correct for what it does: it counts coherent runs
@@ -5117,6 +5579,12 @@ def _polarity_for(
     reader who reaches for it should find this paragraph. `derive_polarity` itself is
     untouched.
 
+    THE LADDER IS THE LAST WORD, NOT THE FIRST. After its two narrowest rungs the excursions
+    themselves are asked, brief ones and long ones apart (`_told_by_excursions`), and the vote
+    above decides only where they do not. The ladder sees an event longer than a rung's window
+    as two edges, so on blockades of 70 to 500 ms, on drift and on flicker inside long
+    blockades it could answer with the wrong side.
+
     A caller that KNOWS the polarity (the detector's ``polarity_source``) should still
     pass it; this is the fallback, not the preferred path.
 
@@ -5130,48 +5598,70 @@ def _polarity_for(
     # caller's, because `xf` may be a fresh float64 copy made for this call alone.
     memo_of = np.asarray(x if key is None else key)
     memo_key = _PolarityMemo._key(memo_of, fs)
+    if k != _POLARITY_K or zero:
+        memo_key = (*memo_key, float(k), float(zero))
     hit = _POLARITY_MEMO.get(memo_key, memo_of)
     if hit is not None:
         return hit
-    pol = _polarity_vote(xf, fs)
+    pol = _polarity_vote(xf, fs, float(k), float(zero))
     _POLARITY_MEMO.put(memo_key, memo_of, pol)
     return pol
 
 
-def _polarity_vote(xf: np.ndarray, fs: float) -> int:
-    """The ladder vote itself, unmemoised. `_polarity_for` is this plus the memo."""
-    weights = [1.0 / (i + 1) for i in range(len(_polarity_rung_windows(xf.size, fs)))]
+def _polarity_vote(xf: np.ndarray, fs: float, k: float = _POLARITY_K,
+                   zero: float = 0.0) -> "MeasuredDirection":
+    """The measurement itself, unmemoised. `_polarity_for` is this plus the memo."""
+    windows = [window for window, _ in _polarity_rung_windows(xf.size, fs)]
+    weights = [1.0 / (i + 1) for i in range(len(windows))]
+    n_brief = sum(window in _BRIEF_RUNGS_S for window in windows)
+    seen: "list[_Excursions]" = []
     total = 0.0
     first_measured: int | None = None
-    for i, (_, vote, measured) in enumerate(_polarity_rungs(xf, fs)):
+    for i, rung in enumerate(
+            _polarity_rungs(xf, fs) if k == _POLARITY_K else _polarity_rungs(xf, fs, k)):
+        _, vote, measured = rung
         if measured:
             if first_measured is None:
                 first_measured = vote
             total += vote * weights[i]
+        if rung.seen is not None:
+            seen.append(rung.seen)
+        # The two narrowest rungs see brief events whole and long ones as edges. Before they
+        # outvote the others, the excursions themselves are asked (`_told_by_excursions`).
+        if i + 1 == n_brief:
+            told = _told_by_excursions(xf, fs, seen, k, zero)
+            if told is not None:
+                return told
         # Every rung still to come is worth at most its own weight, so once the lead
         # exceeds their sum the outcome is settled and the rest is arithmetic nobody
-        # has to pay for. On a recording whose ladder agrees this stops at the second
-        # rung: 1 + 1/2 = 1.5 already beats 1/3 + 1/4 + 1/5 = 0.783.
-        if abs(total) > sum(weights[i + 1:]):
+        # has to pay for: 1 + 1/2 = 1.5 already beats 1/3 + 1/4 + 1/5 = 0.783. Not before the
+        # excursions were asked: on a cut of about a second the first rung alone beats the others.
+        if i + 1 >= n_brief and abs(total) > sum(weights[i + 1:]):
             break
     if first_measured is None:
         # No scale this recording supports measured anything -- a trace too short for
         # the narrowest rung, or one with no coherent excursion at any scale. Fall
         # back to the frozen function on the trace as given, which is what this
         # returned before there was a ladder.
-        return int(derive_polarity(xf, k=_POLARITY_K))
+        return MeasuredDirection(derive_polarity(xf, k=_POLARITY_K))
     if total != 0.0:
-        return 1 if total > 0.0 else -1
+        return MeasuredDirection(1 if total > 0.0 else -1)
     # An exact cancellation. The NARROWEST rung that measured something wins: it is the
     # frame in which the least drift can have survived the detrend, and therefore the
     # one whose runs are least likely to be the drift rather than the events.
-    return int(first_measured)
+    return MeasuredDirection(first_measured)
 
 
 def measured_polarity(
-    signal: np.ndarray, fs: float, *, config: "BaselineConfig | None" = None
-) -> int:
+    signal: np.ndarray, fs: float, *, config: "BaselineConfig | None" = None,
+    k: float = _POLARITY_K, zero: float = 0.0,
+) -> MeasuredDirection:
     """``{-1, +1}`` -- which way the events run, measured the way THE DOOR measures it.
+
+    The number also says what it rests on, and whether the recording settles it at all
+    (`MeasuredDirection`). The door asks for excursions beyond 5 sigma; a run whose Enter
+    threshold is another asks with its own ``k``. ``zero`` is where zero current lies on
+    ``signal``: 0, except on a trace that Normalize has moved.
 
     The public face of `_polarity_for`, and the only correct way for a module outside
     this one to ask the question. `derive_polarity` is the wrong function to call
@@ -5186,7 +5676,7 @@ def measured_polarity(
     invariant test asserts that every shipped configuration gives the same answer.
     """
     sig = np.asarray(signal)
-    return _polarity_for(sig, float(fs), config, key=sig)
+    return _polarity_for(sig, float(fs), config, key=sig, k=float(k), zero=float(zero))
 
 
 class _BaselineCache:
@@ -5548,6 +6038,19 @@ def open_pore_current(
 # ---------------------------------------------------------------------------
 
 
+def _drift_stage_direction(x: np.ndarray, fs: float | None, method: str, polarity: int | None,
+                           policy: str | None = None) -> tuple[int, int | None]:
+    """The side the Baseline drift stage takes, and the one its health block is read in: None
+    where the recording's own excursions do not settle it and the detrended trace is asked."""
+    if polarity is not None:
+        return require_polarity(polarity), require_polarity(polarity)
+    if (policy == FIRST_VOTE_DIRECTION or method == "constant"
+            or fs is None or not np.isfinite(fs) or fs <= 0):
+        return derive_polarity(x), None
+    measured = measured_polarity(x, float(fs))
+    return int(measured), None if measured.rests_on == "ladder" else int(measured)
+
+
 def estimated_wander(
     signal: np.ndarray,
     fs: float,
@@ -5569,6 +6072,8 @@ def estimated_wander(
     Args mirror `remove_baseline_wander`; see `estimate_baseline` for the meaning of
     ``method`` / ``window_s`` / ``polarity`` and the extra ``method_kwargs``.
     """
+    if method in ("percentile", "asls", "masked_median"):
+        polarity, _ = _drift_stage_direction(require_finite(signal), fs, method, polarity)
     base = estimate_baseline(
         signal, fs, method=method, window_s=window_s, polarity=polarity, **method_kwargs
     )
@@ -5709,6 +6214,7 @@ def remove_baseline_wander(
     method: str = "block_median",
     window_s: float = DEFAULT_DETREND_WINDOW_S,
     polarity: int | None = None,
+    direction_policy: str | None = None,
     **method_kwargs: Any,
 ) -> np.ndarray:
     """Subtract a fitted baseline, retain its median level and emit measured QC.
@@ -5719,7 +6225,7 @@ def remove_baseline_wander(
     """
     return baseline_wander_result(
         signal, fs, method=method, window_s=window_s, polarity=polarity,
-        **method_kwargs,
+        direction_policy=direction_policy, **method_kwargs,
     ).corrected
 
 
@@ -5730,6 +6236,7 @@ def baseline_wander_result(
     method: str = "block_median",
     window_s: float = DEFAULT_DETREND_WINDOW_S,
     polarity: int | None = None,
+    direction_policy: str | None = None,
     **method_kwargs: Any,
 ) -> BaselineWanderResult:
     """Estimate once, retain the median level, and report measured correction risks.
@@ -5741,15 +6248,16 @@ def baseline_wander_result(
     they reach both this result and the application's thread-local warning sink.
     Invalid numeric inputs still raise before any corrected result is returned.
 
-    ``polarity`` is the user's Direction, or ``None`` for Auto. The estimator is handed it
-    (Auto: ``derive_polarity`` of the input, as it always was). The health block is read in
-    the same direction when it is explicit, and on Auto in the direction measured on the
-    DETRENDED trace; ``result.health.polarity`` is the frame it was read in.
+    ``polarity`` is the user's Direction, or ``None`` for Auto, where it is measured on the
+    input (`measured_polarity`). The estimator is handed it, and the health block is read in
+    it; on Auto, where the excursions leave it open, the block is read in the direction of the
+    DETRENDED trace. ``result.health.polarity`` is the frame it was read in.
+    ``direction_policy=FIRST_VOTE_DIRECTION`` replays a table made before this was measured.
     """
     x = require_finite(signal)
     if x.ndim != 1:
         raise ValueError(f"signal must be one-dimensional, got shape {x.shape}")
-    pol = derive_polarity(x) if polarity is None else require_polarity(polarity)
+    pol, health_pol = _drift_stage_direction(x, fs, method, polarity, direction_policy)
     with collect_baseline_warnings() as captured:
         base = estimate_baseline(
             x, fs, method=method, window_s=window_s, polarity=pol, **method_kwargs
@@ -5764,23 +6272,14 @@ def baseline_wander_result(
                    ("rough_s", "base_s", "decim", "mask_sigma", "dilate_ms")
                    if k in method_kwargs},
             )
-            # THE HEALTH BLOCK'S FRAME. It reads the trace with the events DOWN, and `pol` is
-            # `derive_polarity` of the RAW trace when Direction is Auto. That function centres
-            # on the global median and sets its 5-sigma bar from the trace's own MAD, so drift
-            # about as big as the events (measured: a 20-25 pA span against 30 pA events and
-            # 2 pA noise) widens the MAD until nothing crosses the bar, and it takes its
-            # no-evidence exit, +1: events that run DOWN were then read as samples above +4
-            # sigma, and a detrend that had worked was reported as an overshoot (40 random-walk
-            # baselines: events down read the wrong way 37 times, events up 2; read off the
-            # detrended trace, 0 and 0). So Auto asks the DETRENDED trace, the frame
-            # `derive_polarity` assumes. (Events too shallow to cross its bar there, about 3
-            # sigma of the detrended noise, still get its +1 default.) An explicit Direction
-            # is the user's and is never second-guessed. The estimator keeps `pol`: block
-            # median does not read it, and moving it for percentile / asls / masked median
-            # would change the trace a stored project replays.
-            health_pol = pol
-            if polarity is None and np.isfinite(out).all():
-                health_pol = derive_polarity(out)
+            # THE HEALTH BLOCK'S FRAME. It reads the trace with the events DOWN, so a wrong
+            # side reports a detrend that worked as an overshoot, and one that ate long events
+            # as sound. Where the recording's excursions did not settle the side, the DETRENDED
+            # trace is asked: `derive_polarity` of the raw one takes its no-evidence exit, +1,
+            # under a drift about as big as the events (40 random-walk baselines: events down
+            # read the wrong way 37 times, events up 2; off the detrended trace, 0 and 0).
+            if health_pol is None:
+                health_pol = derive_polarity(out) if np.isfinite(out).all() else pol
             health = _detrend_health(
                 np.asarray(x, dtype=np.float64), base, float(fs), cfg, health_pol)
             for check in health.checks:

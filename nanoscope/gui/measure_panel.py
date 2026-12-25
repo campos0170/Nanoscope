@@ -1840,7 +1840,7 @@ class MeasurePanel(QtWidgets.QWidget):
         if row is None:
             return (f"→ {preview.table}: too long to preview live; the stored row is measured "
                     f"on every sample.\n{tail}")
-        units = self._units()
+        units = preview.units or self._units()
         get = row.get
         parts = [f"dwell {self._fmt_time(float(get('dwell_s', float('nan'))))}"
                  if np.isfinite(float(get("dwell_s", float("nan")))) else "dwell —"]
@@ -2344,9 +2344,11 @@ class MeasurePanel(QtWidgets.QWidget):
             # baseline. `measure_selection` counts polarity the other way round (positive when
             # the selection sits BELOW the open pore), hence the sign.
             owned = basis is not None and basis.signal is not None
+            units = chan.units or ""
             if owned:
                 data = basis.signal
-                extra: dict[str, Any] = {}
+                units = basis.units or units
+                extra: dict[str, Any] = {"zero_level": basis.zero_level}
                 if np.isfinite(basis.baseline):
                     extra["baseline"] = float(basis.baseline)
                 if np.isfinite(basis.noise_rms) and basis.noise_rms > 0:
@@ -2370,7 +2372,7 @@ class MeasurePanel(QtWidgets.QWidget):
                 start,
                 stop,
                 amplitude_method=method,
-                units=chan.units or "",
+                units=units,
                 max_samples=max_samples,
                 **extra,
             )
@@ -2485,7 +2487,7 @@ class MeasurePanel(QtWidgets.QWidget):
 
     # -- readout rendering -----------------------------------------------------------------------
     def _render_readout(self, stats: dict[str, Any] | None) -> None:
-        units = self._units()
+        units = str(stats.get("units") or "") if stats else ""
         suppressed = set(stats.get("suppressed", ())) if stats else set()
         for row, (_, key) in enumerate(self._READOUT_ROWS):
             item = self._readout_table.item(row, 0)

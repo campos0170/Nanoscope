@@ -4,7 +4,7 @@ import json
 import os
 import struct
 import weakref
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,6 +57,7 @@ from ..core.project_guard import (
     project_disk_stamp,
     project_save_lock,
 )
+from ..core.quantity_display import normalized_unit
 from ..core.session import Session
 from ..core.types import SOFT_SAMPLE_CEILING, ChannelKind, SampleRange, quiet_last
 from .analysis_launcher import (
@@ -1918,7 +1919,8 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
             "Show what re-measuring this detection against the configured open-pore "
             "estimator would change: old vs new depth per event, the ratio "
             "distribution, and how many events have a stamped baseline that moves "
-            "more than 10 in the channel's own unit (10 pA on a recording in pA). "
+            "more than 10 in the channel's own unit (10 pA on a recording in pA), or, for "
+            "a detection made with Normalize on, more than the noise. "
             "Nothing is re-measured until you say so.")
         self._act_compare_baseline.setToolTip(self._compare_baseline_tooltip)
         self._act_compare_baseline.setEnabled(False)
@@ -3624,10 +3626,11 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._active_analysis_label = None
         self._end_running_status()
         self._release_load_chrome()
+        from .analysis_panel import _failure_sentence
         box = QtWidgets.QMessageBox(self)
         box.setIcon(QtWidgets.QMessageBox.Warning)
         box.setWindowTitle("Analysis failed")
-        box.setText(message)
+        box.setText(_failure_sentence(message))
         box.exec()
 
     @QtCore.Slot()
@@ -3920,8 +3923,9 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         if self._batch_skipped:
             parts.append(f"Skipped {self._batch_skipped} without a current channel/known rate.")
         if errors:
-            parts.append(f"{len(errors)} failed: "
-                         + "; ".join(f"{lbl} ({msg})" for lbl, msg in errors[:3]))
+            names = [label for label, _ in errors]
+            parts.append(f"{len(names)} not detected: {', '.join(names[:3])}"
+                         + (f" and {len(names) - 3} more." if len(names) > 3 else "."))
         self._batch_skipped = 0
         self._batch_form = None
         self._batch_module = "detect.schmitt"
@@ -3929,6 +3933,27 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self.statusBar().showMessage(" ".join(parts), 12000)
         self._sync_export_action()
         self._sync_plots_action()
+        if errors:
+            self._tell_not_detected(title, errors, len(results) + len(errors))
+
+    def _tell_not_detected(self, title: str, errors: Sequence[tuple[str, str]], n: int) -> None:
+        """Name the recordings a batch could not detect, each with its reason, as a single run does.
+
+        The status line has no room for the reasons and is gone after twelve seconds, and a
+        recording that still shows the table of an earlier run looks like the others."""
+        from .analysis_panel import _failure_sentence
+        told = [f"{label}: {_failure_sentence(message)}" for label, message in errors]
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setWindowTitle(title)
+        box.setTextFormat(QtCore.Qt.PlainText)
+        box.setText(f"{len(told)} of {n} recording(s) not detected. A table they already had is "
+                    "unchanged.")
+        box.setInformativeText("\n\n".join(told[:3]) + (
+            f"\n\nand {len(told) - 3} more, under Show Details." if len(told) > 3 else ""))
+        if len(told) > 3:
+            box.setDetailedText("\n\n".join(told))
+        box.exec()
 
     @QtCore.Slot()
     def _on_batch_cancelled(self) -> None:
@@ -7592,11 +7617,14 @@ class MainWindow(_FiguresMixin, _ExportsMixin, _SurfacesMixin, _SubpopMixin, _Pr
         self._analysis_panel.redraw_overlays()
 
         s = result.scalars
+        scale = normalized_unit(res.payload.provenance)
         self.statusBar().showMessage(
             f"Fitted {int(s['n_levels_total'])} level(s) across "
             f"{int(s['n_events_fitted'])} event(s); "
             f"{s['frac_multilevel']:.0%} are multi-level "
-            f"(mean {s['mean_levels_per_event']:.2f} levels/event).", 10000)
+            f"(mean {s['mean_levels_per_event']:.2f} levels/event)."
+            + (f" The levels are in {scale}: the Event Inspector shows them, the trace does not."
+               if scale else ""), 10000)
 
     # ================================================================================================
     # Analysis ▸ Event subpopulations (GMM)… — the ported Zn2-insulin pipeline

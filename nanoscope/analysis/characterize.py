@@ -249,6 +249,7 @@ def characterize(
     pore_id: str = "",
     recording: str = "",
     units: str = "pA",
+    zero_level: float = 0.0,
     cancel: CancelFlag | None = None,
 ) -> pd.DataFrame:
     """Measure every detected event and return rows matching `events.SCHEMA`.
@@ -376,6 +377,9 @@ def characterize(
             used as the `pore_id` fallback.
         units: Signal units label (informational; the SCHEMA column names keep their
             `_pA` suffix as the frozen cross-module contract regardless).
+        zero_level: Where zero current lies on `current`: 0, except on a trace that
+            Normalize has moved. dI/I0 is the depth over the distance from there to
+            the open pore.
         cancel: Zero-arg predicate polled inside the two per-event loops
             (`rise_fall_over_set`, `_count_levels`) -- the pure-Python part of this module,
             and the only part where a cancel can land. `None` uses the AMBIENT token
@@ -460,7 +464,7 @@ def characterize(
     dwell_s = lengths / fs
     ecd_pA_s = sum_dev / fs
 
-    abs_base = np.abs(baseline_pA)
+    abs_base = np.abs(baseline_pA - zero_level)
     frac_depth = np.divide(
         depth_pA, abs_base, out=np.full(n_ev, np.nan), where=abs_base > 0
     )
@@ -901,6 +905,7 @@ def recharacterize_span(
         recording=recording,
         pore_id=pore_id,
         units=units,
+        zero_level=_provenance_float(provenance, "zero_level") or 0.0,
     )
     idx = out.index[0]
     out.at[idx, "start_idx"] = int(start)

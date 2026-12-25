@@ -38,6 +38,7 @@ import numpy as np
 import pandas as pd
 
 from ..core.analysis import AnalysisResult, OverlayHint, OverlayKind
+from ..core.quantity_display import normalized_unit
 from .events import (
     ANALYSED_START_KEY,
     ANALYSED_STOP_KEY,
@@ -94,6 +95,9 @@ CONSENSUS_MEMBER_COUNT_COL = "consensus_members"
 
 _VERSION = "1.0"
 _CONTRIBUTOR_SEP = "|"
+
+#: The part of a detection's stamp that says what its rows are multiples of.
+_SCALE_KEYS = ("normalize_enabled", "normalize_mode", "normalize_clip_sigma", "zero_level")
 
 # A normal event stream is sparse: at any start sample only the corresponding rows from
 # the other one or two detectors are active. A malformed table with thousands of spans
@@ -528,6 +532,7 @@ def _validate_results(
 
     _validate_common_provenance(raw, "fs", numeric=True, positive=True)
     _validate_common_provenance(raw, "units", numeric=False)
+    _validate_scales(raw)
     _validate_polarities(raw)
     if cfg.min_detector_support > 1:
         spans = [_explicit_analysed_span(r) for r in raw]
@@ -657,6 +662,40 @@ def _validate_polarities(results: Sequence[AnalysisResult]) -> None:
             "selected detections have opposite detector polarities (-1 and +1). "
             "They cannot describe the same physical event direction; rerun them with "
             "one polarity before reconciliation."
+        )
+
+
+def _scale(result: AnalysisResult) -> tuple[str, float | None]:
+    """What the result's rows are multiples of, and where zero current lies on it."""
+    prov = result.payload.provenance
+    unit = normalized_unit(prov)
+    zero = prov.get("zero_level") if unit else None
+    return unit, None if zero is None else float(zero)
+
+
+def _validate_scales(results: Sequence[AnalysisResult]) -> None:
+    """Every row of the merged table keeps one input's own numbers, so all must be on one
+    scale: the recording's own unit, or the same Normalize scale."""
+    scales = {result.module_id: _scale(result) for result in results}
+    if len({unit for unit, _ in scales.values()}) > 1:
+        raise ValueError(
+            "selected detections are on different scales ("
+            + ", ".join(f"{module_id}: {unit or 'the unit of the recording'}"
+                        for module_id, (unit, _) in sorted(scales.items()))
+            + "). Rerun them with the same Normalize setting before reconciliation."
+        )
+    zeros = [zero for _, zero in scales.values() if zero is not None]
+    if 0 < len(zeros) < len(scales):
+        # An older run stamped no zero: its dI/I0 is not a share of the open-pore current.
+        older = ", ".join(sorted(name for name, (_, zero) in scales.items() if zero is None))
+        raise ValueError(
+            f"{older} was detected with Normalize on by an earlier version, and its dI/I0 is "
+            "not comparable with the others. Rerun it before reconciliation."
+        )
+    if not all(np.isclose(zero, zeros[0], rtol=1e-6, atol=1e-9) for zero in zeros[1:]):
+        raise ValueError(
+            "selected detections were normalized to different scales. Rerun them with the "
+            "same Signal Conditioning settings before reconciliation."
         )
 
 
@@ -1236,6 +1275,12 @@ def _provenance(
         value = _common_text_provenance(results, key)
         if value is not None:
             out[key] = value
+    # The rows of Normalized tables are multiples of their scale, and so are the merged ones.
+    if normalized_unit(results[0].payload.provenance):
+        for key in _SCALE_KEYS:
+            values = [r.payload.provenance.get(key) for r in results]
+            if values[0] is not None and all(value == values[0] for value in values[1:]):
+                out[key] = values[0]
     if common_baseline is not None:
         out["baseline_fingerprint"] = common_baseline
     # A known polarity is safe to promote to the derived table only when every input

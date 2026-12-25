@@ -68,9 +68,12 @@ from ..core.confidence import ConfidenceTrack
 from ..core.identity import doc_id_for_meta
 from ..core.types import ChannelKind
 from . import ml_detect
-from .baseline import characterisation_baseline
+from .baseline import characterisation_baseline, measured_polarity as recording_polarity
 from .characterize import characterize
-from .detect import detect_polarity, follow_measured_direction, leaves_the_commonest_value
+from .detect import (
+    detect_polarity, direction_doubt, follow_measured_direction, leaves_the_commonest_value,
+    recording_direction_warning,
+)
 from .events import (
     EventSet,
     clipped_boundary_warning,
@@ -511,6 +514,8 @@ class MLDetect:
         noise = float(noise_rms(full - base_full))
         measured_polarity, evidence = vote or detect_polarity(cur, base, k=_POLARITY_K)
         polarity = measured_polarity
+        doubt = direction_doubt(
+            recording_polarity(np.asarray(ch.data)[i0:i1], fs, config=base_cfg))
         polarity_warning = None
         if evidence.get("verdict") == "undetermined":
             polarity_warning = (
@@ -522,6 +527,13 @@ class MLDetect:
                 f"polarity={polarity:+d} is in doubt: more than half of the samples sit on one "
                 "value, and the baseline leaves that value. Check the depths against the trace."
             )
+        elif doubt:
+            polarity_warning = (
+                f"polarity={polarity:+d} is in doubt: {doubt[0]}. Check the depths against the "
+                "trace."
+            )
+        else:
+            polarity_warning = recording_direction_warning(evidence)
 
         recording = ctx.meta.path.name
         pore_id = str(params.get("pore_id", ""))

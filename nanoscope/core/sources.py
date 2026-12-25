@@ -80,7 +80,8 @@ the provenance that already records them, and :func:`pool_comparability` groups 
 it. It is NOT folded into the gain half: a bounded clip is a different failure from
 a scale factor, and the escapes differ -- ``frac_depth`` survives a change of gain
 or of unit (both pure scales) but NOT Normalize, which is affine and puts the dI/I0
-denominator at ~0 (measured, 872x-1048x; see :data:`_SIGNAL_DOMAIN_FREE_COLUMNS`).
+denominator at ~0 (measured, 872x-1048x; see :data:`_SIGNAL_DOMAIN_FREE_COLUMNS`), unless the
+run measured the ratio from where Normalize put zero current (:func:`keeps_ratio`).
 """
 
 from __future__ import annotations
@@ -127,6 +128,7 @@ __all__ = [
     "gain_label",
     "gains_comparable",
     "is_normalized_domain",
+    "keeps_ratio",
     "merge_state",
     "pool_comparability",
     "signal_domain_of",
@@ -746,6 +748,10 @@ def column_depends_on_gain(column: str) -> bool:
 #: anyway: ``model_input`` CLIPS, and a clipped depth is not monotone in the real one,
 #: so ``snr`` is only unharmed for the three affine modes and this list must not
 #: promise it for the fourth.
+#:
+#: A detection now measures dI/I0 from where Normalize put zero current, and it comes out as
+#: in the raw row. That is a property of the RUN and not of the column (tables made before it
+#: are still about), so it is asked of the provenance: :func:`keeps_ratio`.
 _SIGNAL_DOMAIN_FREE_COLUMNS: frozenset[str] = frozenset(_BASELINE_FREE_COLUMNS)
 
 
@@ -898,8 +904,8 @@ def is_normalized_domain(domain: str) -> bool:
 
     The two domain mismatches have DIFFERENT remedies, so the warning has to know
     which one it is looking at: a units mismatch is a label to fix in Calibration and
-    ``frac_depth`` survives it, while a normalize mismatch is a re-detect and
-    ``frac_depth`` does NOT survive it (see :func:`_domain_remedy`).
+    ``frac_depth`` survives it, while a normalize mismatch is a re-detect, which
+    ``frac_depth`` survives only where :func:`keeps_ratio` (see :func:`_domain_remedy`).
     """
     return str(domain).startswith(NORMALIZED_DOMAIN_PREFIX)
 
@@ -941,6 +947,17 @@ def signal_domain_of(provenance: Mapping[str, Any] | None) -> str:
             f"{_NORMALIZE_UNITS.get(mode, 'dimensionless units')}")
 
 
+def keeps_ratio(provenance: Mapping[str, Any] | None) -> bool:
+    """Is this table's dI/I0 the ratio on the recording itself?
+
+    It is where nothing moved zero current. Normalize does, so there the run has to have measured
+    from the new zero (``zero_level``), which runs before that stamp did not. ``model_input``
+    also clips, and what it clipped has a dI/I0 that is a lower bound."""
+    prov = provenance or {}
+    return (not prov.get("normalize_enabled")
+            or ("zero_level" in prov and prov.get("normalize_mode") != _MODEL_INPUT_MODE))
+
+
 class PooledItem(NamedTuple):
     """One thing being pooled, reduced to WHAT MEASURED IT.
 
@@ -969,6 +986,8 @@ class PooledItem(NamedTuple):
             caller that has not been widened yet says "picoamps" -- which is what
             every caller meant before this field existed -- rather than a fourth
             unknown that would warn about nothing.
+        ratio_kept: :func:`keeps_ratio` of the detection's provenance: whether dI/I0 can be
+            offered where the depths cannot be pooled. Read for a normalized item only.
     """
 
     label: str
@@ -976,6 +995,7 @@ class PooledItem(NamedTuple):
     merge_state: str = UNMERGED
     calibration_fingerprint: Any = GAIN_UNSTATED
     signal_domain: str = DEFAULT_SIGNAL_DOMAIN
+    ratio_kept: bool = False
 
 
 class PoolVerdict(NamedTuple):
@@ -1048,15 +1068,16 @@ def _render(groups: tuple[tuple[str, tuple[str, ...]], ...]) -> str:
 
 
 def _domain_remedy(
-    groups: tuple[tuple[str, tuple[str, ...]], ...], alternatives: str
+    groups: tuple[tuple[str, tuple[str, ...]], ...], alternatives: str, ratio_kept: bool = False
 ) -> str:
     """The closing sentence of the signal-domain warning. TWO of them, on purpose.
 
     A domain disagreement has two causes with two different fixes, and one sentence
     covering both would be wrong for whichever one the user is actually in:
 
-    * a NORMALIZE mismatch is fixed by re-detecting, and ``frac_depth`` is not an
-      escape from it (see :data:`_SIGNAL_DOMAIN_FREE_COLUMNS` for the measurement);
+    * a NORMALIZE mismatch is fixed by re-detecting, and ``frac_depth`` is an escape from it
+      only where every normalized table kept its ratio (``ratio_kept``, :func:`keeps_ratio`;
+      see :data:`_SIGNAL_DOMAIN_FREE_COLUMNS` for what becomes of it otherwise);
     * a UNITS mismatch is a calibration label, and ``frac_depth`` *is* an escape --
       pA-to-nA is a pure scale, so a ratio of two of them is unchanged.
 
@@ -1069,15 +1090,24 @@ def _domain_remedy(
         # :func:`_advice` does for the gain half -- a dangling "… survives it." with
         # no subject reads as a truncated sentence, not as silence.
         offer = f" What survives it: {alternatives}." if alternatives else ""
+        if ratio_kept:
+            ratio = ("frac_depth (dI/I0) can be plotted instead: it is measured from where "
+                     "Normalize put zero current, so it is the same with it on or off.")
+        elif any(k.startswith(f"{NORMALIZED_DOMAIN_PREFIX}: {_MODEL_INPUT_MODE}")
+                 for k, _ in groups):
+            ratio = ("frac_depth is NOT a way out: the model input clips the deepest events, "
+                     "so their dI/I0 is only a lower bound.")
+        else:
+            ratio = ("frac_depth is NOT a way out: these tables were made by a version that "
+                     "divided by the baseline's distance from the middle of that scale instead of "
+                     "from zero current, so their dI/I0 is wrong (measured on a 100 pA blockade in "
+                     "a 1000 pA pore: 0.100 raw against 105 through 'robust'). Detecting again "
+                     "measures it rightly.")
         return (
             "Preprocess ▸ Normalize rescales the WHOLE trace before either detector "
-            "sees it, and every column downstream is still spelled \"pA\" while "
-            "carrying those units. Re-detect with Normalize OFF for every recording "
-            "on this axis (or ON, identically, for all of them). frac_depth is NOT a "
-            "way out: the rescale subtracts a location as well as dividing, so "
-            "|baseline_pA| lands at ~0 and dI/I0 blows up (measured on a 100 pA "
-            "blockade in a 1000 pA pore: 0.100 raw against 105 through 'robust')."
-            + offer
+            "sees it, so these depths are multiples of that scale and not picoamps. "
+            "Re-detect with Normalize OFF for every recording "
+            f"on this axis (or ON, identically, for all of them). {ratio}" + offer
         )
     return (
         "Every \"_pA\" column is spelled from the channel's units rather than "
@@ -1186,6 +1216,7 @@ def pool_comparability(
     baseline_groups = _group(pool, lambda p: p.baseline_fingerprint)
     merge_groups = _group(pool, lambda p: p.merge_state)
     domain_groups = _group(pool, lambda p: p.signal_domain)
+    ratio_kept = all(p.ratio_kept for p in pool if is_normalized_domain(p.signal_domain))
 
     warnings: list[str] = []
     domain_warns: list[str] = []
@@ -1235,7 +1266,7 @@ def pool_comparability(
                 f"scale the detector measured on, and these {len(pool)} {noun} were "
                 f"NOT measured on the same one:\n"
                 f"{_render(domain_groups)}\n"
-                f"  {_domain_remedy(domain_groups, alternatives)}"
+                f"  {_domain_remedy(domain_groups, alternatives, ratio_kept)}"
             )
         warnings.extend(domain_warns)
 
@@ -1256,9 +1287,10 @@ def pool_comparability(
     )
     if depends_on_gain and len(gain_items) >= 2:
         # ``baselines_agree`` is read off the verdict just built, so the advice and
-        # the baseline warning cannot be answering two different questions.
+        # the baseline warning cannot be answering two different questions. What a baseline
+        # disagreement rules out is dI/I0, and so does a Normalize that did not keep it.
         alts = [name for name, baseline_free in gain_alternatives.items()
-                if verdict.baselines_agree or baseline_free]
+                if baseline_free or (verdict.baselines_agree and ratio_kept)]
         ok, why = gains_comparable(
             [p.calibration_fingerprint for p in gain_items], alternatives=alts,
             measured_earlier=gain_measured_earlier)
@@ -1335,7 +1367,7 @@ def source_comparability(
     level. The gain check fires only for :data:`ABSOLUTE_CURRENT_COLUMNS`, and the
     signal-domain check for the columns :func:`column_depends_on_signal_domain`
     calls True -- a WIDER set than the gain's, because a normalized trace takes
-    ``frac_depth`` with it and a change of gain does not.
+    ``frac_depth`` with it (unless :func:`keeps_ratio`) and a change of gain does not.
 
     Args:
         sources: The sources actually being drawn (already filtered to the ticked
@@ -1352,6 +1384,7 @@ def source_comparability(
     base_cols = tuple(c for c in cols if column_depends_on_baseline(c))
     gain_cols = tuple(c for c in cols if column_depends_on_gain(c))
     domain_cols = tuple(c for c in cols if column_depends_on_signal_domain(c))
+    ratio_only = set(domain_cols) == {"frac_depth"}
 
     if frames is not None and len(frames) != len(sources):
         raise ValueError("A plotted frame is required for each source")
@@ -1369,8 +1402,10 @@ def source_comparability(
                     # abstention: a hand-measured depth really is in picoamps, so it
                     # is evidence AGAINST a normalized neighbour, not a party that
                     # has no opinion. (Contrast the gain fingerprint just above,
-                    # where it genuinely has none.)
-                    signal_domain=signal_domain_of(s.provenance))
+                    # where it genuinely has none.) A dI/I0 its run kept is on no scale.
+                    signal_domain=(DEFAULT_SIGNAL_DOMAIN if ratio_only and keeps_ratio(s.provenance)
+                                   else signal_domain_of(s.provenance)),
+                    ratio_kept=keeps_ratio(s.provenance))
          for s in sources],
         quantity=", ".join(base_cols) if base_cols else ", ".join(cols) or "this column",
         depends_on_baseline=bool(base_cols),
@@ -1394,8 +1429,8 @@ def source_comparability(
         # Which columns to NAME. When only the gain fired, the baseline-dependent
         # columns are not the ones blocked -- ``frac_depth`` is fine here. A SIGNAL
         # DOMAIN warning is not in that exemption even though it blocks the same
-        # absolute-current columns the gain does: it also takes ``frac_depth`` with
-        # it (Normalize is affine, so the dI/I0 denominator goes to ~0), so the
+        # absolute-current columns the gain does: it can take ``frac_depth`` with
+        # it too (Normalize is affine, so the dI/I0 denominator goes to ~0), so the
         # headline must name the wider set, which is what ``base_cols`` already is.
         gain_only = len(pool.gain_warnings) == len(pool.warnings)
         blocked = gain_cols if gain_only else (base_cols or domain_cols)

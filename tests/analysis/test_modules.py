@@ -637,6 +637,31 @@ def test_detection_signal_key_changes_with_every_field_it_reads():
             detection_signal_key(base), field
 
 
+def test_the_signal_key_of_a_table_is_the_one_its_project_was_saved_with(context_factory):
+    """Every amplitude chosen in Curate is saved with this key and compared with those chosen
+    since: were it to change with the app, amplitudes of one table would be NOT COMPARABLE."""
+    from nanoscope.analysis.modules import detection_signal_key
+
+    x = np.full(100_000, -1000.0) + np.random.default_rng(1).normal(0.0, 10.0, 100_000)
+    for start in range(3_000, 97_000, 6_000):
+        x[start:start + 100] += 300.0
+
+    def key(**params):
+        ctx = context_factory(x, params={"min_dwell_s": 5e-4, **params})
+        return detection_signal_key(DetectSchmitt().run(ctx).payload.provenance)
+
+    # as build 52.46.75 wrote them, for a plain run and for one with Low-pass and Normalize on
+    stages = (False, *(None,) * 14, False, *(None,) * 4, False, None, False, *(None,) * 3, False,
+              None, False, None, None)
+    assert key() == (None, None, None, 1, *(None,) * 4, *stages, False, None, None)
+    assert key(filter_cutoff_hz=5000.0, normalize_enabled=True) == (
+        5000.0, "bessel", 8, 1, *(None,) * 4, *stages, True, "zscore", None)
+    # The drift stage takes the events' side another way since, on Auto: such a key says so.
+    given = key(detrend_enabled=True, polarity=1)
+    auto = key(detrend_enabled=True)
+    assert auto[-1] == "measured-v1" and len(auto) == len(given) + 1
+
+
 def test_detection_signal_uses_the_polarity_the_user_asked_for_not_the_resolved_one(
     context_factory,
 ):
@@ -1068,9 +1093,9 @@ def test_a_normalized_detection_says_so_in_its_own_warnings(context_factory):
     # sentence is about an abstraction rather than about this table.
     assert "depth_pA" in w and "baseline_pA" in w
     assert "robust" in w
-    # ...and it must NOT send the reader to frac_depth, which the affine rescale
-    # destroys (measured 872x-1048x; see tests/core/test_signal_domain.py).
-    assert "frac_depth" in w and "not reach for frac_depth" in w
+    # It names the unit those tables carry, and says dI/I0 is still the recording's ratio.
+    assert "noise σ" in w
+    assert "frac_depth (dI/I0) is measured from where Normalize put zero current" in w
     assert "every exported column" not in w.lower()
     assert "Index, time, source, review and status" in w
 

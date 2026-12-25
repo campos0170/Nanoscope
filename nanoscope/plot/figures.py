@@ -50,7 +50,8 @@ from ..analysis.events import FLAG_NON_FINITE, FLAG_ZERO_BASELINE
 from ..analysis.scoring import table_export_path
 from ..analysis.stats import _row_labels
 from ..core import clock
-from ..core.quantity_display import quantity_for, QuantityPresentation, to_display
+from ..core.quantity_display import (QuantityPresentation, normalized_unit, quantity_for,
+                                     shared_unit, to_display, with_recording_unit)
 from .quantity_axes import time_axis, set_quantity_axis, figure_quantity_metadata
 from ..core.atomic_write import StagedSet
 from .style import (OKABE_ITO, PALETTE, SEQUENTIAL_CMAP, color, export_style,
@@ -1135,7 +1136,7 @@ def depth_histogram(
         ),
     )
     _attach_details(fig, "depth_histogram", prov, fit=fitted,
-                    notes=[events_mod.frac_depth_note(float(np.median(depth)))],
+                    notes=[events_mod.frac_depth_note(float(np.median(depth)), prov)],
                     annotate=bool(annotate))
     return fig, ax
 
@@ -1265,7 +1266,7 @@ def scatter_dwell_depth(
         pd.DataFrame({"dwell_s": dwell, "frac_depth": depth, "filter_limited": limited}),
     )
     _attach_details(fig, "scatter_dwell_depth", prov,
-                    notes=[events_mod.frac_depth_note(float(np.median(depth))),
+                    notes=[events_mod.frac_depth_note(float(np.median(depth)), prov),
                            "Filter-limited event depths may be attenuated and dwells biased long."
                            if limited.any() else ""],
                     n_filter_limited=int(np.count_nonzero(limited)), annotate=bool(annotate))
@@ -1981,7 +1982,7 @@ def joint_density(
     ycol: str = "depth_pA",
     x_scale: float = 1e3,
     xlabel: str = "Dwell Time (ms)",
-    ylabel: str = "Amplitude (pA)",
+    ylabel: str | None = None,
     log_x: bool = True,
     levels: int = 8,
     title: str | None = None,
@@ -2015,6 +2016,7 @@ def joint_density(
         groups: ``{label: EventSet | DataFrame}``, drawn in insertion order.
         xcol, ycol: columns to cross. Defaults are the canonical dwell-vs-depth pair.
         x_scale: multiply x by this for display (1e3 -> seconds to ms).
+        ylabel: ``None`` is "Amplitude" in the unit of the groups' depths.
         log_x: estimate and plot x on a log axis.
         levels: number of contour lines per group.
         gridsize: evaluation grid per axis; 160 is smooth without being slow.
@@ -2044,6 +2046,10 @@ def joint_density(
 
     prepared: list[tuple[str, np.ndarray, np.ndarray, str]] = []
     source_rows = []
+    if ylabel is None:
+        # Depths of tables detected with Normalize on are on its scale.
+        scales = [normalized_unit(getattr(src, "provenance", None)) for src in groups.values()]
+        ylabel = f"Amplitude ({shared_unit(scales) or 'pA'})"
     x_quantity = quantity_for(xcol, schema=events_mod.SCHEMA)
     y_quantity = quantity_for(ycol, schema=events_mod.SCHEMA)
     display_columns = {}
@@ -2064,11 +2070,13 @@ def joint_density(
         x, y = x[ok], y[ok]
         if x.size >= 5:      # a KDE of four points is a decoration, not an estimate
             prepared.append((label, x, y, OKABE_ITO[i % len(OKABE_ITO)]))
+            shown_x, shown_y = (with_recording_unit(q, normalized_unit(_prov) or None)
+                                for q in (x_quantity, y_quantity))
             source_rows.append(pd.DataFrame({"group": label, xcol: source_x[ok], ycol: y,
-                display_columns["display_x"]: to_display(source_x[ok], x_quantity),
-                display_columns["display_y"]: to_display(y, y_quantity),
-                display_columns["display_x_unit"]: x_quantity.display_unit,
-                display_columns["display_y_unit"]: y_quantity.display_unit}))
+                display_columns["display_x"]: to_display(source_x[ok], shown_x),
+                display_columns["display_y"]: to_display(y, shown_y),
+                display_columns["display_x_unit"]: shown_x.display_unit,
+                display_columns["display_y_unit"]: shown_y.display_unit}))
     if not prepared:
         raise ValueError("no group has enough finite points to estimate a density")
 

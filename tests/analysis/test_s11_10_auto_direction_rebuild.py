@@ -1,10 +1,10 @@
 """S11-10: on Auto, a first guess at the direction that the detector overrules is not kept.
 
 The door (`baseline.characterisation_baseline`) guesses which way the events run before it
-masks them. On events longer than its two narrowest detrend windows the guess can be wrong:
-the mask then points away from the events, the baseline is pulled into them and every depth
-reads a few percent shallow (289 pA for a 300 pA blockade), while the table's own direction is
-right. The detectors now take the estimate once more in the direction they measure.
+masks them. Where the recording's excursions do not settle it (a few more brief spikes one way than
+there are events the other way) the guess can be wrong, and the mask then points away from the
+events. The detectors weigh the excursions by the time spent in them, and take the estimate once
+more in the direction they measure.
 """
 from __future__ import annotations
 
@@ -32,7 +32,24 @@ from nanoscope.core.types import ChannelInfo, ChannelKind, Provenance, Recording
 FS = 50_000.0
 N = 250_000
 DEPTH = 300.0
+DWELL = 250
+N_EVENTS, N_SPIKES = 20, 22
 DETECTORS = [(detect_events, "detect.schmitt"), (detect_events_cusum, "detect.cusum")]
+
+
+def _with_spikes(seed: int = 16) -> tuple[np.ndarray, list[int]]:
+    """The same pore: 5 ms blockades, and between them a few more spikes of 0.5 ms the other way.
+    The trace and where the blockades start."""
+    rng = np.random.default_rng(seed)
+    x = np.full(N, 1000.0) + rng.normal(0.0, 8.0, N)
+    places = np.linspace(0.03 * N, 0.96 * N, N_EVENTS + N_SPIKES).astype(int)
+    events = np.linspace(0, places.size - 1, N_EVENTS).round().astype(int)
+    for start in np.delete(places, events):
+        x[start:start + 25] += 0.3 * DEPTH
+    starts = places[events].tolist()
+    for start in starts:
+        x[start:start + DWELL] -= DEPTH
+    return np.ascontiguousarray(x, dtype=np.float32), starts
 
 
 def _trace(dwell_ms: float, n_events: int = 7, seed: int = 3) -> np.ndarray:
@@ -46,7 +63,8 @@ def _trace(dwell_ms: float, n_events: int = 7, seed: int = 3) -> np.ndarray:
 
 
 #: The door guesses +1 on the first, -1 on its mirror image; both are the wrong way round.
-LONG = {-1: _trace(40.0), +1: np.ascontiguousarray(-_trace(40.0))}
+_DOWN, STARTS = _with_spikes()
+FOOLED = {-1: _DOWN, +1: np.ascontiguousarray(-_DOWN)}
 
 
 def _context(data: np.ndarray, params: dict) -> SimpleAnalysisContext:
@@ -73,10 +91,11 @@ def _count_estimates(monkeypatch) -> list:
 
 @pytest.mark.parametrize("direction", [-1, +1])
 @pytest.mark.parametrize("detector,_module_id", DETECTORS)
-def test_auto_measures_long_events_as_the_override_does(detector, _module_id, direction,
-                                                        monkeypatch):
-    x = LONG[direction]
-    assert measured_polarity(x, FS) == -direction, "the recording no longer fools the guess"
+def test_auto_measures_as_the_override_does_where_the_guess_is_wrong(
+        detector, _module_id, direction, monkeypatch):
+    x = FOOLED[direction]
+    guess = measured_polarity(x, FS)
+    assert (guess, guess.rests_on) == (-direction, "ladder"), "it no longer fools the guess"
     given, given_prov = detector(x, FS, polarity=direction, min_dwell_s=1e-3)
 
     asked = _count_estimates(monkeypatch)
@@ -88,7 +107,7 @@ def test_auto_measures_long_events_as_the_override_does(detector, _module_id, di
     assert prov["polarity_source"] == "measured"
     assert prov["polarity_evidence"] == given_prov["polarity_evidence"]
     assert prov["baseline_median_pA"] == given_prov["baseline_median_pA"]
-    assert len(df) == 7 and np.all(np.abs(df["depth_pA"].to_numpy() - DEPTH) < 2.0)
+    assert len(df) == N_EVENTS and np.all(np.abs(df["depth_pA"].to_numpy() - DEPTH) < 2.0)
     said = prov["measurement_quality"]["messages"]
     assert not [m for m in said if "Baseline construction used polarity" in m]
 
@@ -96,7 +115,7 @@ def test_auto_measures_long_events_as_the_override_does(detector, _module_id, di
 @pytest.mark.parametrize("detector,_module_id", DETECTORS)
 def test_a_row_rebuilt_from_its_record_is_the_detected_row(detector, _module_id):
     """A hand edit or a merge measures a row in the table's direction, and so did the table."""
-    x = LONG[-1]
+    x = FOOLED[-1]
     df, prov = detector(x, FS, min_dwell_s=1e-3)
     row = df.iloc[3]
     again = recharacterize_span(x, FS, int(row.start_idx), int(row.end_idx), provenance=prov)
@@ -107,7 +126,7 @@ def test_a_row_rebuilt_from_its_record_is_the_detected_row(detector, _module_id)
 @pytest.mark.parametrize("detector,module_id", DETECTORS)
 def test_the_threshold_lines_of_a_rebuilt_table_are_still_drawn(detector, module_id):
     """The rails are rebuilt from the record: with the side the estimate was masked on."""
-    x = LONG[-1]
+    x = FOOLED[-1]
     df, prov = detector(x, FS, min_dwell_s=1e-3)
     assert detection_threshold_tracks(
         detection_signal(x, FS, prov), FS, prov, module_id=module_id).rails
@@ -137,12 +156,12 @@ def test_an_agreeing_guess_gives_the_table_it_gave_before(detector, _module_id, 
 def test_a_second_vote_the_other_way_never_asks_a_third_time(monkeypatch):
     votes = iter([-1, +1])
 
-    def vote(cur, baseline, *, k):
+    def vote(cur, baseline, *, k, zero=0.0):
         polarity = next(votes)
         return polarity, {"verdict": "measured", "polarity": polarity}
 
     monkeypatch.setattr(detect_module, "detect_polarity", vote)
-    x = LONG[-1]
+    x = FOOLED[-1]
     guess = characterisation_baseline(x, FS)
     assert guess.polarity == +1
     asked = _count_estimates(monkeypatch)
@@ -156,28 +175,33 @@ def test_a_second_vote_the_other_way_never_asks_a_third_time(monkeypatch):
 def test_high_pass_rows_are_measured_on_the_rebuilt_estimate(module_cls):
     """With High-pass on, rows are measured without it: on the same Auto estimate."""
     params = {"hp_enabled": True, "hp_cutoff_hz": 5.0, "min_dwell_s": 1e-3}
-    auto = module_cls().run(_context(LONG[-1], dict(params))).payload
-    given = module_cls().run(_context(LONG[-1], {**params, "polarity": -1})).payload
+    auto = module_cls().run(_context(FOOLED[-1], dict(params))).payload
+    given = module_cls().run(_context(FOOLED[-1], {**params, "polarity": -1})).payload
     assert auto.provenance["polarity"] == auto.provenance["baseline_polarity"] == -1
     assert auto.provenance["baseline_median_pA"] == given.provenance["baseline_median_pA"]
     deep = auto.df[auto.df["depth_pA"] > 100.0]
-    assert len(deep) >= 7 and abs(float(deep["depth_pA"].median()) - DEPTH) < 2.0
+    assert len(deep) >= N_EVENTS and abs(float(deep["depth_pA"].median()) - DEPTH) < 2.0
 
 
-class _EventModel:
-    """Stands for a trained network: fires where the normalised trace leaves the open pore."""
-
+class _Model:
     def predict(self, arr, verbose=0):
-        return np.clip(np.abs(np.asarray(arr, dtype=np.float32)), 0.0, 1.0).astype(np.float16)
+        return np.zeros(np.asarray(arr).shape, dtype=np.float16)
 
 
 def test_ml_rows_are_measured_on_the_rebuilt_estimate(monkeypatch):
     wrapper = ml_detect.KerasEventModel(
-        model=_EventModel(), window=1024, path="<fake>", mtime=0.0,
+        model=_Model(), window=1024, path="<fake>", mtime=0.0,
         input_shape=(None, 1024, 1), output_shape=(None, 1024, 1))
     monkeypatch.setattr(ml_detect, "load_keras_model", lambda _path: wrapper)
+    regions = ml_detect.ml_detect_regions
+
+    def a_network_that_finds_them(*args, **kwargs):
+        _, probability, provenance = regions(*args, **kwargs)
+        return [(start, start + DWELL - 1) for start in STARTS], probability, provenance
+
+    monkeypatch.setattr(ml_detect, "ml_detect_regions", a_network_that_finds_them)
     result = MLDetect().run(_context(
-        LONG[-1], {"model_path": "/fake/model.keras", "enter": 0.5, "exit": 0.3})).payload
+        FOOLED[-1], {"model_path": "/fake/model.keras", "enter": 0.5, "exit": 0.3})).payload
     assert result.provenance["polarity"] == result.provenance["baseline_polarity"] == -1
-    assert len(result.df) == 7
+    assert len(result.df) == N_EVENTS
     assert np.all(np.abs(result.df["depth_pA"].to_numpy() - DEPTH) < 2.0)

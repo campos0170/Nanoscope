@@ -94,7 +94,7 @@ from ..analysis.modules import detection_signal, detection_signal_key
 from ..analysis.labels import LabelVocabulary, format_labels
 from ..analysis.reconcile import CONSENSUS_MODULE_ID, clear_curation_conflicts
 from ..analysis.events import MANUAL_MODULE_ID, KIND_MANUAL, source_kind, source_of
-from ..core.quantity_display import result_units
+from ..core.quantity_display import normalized_unit, result_units
 from ..core.session import Session
 from ..core import clock
 from .curation_keys import CurationKeyGuard
@@ -2818,8 +2818,9 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
         self._level_note.setVisible(bool(note))
 
     def _resolve_units(self) -> str:
-        if (self._provenance or {}).get("normalize_enabled"):
-            return "dimensionless"
+        rescaled = normalized_unit(self._provenance)
+        if rescaled:
+            return rescaled
         if self._doc_id is None or self._channel is None:
             return ""
         try:
@@ -2839,11 +2840,11 @@ class EventInspectorWindow(QtWidgets.QMainWindow):
     def _table_units(self) -> str:
         """The unit the shown table's stored currents are in (``result_units``).
 
-        ``_units`` is the channel's unit now and labels what is read off the trace: the axis
-        and the level fit. A gain edit after detection leaves the table's own numbers in the
-        unit they were measured in. A normalized table is dimensionless, and a frame the
-        session does not store is named as the channel is now."""
-        res = None if self._units == "dimensionless" else self._stored_result()
+        ``_units`` is the channel's unit now, or the scale of a normalized table, and labels what
+        is read off the trace: the axis and the level fit. A gain edit after detection leaves the
+        table's own numbers in the unit they were measured in. A frame the session does not store
+        is named as ``_units``."""
+        res = self._stored_result()
         return self._units if res is None else result_units(self._session, res)
 
     def _stale_calibration(self) -> str | None:

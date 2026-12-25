@@ -1,9 +1,9 @@
 """The direction of a Manual table comes from the marked events where the recording's two votes
 differ.
 
-`measured_polarity` reads events longer than its narrow detrend windows from their edges and can
-get them backwards; the detectors' `detect_polarity` on the residual over the baseline can count
-the level steps of a gating pore instead of its events. While the two agree they decide. When
+`measured_polarity` can take brief spikes between a few long events for the events; the detectors'
+`detect_polarity` on the residual over the baseline can count the level steps of a gating pore
+instead of its events. While the two agree they decide. When
 they differ, the events the person marked do. On a recording digitised more coarsely than its
 noise the two can be wrong together, and nothing is measured where no noise is left.
 """
@@ -94,21 +94,25 @@ def test_a_first_mark_beside_a_level_step_does_not_turn_the_table(mirror):
         assert row["depth_pA"] == pytest.approx(GATE_DEPTH, abs=30.0) and row["snr"] > 0
 
 
-def _long_events(base, step, *, n=250_000, dwell=2_000, n_events=7, seed=3):
-    """40 ms events: the first vote reads them backwards (test_s11_01's recording)."""
+def _long_events_and_spikes(base, step, *, n=250_000, dwell=2_000, n_events=7, n_spikes=8, seed=3):
+    """40 ms events, and between them a few more brief spikes the other way: the first vote takes
+    the spikes, the second the events."""
     rng = np.random.default_rng(seed)
     x = np.full(n, base, dtype=np.float64) + rng.normal(0.0, 8.0, n)
-    spans = []
-    for s in np.linspace(0.05 * n, 0.95 * n, n_events).astype(int):
+    starts = np.linspace(0.05 * n, 0.9 * n, n_events).astype(int)
+    for s in starts:
         x[s:s + dwell] += step
-        spans.append((int(s), int(s) + dwell))
-    return np.ascontiguousarray(x, dtype=np.float32), spans
+    for k in range(n_spikes):
+        at = starts[k % (n_events - 1)] + dwell + 6_000 + 12_000 * (k // (n_events - 1))
+        x[at:at + 25] -= 0.5 * step
+    return (np.ascontiguousarray(x, dtype=np.float32),
+            [(int(s), int(s) + dwell) for s in starts])
 
 
 @pytest.mark.parametrize("base,step", [(1000.0, -300.0), (1000.0, 300.0),
                                        (-1000.0, 300.0), (-1000.0, -300.0)])
-def test_a_marked_long_event_corrects_the_first_vote(base, step):
-    sig, spans = _long_events(base, step)
+def test_a_marked_event_corrects_the_first_vote(base, step):
+    sig, spans = _long_events_and_spikes(base, step)
     truth = 1 if step > 0 else -1
 
     held = _build(sig, marked=())
@@ -130,11 +134,11 @@ def test_a_marked_long_event_corrects_the_first_vote(base, step):
 
 @pytest.mark.parametrize("step", [-300.0, 300.0], ids=["down", "up"])
 def test_a_neighbouring_event_beside_a_marked_one_does_not_silence_it(step):
-    sig, spans = _long_events(1000.0, step)
+    truth = int(np.sign(step))
+    sig, spans = _long_events_and_spikes(-1000.0 * truth, step, n_spikes=12)
     s, e = spans[2]
     sig = sig.copy()
     sig[e + 100:e + 1300] += np.float32(1.1 * step)      # a deeper one 2 ms after, 24 ms long
-    truth = int(np.sign(step))
     # the premise: the two sides of the marked event give opposite signs
     before, inside, after = (np.median(sig[a:b]) for a, b in ((2 * s - e, s), (s, e),
                                                              (e, 2 * e - s)))
@@ -147,7 +151,11 @@ def test_a_neighbouring_event_beside_a_marked_one_does_not_silence_it(step):
 
 
 def test_votes_that_agree_are_not_moved_by_a_marked_span():
-    sig, spans = _long_events(1000.0, -300.0, dwell=200)       # 4 ms: both votes read them
+    rng = np.random.default_rng(3)
+    x = np.full(250_000, 1000.0) + rng.normal(0.0, 8.0, 250_000)
+    for s in np.linspace(12_500, 237_500, 7).astype(int):
+        x[s:s + 2_000] -= 300.0                                # 40 ms: both votes read them
+    sig = x.astype(np.float32)
     contract = _build(sig, marked=())
     assert contract.votes == (-1, -1)
     wrong_way = [(10_000, 11_000)]                              # open level, no event in it

@@ -101,6 +101,8 @@ class SynthRecording:
     name: str = "synthetic"
     units: str = "pA"
     meta: dict = field(default_factory=dict)
+    #: Where zero current lies in ``data``: 0, except on a trace that Normalize has moved.
+    zero_level: float = 0.0
 
     @property
     def n(self) -> int:
@@ -149,6 +151,8 @@ def _detect(detector: Callable[..., Any] | None = None) -> Callable[..., Any]:
 
     def detect(rec: SynthRecording, **kwargs: Any):
         kwargs.pop("check_polarity", None)
+        if rec.zero_level:
+            kwargs["zero_level"] = rec.zero_level
         df, prov = detector(
             rec.data,
             rec.sample_rate_hz,
@@ -1114,7 +1118,8 @@ def recovery_map(
     """Measured detection efficiency over a (dwell, depth) grid, using real noise.
 
     Synthetic events of known dwell and depth are injected into `rec`'s own
-    event-free noise and the *same* detector is run over the result. The recovered
+    event-free noise, in the direction the recording's events run (its polarity),
+    and the *same* detector is run over the result. The recovered
     fraction per cell is the detector's efficiency for that event class, measured
     rather than assumed.
 
@@ -1160,7 +1165,7 @@ def _recovery_map(rec, detect_kwargs, dwell_grid, depth_grid, n_per_cell, seed) 
     kw = dict(detect_kwargs or {})
     kw.pop("baseline", None)  # baselines belong to a trace, not to a synthetic splice
     # Shallow/short cells inject events near the detection floor, so the probe's
-    # measured polarity is noise-driven; we set its polarity from i0, so silence
+    # measured polarity is noise-driven; we set its polarity, so silence
     # the guard for probe runs (it exists to catch a mislabelled *user* trace).
     probe_kw = {**kw, "check_polarity": False}
     if dwell_grid is None:
@@ -1185,6 +1190,7 @@ def _recovery_map(rec, detect_kwargs, dwell_grid, depth_grid, n_per_cell, seed) 
     rng = np.random.default_rng(seed)
     pool, base_method, frac_quiet = _quiet_noise_pool(rec, kw, pad_s=2e-3)
     i0 = float(np.median(rec.data)) if base_method == "median_constant" else _open_pore(rec)
+    full = rec.polarity * abs(i0 - rec.zero_level)     # what dI/I0 = 1 adds to the current
 
     rows = []
     eff_grid = np.zeros((dwell_grid.size, depth_grid.size))
@@ -1198,14 +1204,15 @@ def _recovery_map(rec, detect_kwargs, dwell_grid, depth_grid, n_per_cell, seed) 
             starts = _place_events(n_samp, lengths, gap, rng)
             cur = i0 + _draw_noise(pool, n_samp, rng)
             idx, _ = _ranges(starts, lengths)
-            cur[idx] -= i0 * frac  # occlusion: |I| falls by frac * |I0|
+            cur[idx] += full * frac
 
             probe = SynthRecording(
                 data=cur.astype(np.float32),
                 sample_rate_hz=rec.sample_rate_hz,
-                polarity=int(-np.sign(i0)),
+                polarity=rec.polarity,
                 name=f"{rec.name}:recovery[{dwell:.2e}s,{frac:.3f}]",
                 units=rec.units,
+                zero_level=rec.zero_level,
                 meta={"injected": True, "true_dwell_s": length / rec.sample_rate_hz, "true_frac_depth": frac},
             )
             found = detect(probe, **probe_kw).df

@@ -576,7 +576,9 @@ adapter boundary:
 3. Call `characterize` on the original spans. `baseline_pA`, `depth_pA`, `frac_depth`,
    `mean_dev_pA`, `max_dev_pA` and SNR therefore describe the no-high-pass branch. High-pass itself
    no longer erases the DC reference, although every other configured stage still applies (notably
-   the dimensionless Normalize stage). ECD also uses its
+   Normalize, whose rows are on its own scale: `quantity_display.normalized_unit` names it, and
+   `zero_level` in the provenance says where zero current lies, which dI/I0 is measured from). ECD
+   also uses its
    samples, but its integration limits — like start/end, dwell and rise/fall — still come from the
    high-pass-derived candidate span.
 
@@ -594,8 +596,7 @@ silently upgrading old candidate-only amplitudes; the UI warns that those rows m
 `analysis.conditioning.conditioned_trace` is the localization/orange-preview builder.
 `characterization_trace` delegates to it after disabling only high-pass; the baseline probe uses
 this second door. The selected-stage and combined-response plots describe the localization branch
-when high-pass is enabled. Normalize is intentionally **not** omitted on the quantitative branch:
-its documented dimensionless-output caveat remains in force.
+when high-pass is enabled. Normalize is intentionally **not** omitted on the quantitative branch.
 
 ## The baseline seam — one config, one door, one fingerprint
 
@@ -707,9 +708,19 @@ Preserved deliberately; changing them silently corrupts the science:
   high-pass classical run, Auto polarity is owned by the no-high-pass characterization branch; an
   opposite vote from high-pass ringing triggers one forced-sign localization retry.
 - **The mask direction is a property of the recording, not of the parameters.**
-  `baseline.measured_polarity` votes across a fixed ladder of detrend scales, drops any scale that
-  measured nothing (`derive_polarity` returns `+1` when it has no evidence, and that default was
-  being reported as a measurement), and ignores the `BaselineConfig` it is handed. It used to
+  `baseline.measured_polarity` asks the brief excursions (by count) and the long ones (by time)
+  apart, against the level the current is on most of the time. Only where neither settles it does it
+  vote across a fixed ladder of detrend scales, dropping any scale that measured nothing
+  (`derive_polarity` returns `+1` when it has no evidence, and that default was being reported as a
+  measurement). It ignores the `BaselineConfig` it is handed. Where the recording reads as well one
+  way as the other its answer carries a `question`, and a detector on Auto stops with it
+  (`detect.DirectionUnclearError`). What the excursions settle, the vote on the residual does not
+  overturn: over a baseline that follows long events that vote points the other way. An answer that
+  some window outweighs, with excursions the other way for more of the time and at least half as many
+  of them, settles nothing (`_LongView.outweighed`); nor does a count that only the edge lobes of a
+  smoothing filter lead, two beside each event. Over an open-pore current the user supplied, the vote
+  on the residual decides, and an Override is judged by that vote alone. What `exclude_regions` leaves
+  out has no say. It used to
   detrend at the configured `rough_s` with a stride derived from `base_s`: on `ferritin_data3`,
   stride 264 answered −1 and stride 333 answered +1, and the one-sided mask pointed backwards moves
   the baseline by 312 pA.

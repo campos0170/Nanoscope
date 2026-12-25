@@ -61,7 +61,8 @@ from ..analysis import event_shape
 from ..analysis.curation_view import (FILTER_ACCEPTED, FILTER_ALL, FILTER_REJECTED,
                                       curation_progress, filter_mask, filter_options)
 from ..analysis.events import EventSet
-from ..core.quantity_display import result_units, with_recording_unit
+from ..core.quantity_display import (NORMALIZED_UNITS, normalized_unit, result_units,
+                                     with_recording_unit)
 from ..core.session import Session
 from ..core.sources import amplitude_comparability, amplitude_units_label
 from ..plot.style import OKABE_ITO
@@ -1069,6 +1070,11 @@ class EventPlotWindow(QtWidgets.QMainWindow):
     def _metric_values(self, metric_id: str, acc: EventSet) -> np.ndarray:
         """The chosen metric's per-event array from the ACCEPTED events (+ signal for ECD)."""
         if metric_id == _M_ECD:
+            if normalized_unit(acc.provenance):
+                # Its baselines are not on the trace's scale. The table's own charge is a
+                # magnitude, this one is positive where the current falls.
+                falls = -int(acc.provenance.get("polarity") or -1)
+                return falls * acc.df["ecd_pA_s"].to_numpy(dtype=np.float64)
             return event_shape.charge_deficit(self._signal, self._fs, acc)
         if metric_id == _M_AMPLITUDE and metric_id not in acc.df:
             return np.full(len(acc.df), np.nan, dtype=np.float64)
@@ -1100,9 +1106,10 @@ class EventPlotWindow(QtWidgets.QMainWindow):
 
     def _ecd_units(self) -> str:
         """The unit of the on-demand ECD's current: it integrates the trace against the
-        table's stored baselines, so it has one only when both are in the same."""
+        table's stored baselines, so it has one only when both are in the same. A Normalized
+        table gives its own charge instead."""
         table = self._table_units()
-        if table == self._units:
+        if table == self._units or table in NORMALIZED_UNITS.values():
             return table
         return "mixed units" if table and self._units else ""
 
@@ -1868,8 +1875,10 @@ class EventPlotWindow(QtWidgets.QMainWindow):
             self._stored_units = result_units(self._session, table)
             live = self._session.calibration(table.doc_id, int(table.channel)).fingerprint()
             # That version also wrote "pA" over a recording that declared no unit. On the
-            # calibration the table was measured under, the unit declared since is the trace's.
-            if self._units == "pA" and tuple(table.calibration_fingerprint) == tuple(live):
+            # calibration the table was measured under, the unit declared since is the trace's
+            # (not that of a Normalized table, which the trace is not on).
+            if (self._units == "pA" and tuple(table.calibration_fingerprint) == tuple(live)
+                    and not normalized_unit(table.payload.provenance)):
                 self._units = self._stored_units
         self._view_shown = self.current_view()      # restore sets the tab with its signal blocked
         self._render_density_snapshot()

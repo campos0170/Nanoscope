@@ -101,6 +101,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt, Signal
 
 from ..analysis import stats, voltage_dep
+from ..core.quantity_display import shared_unit
 from ..core.session import Session
 from ..core.sources import DEFAULT_DETECTION_MODULE_ID, DETECTOR_NAMES, gain_label
 from ..plot.style import OKABE_ITO
@@ -213,6 +214,7 @@ _METRIC_LABEL = {v: k for k, v in _METRIC_LABELS}
 # Metric id -> y-axis label (the metric's physical name/units). Identical to the
 # combo labels by construction: the axis, the combo, the table header and the
 # details pane are four renderings of one metric and must not name it four ways.
+# (Depths measured on a Normalized trace: all four name its scale, `VDepWindow._y_label`.)
 _Y_LABEL: dict[str, str] = dict(_METRIC_LABEL)
 
 #: What the status line says the plot shows after a metric change (quantity_reset): the
@@ -231,12 +233,11 @@ _TREND_PHRASE: dict[str, str] = {
 _VOLTAGE_PHRASE: dict[bool, str] = {True: "|V|", False: "the signed voltage"}
 
 
-def _metric_unit(metric: str) -> str:
-    """The metric's unit as its axis label names it ("Hz" of "Capture rate (Hz)"); ""
+def _metric_unit(metric: str, label: str) -> str:
+    """The metric's unit as its axis ``label`` names it ("Hz" of "Capture rate (Hz)"); ""
     for a ratio or a count, whose label names none."""
     if metric == "median_dwell_s":
         return "s"  # raw numerical/CSV parameter unit; display conversion is explicit
-    label = _Y_LABEL.get(metric, "")
     return label[label.rfind("(") + 1:-1] if label.endswith(")") else ""
 
 
@@ -743,10 +744,11 @@ class VDepWindow(QtWidgets.QMainWindow):
         # xData/yData are storage coordinates; getData would apply a log display transform.
         x = np.asarray(self._scatter_item.xData, dtype=float)
         y = np.asarray(self._scatter_item.yData, dtype=float)
-        named = "Voltage dependence: " + _METRIC_LABEL.get(self._drawn_metric, self._drawn_metric)
+        named = "Voltage dependence: " + self._y_label(self._drawn_metric)
         return [CurveDataset("voltage-series", named,
             x.copy(), y.copy(), "absolute_voltage_V" if self._drawn_abs else "voltage_V",
-            self._drawn_metric, "V", _metric_unit(self._drawn_metric), {},
+            self._drawn_metric, "V",
+            _metric_unit(self._drawn_metric, self._y_label(self._drawn_metric)), {},
             {"recordings": [p.recording for p in self._points],
              "source_doc_ids": [getattr(p, "doc_id", "") for p in self._points],
              "accepted_only": self._accepted_only.isChecked(),
@@ -834,7 +836,7 @@ class VDepWindow(QtWidgets.QMainWindow):
 
     # -- current control state -------------------------------------------------------------------
     def _metric(self) -> str:
-        return _METRIC_ID.get(self._metric_combo.currentText(), "capture_rate_hz")
+        return _METRIC_LABELS[max(0, self._metric_combo.currentIndex())][1]
 
     def _metric_changed(self, *_args: object) -> None:
         """The metric combo moved: re-gather and redraw, and when it was not the metric the
@@ -866,12 +868,23 @@ class VDepWindow(QtWidgets.QMainWindow):
                 f"{_METRIC_PHRASE[self._metric()]} against {_VOLTAGE_PHRASE[bool(on)]}",
                 self.statusBar(), only=(), axes=(("", "bottom"),))
 
+    def _y_label(self, metric: str) -> str:
+        """The metric's axis label. Depths measured on a Normalized trace are on its scale, and
+        the label says so in place of the pA."""
+        label = _Y_LABEL.get(metric, metric)
+        unit = shared_unit(p.rescaled_unit for p in self._points)
+        return label if unit is None else label.replace("(pA)", f"({unit})")
+
     def _sync_automatic_text(self) -> None:
-        """The Appearance boxes' placeholders: the axis labels this draw gives the figure."""
+        """The Appearance boxes' placeholders, the axis labels this draw gives the figure, and the
+        metrics' names in the picker, which are the same labels."""
+        with QtCore.QSignalBlocker(self._metric_combo):
+            for i, (_label, metric) in enumerate(_METRIC_LABELS):
+                self._metric_combo.setItemText(i, self._y_label(metric))
         widget = self._appearance_widget
         widget.set_automatic_text(
             "x_label", _ABS_VOLTAGE_LABEL if self._abs_v.isChecked() else _VOLTAGE_LABEL)
-        widget.set_automatic_text("y_label", _Y_LABEL.get(self._metric(), "metric")
+        widget.set_automatic_text("y_label", self._y_label(self._metric())
                                   + (" (log)" if self._log_y.isChecked() else ""))
 
     def _fit_model(self) -> str:
@@ -999,7 +1012,7 @@ class VDepWindow(QtWidgets.QMainWindow):
             self._drawn_metric, self._drawn_abs = self._metric(), use_abs
             self._set_voltage_axis(use_abs)
             self._plot.setLabel(
-                "left", _Y_LABEL.get(self._metric(), "metric") + (" (log)" if log_y else ""))
+                "left", self._y_label(self._metric()) + (" (log)" if log_y else ""))
             if saved_fit is not None:
                 self._draw_fit_curve(x_values, saved_fit)
                 self._apply_fit_summary(saved_fit, use_abs)
@@ -1061,8 +1074,10 @@ class VDepWindow(QtWidgets.QMainWindow):
         report logged as Low-21 in a different window (see
         :func:`nanoscope.gui.combos.choose_combo_item`).
         """
-        label = _METRIC_LABEL.get(metric, metric)
-        choose_combo_item(self._metric_combo, label, "metric")
+        metric = _METRIC_ID.get(metric, metric)
+        # by position: the depth's name in the picker carries the scale of the points on show
+        names = {of: self._metric_combo.itemText(i) for i, (_label, of) in enumerate(_METRIC_LABELS)}
+        choose_combo_item(self._metric_combo, names.get(metric, metric), "metric")
 
     def set_fit(self, model: str) -> None:
         """Select the fit overlay: ``"none"`` / ``"linear"`` / ``"exponential"``.
@@ -1196,12 +1211,12 @@ class VDepWindow(QtWidgets.QMainWindow):
         self._drawn_metric, self._drawn_abs = metric, use_abs
 
         self._set_voltage_axis(use_abs)
-        self._plot.setLabel("left", _Y_LABEL.get(metric, "metric") + (" (log)" if log_y else ""))
+        self._plot.setLabel("left", self._y_label(metric) + (" (log)" if log_y else ""))
 
         # The headline count of the details pane. Rewritten at the end of this method
         # once the fit is known: two counts on one screen must never disagree without
         # a sentence between them, and the fit's ``n`` is printed ten lines below this.
-        header = (f"{_Y_LABEL.get(metric, metric)} vs {'|V|' if use_abs else 'V'} "
+        header = (f"{self._y_label(metric)} vs {'|V|' if use_abs else 'V'} "
                   f"over {x.size} recording(s)")
         details: list[str] = [header]
 
@@ -1569,7 +1584,8 @@ class VDepWindow(QtWidgets.QMainWindow):
         # is -0.0733 Hz per mV: read off the axis it was 1000x out, and V₀ in V the same
         # (review intent-3). The headline, the fit label and Details all give the mV-frame
         # number with its unit; the CSV keeps the fit's own V-frame values, labelled.
-        unit = "ms" if self._metric() == "median_dwell_s" else _metric_unit(self._metric())
+        metric = self._metric()
+        unit = "ms" if metric == "median_dwell_s" else _metric_unit(metric, self._y_label(metric))
         in_unit = f" {unit}" if unit else ""
         if fit.get("model") == "exponential":
             v0 = p["V0"] * 1000.0
@@ -1621,7 +1637,7 @@ class VDepWindow(QtWidgets.QMainWindow):
         pts = sorted(self._points, key=lambda p: p.v_volts)
         metric = self._metric()
         headers = list(_TABLE_COLUMNS)
-        headers[_COL_METRIC] = _Y_LABEL.get(metric, "metric")
+        headers[_COL_METRIC] = self._y_label(metric)
         self._table.setColumnCount(len(headers))
         self._table.setHorizontalHeaderLabels(headers)
         self._table.setRowCount(len(pts))
@@ -1715,7 +1731,7 @@ class VDepWindow(QtWidgets.QMainWindow):
         fit = self._fit or {}
         # The fit's own parameters, in the frame of the voltage_V column (volts), with
         # their units beside them: the figure prints the same fit per mV.
-        unit = _metric_unit(metric)
+        unit = _metric_unit(metric, self._y_label(metric))
         param_units = {"slope": f"{unit}/V" if unit else "per V", "intercept": unit,
                        "A": unit, "V0": "V"}
         fit_fields = {
@@ -1736,7 +1752,7 @@ class VDepWindow(QtWidgets.QMainWindow):
                        for item in self._series.excluded])
         common = {
             "view": "voltage_dependence", "metric": metric,
-            "metric_label": "Median dwell (s)" if metric == "median_dwell_s" else _Y_LABEL.get(metric, metric),
+            "metric_label": "Median dwell (s)" if metric == "median_dwell_s" else self._y_label(metric),
             "absolute_voltage": use_abs, "log_y": log_y,
             "accepted_only": self._accepted_only.isChecked(),
             "applied_fit": self._fit_model(),

@@ -321,7 +321,7 @@ def test_waveform_replays_filter_and_red_line_uses_same_domain(qapp, qtbot, tmp_
     assert inspector._baseline_line.value() - inspector._level_line.value() == pytest.approx(df.iloc[0].amplitude_pA)
 
 
-def test_normalized_measurement_and_saved_amplitude_are_dimensionless(
+def test_normalized_measurement_and_saved_amplitude_name_the_scale(
         qapp, qtbot, tmp_path, context_factory):
     session, doc_id, ch = builders._session_with_doc(tmp_path)
     raw = session.calibrated(doc_id, ch).data
@@ -331,12 +331,12 @@ def test_normalized_measurement_and_saved_amplitude_are_dimensionless(
     events = result.payload
     inspector = builders._inspector(qtbot, session)
     inspector.set_events(doc_id, ch, events.df, provenance=dict(events.provenance))
-    assert inspector._units == "dimensionless"
+    assert inspector._units == "noise σ"
     controls = inspector._amplitude
     assert controls.apply_current(method="mean"), controls.note.text()
     row = events.df.iloc[0]
-    assert row.amplitude_units == "dimensionless"
-    assert "dimensionless" in controls.level.suffix()
+    assert row.amplitude_units == "noise σ"
+    assert "noise σ" in controls.level.suffix()
     context = controls.context(row)
     a, b = int(row.start_idx), int(row.end_idx)
     base = context.baseline if np.ndim(context.baseline) == 0 else context.baseline[a:b]

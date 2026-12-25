@@ -24,6 +24,7 @@ from PySide6 import QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
 from ..core import clock
+from ..core.quantity_display import normalized_unit, shared_unit
 from ..core.sources import amplitude_units_label
 from .figure_text import css_args, rich_text
 from .font_picker import figure_family, figure_qfont, html_font_family
@@ -47,6 +48,7 @@ from .plots_constants import (
     _FG_DARK,
     _BG_LIGHT,
     _FG_LIGHT,
+    _column_quantity,
     _plot_column_quantity,
     _plot_density_quantity,
     _in_recording_unit,
@@ -535,11 +537,14 @@ class _PlotsStyleMixin:
             return self._remember_axis_label(
                 side, f"{col.removesuffix('_s')} ({name}{clock_tag}, log)")
         label = col
-        if col == "depth_pA":
-            label = "Median depth (depth_pA)"
-        elif col == "amplitude_pA":
+        scale = shared_unit(normalized_unit(src.provenance) for src in self.selected_sources())
+        if col == "amplitude_pA":
             units = amplitude_units_label(df for _src, df in self._drawn_frames())
             label = f"Selected amplitude ({units})"
+        elif scale and _column_quantity(col)[1] in ("pA", "pA·s"):
+            label = f"{'Median depth' if col == 'depth_pA' else col} ({_column_quantity(col, scale)[1]})"
+        elif col == "depth_pA":
+            label = "Median depth (depth_pA)"
         return self._remember_axis_label(side, label + (" (log)" if log else ""))
 
     def _remember_axis_label(self, side: str, auto: str) -> str:

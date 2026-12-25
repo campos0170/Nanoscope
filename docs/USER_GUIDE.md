@@ -887,9 +887,9 @@ High-pass creates one deliberate exception to the single-chain model. A new Schm
 uses the orange, high-passed branch only to find candidate boundaries. NanoScope then rebuilds the
 same chain with only high-pass disabled and measures the rows on that
 **characterization branch**. High-pass itself therefore does not erase its DC reference; every
-other enabled transform still applies. In particular, Normalize still recenters the branch and
-makes physical-current and fractional-blockade interpretation invalid. With high-pass off,
-localization and characterization receive the same samples.
+other enabled transform still applies. In particular, Normalize still puts the rows on its own
+scale (the table below). With high-pass off, localization and characterization receive the same
+samples.
 
 ### The Preprocess workspace
 
@@ -1118,12 +1118,14 @@ comparison. There is no universal Apply action that changes all three.
 | **Running mean** | Simple moving average. | Fast, coarse smoothing (blurs edges). |
 | **Median** | Sliding median. **Removes impulse/spike noise while preserving square event edges.** | Despiking a noisy trace before detection. |
 | **Baseline drift** | Estimates the slow open-pore level and *subtracts the drift*, keeping event depths intact (not a high-pass). Methods: block-median, percentile, ASLS. | Long recordings with electrode/temperature/clogging drift. |
-| **Normalize** | Rescales the whole conditioned trace onto a **dimensionless** scale — `z-score`, `robust z` (÷ the same 1.4826·MAD sigma the detector thresholds on), `min–max` → [−0.5, +0.5], or the clipped `model input` transform. Applied **last**, after every other stage. **It divides the picoamps out:** current-derived amplitudes, baselines, thresholds and pA/pA·s export fields retain physical-unit labels while no longer carrying physical units. Centering makes `frac_depth`/dI/I0 invalid; model-input clipping can also move boundaries or counts. Index, time, source, review and status fields keep their ordinary meanings. Off by default; while it is on an amber banner stays up under every stage of the Preprocess workspace, and the Preprocess card says so. | Feeding a model, or putting recordings on a common scale — **never** to measure a conductance. |
+| **Normalize** | Rescales the whole conditioned trace onto a **dimensionless** scale — `z-score`, `robust z` (÷ the same 1.4826·MAD sigma the detector thresholds on), `min–max` → [−0.5, +0.5], or the clipped `model input` transform. Applied **last**, after every other stage. **It divides the picoamps out:** the amplitudes, baselines, noise and charges of a detection made with it on are multiples of that scale. The event table, the Summary, the event windows, the figures and the exports name it in place of pA: *σ* (z-score), *noise σ* (robust z), *fraction of span* or *model input*. So do the detector studies and **Suggest settings…**. Column names such as `depth_pA` stay. The trace itself stays in pA, so the Event gallery draws each tile on its own scale (unless **Trace** is the detrended one), and fitted sub-state levels are shown in the Event inspector and not on the trace. `frac_depth`/ΔI/I₀ is measured from where zero current lands on that scale, so it is the ratio on the recording itself. The model input is clipped: there the ΔI/I₀ of a clipped event is a lower bound, and boundaries or counts can move. A detection made with Normalize on by an earlier version divided by the baseline's distance from the middle of the scale instead of from zero current; its ΔI/I₀ is wrong, stays as it was stored and needs a new Detect. **ML** and **Manual** tables are measured on the calibrated trace, in its own unit. Off by default; while it is on an amber banner stays up under every stage of the Preprocess workspace, and the Preprocess card says so. | Feeding a model, or putting recordings on a common scale — **never** to measure a conductance. |
 
 Notes:
 - The **Baseline drift** window must be *much longer than your longest event* (it flattens drift, not
   events). Of its methods, **block-median** and **percentile** flatten drift effectively; **ASLS** is
-  a stiff global fit and is weak at default settings.
+  a stiff global fit and is weak at default settings. Percentile, ASLS and the event-masked median
+  set the events aside on one side: the one **Polarity** says or, on auto, the one **Detect**
+  measures. A table made on auto by an earlier version is rebuilt with that version's quicker vote.
 - The low-pass and Savitzky-Golay are both smoothers — usually you use one or the other.
 - A result restored from an older NanoScope build has no dual-signal marker. If high-pass was on,
   its baseline and amplitudes really were measured on the zero-DC trace. NanoScope keeps those old
@@ -1416,13 +1418,62 @@ the `k_out` crossings; σ is the **MAD** noise estimate. **CUSUM** accumulates o
 sample by sample and reports an estimated changepoint when that evidence crosses `h`. Both operate
 over the whole current channel and return the same event-table schema.
 
-Polarity (blockade vs enhancement) is **measured from the data**, not assumed. The baseline needs a
-first guess at the direction, before any event is found; where the detector then measures the other
-direction, the baseline is built once more, as a run with that **Override** builds it. On a recording
-digitised so coarsely that more than half of its samples sit on one value, both can be wrong together:
-where the baseline leaves that value, the run stops and asks. For a pore that is open most of the
-time, enable **Low-pass** on the **Preprocess** tab. For one that is blocked most of the time, set the
-**Override**, and enable **Low-pass** too only if the run then finds no noise to measure. In an Auto run
+Polarity (blockade vs enhancement) is **measured from the data**, not assumed. With **Polarity** on
+*auto (measure)* a run reads, before any event is found, which way the current leaves the level it is
+on most of the time. Brief excursions (up to about 30 ms) and longer ones are read apart. Where neither
+kind says it clearly, the detector measures the direction over the baseline, and the baseline is built
+once more if it was built for the other one, as a run with that **Override** builds it.
+
+On test recordings nearly all long blockades and drifting pores were read the right way round, and most
+gating ones. Two kinds can still be read the wrong way, so check the direction and set the **Override**
+there: blockades longer than about 50 ms with many brief spikes the other way between them, and
+blockades all of one length that fill about 40 % of the time, where the open level wanders or their
+edges are slow.
+
+**Some recordings read as well one way as the other. There Detect stops and says what to set**, for
+example:
+
+> The direction of the events cannot be measured on this recording: for 21 % of the time the current is
+> further from zero than the level it is on most of the time. Set Override, under Polarity, to events
+> down if the events are blockades, or to events up if they raise the current. If the pore is blocked
+> most of the time, also choose Known open-pore current under Event reference and enter that current in
+> pA: without it most events are missed.
+
+It asks in two cases:
+
+- The current is further from zero than its commonest level, in events or in steps of the open pore, for
+  more than about a quarter of the time, or, where those stretches last longer than about 50 ms, for more
+  than about a tenth of it.
+- The commonest level lies on zero, as on a trace whose baseline was taken away, and the current spends
+  nearly half of its time on each of two levels, or long excursions run one way and brief ones within them
+  the other.
+
+Set the **Override** once and run again.
+
+**A pore that is in its events for more than half of the time also needs its open-pore current**
+(**Event reference ▸ Known open-pore current**, §5a). The automatic baseline settles on the level the
+pore is on most of the time. On test recordings blocked for 55 to 85 % of the time the right Override
+alone then found less than a third of the events on average, and with the current given four fifths or
+more. With that current *auto (measure)* also reads the direction by itself.
+
+What it cannot tell: below those limits a pore that is blocked most of the time and opens now and then
+reads as an open one whose events raise the current, and events that raise the current for half of the
+time or more read as blockades. Give the open-pore current there too. Long events that raise the current
+and flicker back for a moment inside read as brief blockades: set the **Override**. With the Override
+alone the Summary can say on such recordings that the recording measures the other direction; that is
+expected there.
+
+Blockades of about 300 ms and longer, or of about 100 ms and longer that fill 40 % of the time or more,
+also need longer baseline windows than the 0.5 s / 0.1 s the app starts with: a baseline that follows them
+finds only their edges, or nothing, with the direction right. Press **Estimate window settings** (§5a)
+first; it reads the direction the same way.
+
+On a recording digitised so coarsely that more than half of its samples sit on one value, both readings
+can be wrong together: where the baseline leaves that value, the run stops and asks. For a pore that is
+open most of the time, enable **Low-pass** on the **Preprocess** tab. For one that is blocked most of the
+time, set the **Override**, and enable **Low-pass** too only if the run then finds no noise to measure.
+
+In an Auto run
 with high-pass enabled, the no-high-pass characterization branch owns the physical polarity decision. If
 the high-pass branch votes for the opposite direction because its step response rings, NanoScope discards
 that first candidate pass and repeats localization once with the physical direction.
@@ -1454,7 +1505,7 @@ greyed with an honest reason (e.g. a legacy TDMS file has no rate → dwell woul
 | **Max dwell** | Events longer than this are flagged (kept, not accepted). | Set to exclude clogs/wander. |
 | **Merge gap** | Events closer than this are merged into one, transitively along a chain. In **milliseconds** (0–1000 ms; `0` = off, and this is the one merge control where 0 really does mean off). A run whose merged span would be mostly open pore is **refused** rather than merged — see *Merging fragmented events* below. | Raise to combine fragmented events. |
 | **Low-pass cutoff** | Smooths before detection. For **Schmitt** this removes brief noise crossings. For **CUSUM** it raises the noise firings, because smoothed samples are no longer independent (see **CUSUM h**). | Schmitt: enable / lower to suppress noise crossings. CUSUM: a low-pass does not reduce over-detection; raise `h` or `k`. |
-| **Polarity** | **Override**: auto / events down (−1) / events up (+1), the direction on the trace as drawn; whether that is a blockade or an enhancement depends on the sign of the open-pore current (on a negative baseline a blockade goes up). Beside it, a **Found in data** line reports what the last detection actually found — *blockade (down): 18 down / 0 up (confidence 1.00, measured)*, or *not yet measured* on a recording nothing has been run on. A forced direction that goes against a direction the detector measures decisively is called out in the Summary's advisories, in one sentence that names the Override. | Leave on auto; read the **Found in data** line before overriding it. A wrong override does not raise an error, it simply detects almost nothing. |
+| **Polarity** | **Override**: auto / events down (−1) / events up (+1), the direction on the trace as drawn; whether that is a blockade or an enhancement depends on the sign of the open-pore current (on a negative baseline a blockade goes up). Beside it, a **Found in data** line reports what the last detection actually found — *blockade (down): 18 down / 0 up (confidence 1.00, measured)*, or *not yet measured* on a recording nothing has been run on. A forced direction that goes against a direction the detector measures decisively is called out in the Summary's advisories, in one sentence that names the Override, unless the recording's own excursions agree with it or leave the direction open. | Leave on auto and set it where a run asks for it (above); read the **Found in data** line before overriding it. A wrong override raises no error: brief events are then missing, and where blockades last about 50 ms or longer, short pieces of the open current beside them are listed instead. |
 
 After a run the **Summary** shows counts and rates, the event table fills, and events appear as a
 single batched **span overlay** on the current pane. The Summary also gives the **median SNR** of
@@ -1653,9 +1704,9 @@ each result belongs to the detector it was measured with:
 
 - The Null control readout is shown only while a table from its detector is on screen, or, with no
   table yet, while that detector is selected. Otherwise the readout says what is on file and where
-  it shows, for example *"false-positive rate: measured for CUSUM (k 0.75, h 28, low-pass 5 kHz);
-  shown with a CUSUM table."* It says *"false-positive rate: not measured (run Null control)"* only
-  when nothing is on file for this recording and channel. The recovery map is used only under a
+  it shows, for example *"false-positive rate: measured for CUSUM (k 0.75, h 28, low-pass 5 kHz,
+  events down); shown with a CUSUM table."* It says *"false-positive rate: not measured (run Null
+  control)"* only when nothing is on file for this recording and channel. The recovery map is used only under a
   Schmitt table (below).
 - A Null control that finishes while another detector's table is on screen is kept, not shown. The
   status bar then says, for a CUSUM run, *"Null control finished for CUSUM; it is shown with a
@@ -1666,7 +1717,12 @@ each result belongs to the detector it was measured with:
   thresholds it was measured at; compare them with the table's.
 - **Study results are not saved in the project.** After you reopen a project, run the study again.
 
-The three studies:
+The three studies look for events the way **Detect** does: in the direction of an **Override**, or on
+*auto (measure)* in the one a Schmitt Detect run with the same form measures (a CUSUM Null control: a
+CUSUM run). Where that run would stop and ask for the direction, the study stops with the same question.
+Each says which way it looked: *"Direction: events down, as Detect measures it on this recording."*, or
+*"… set by Override."* (in the sweep's dialog, and in the tooltips of the Null control readout and of
+**use measured efficiency**).
 
 - **Sweep threshold…** — re-runs **Schmitt** detection across a range of `k_in` and shows how the
   event count varies, so you can pick a value on the stable plateau rather than guessing. The
@@ -1708,13 +1764,14 @@ The three studies:
   behind.** Where it used to print a percentage, the Statistics readout says (the count is your
   recording's; 31 is the apo file's):
 
-  > Schmitt (k_in 5, k_out 2): false-positive rate **NOT estimated** — 31 detection(s) on this
-  > recording's own event-free noise (a lower bound, measured with no surrogate).
+  > Schmitt (k_in 5, k_out 2, events down): false-positive rate **NOT estimated** — 31 detection(s) on
+  > this recording's own event-free noise (a lower bound, measured with no surrogate).
 
   with the reason as a tooltip. The readout starts with the detector and the settings the control
-  ran with: *Schmitt (k_in 5, k_out 2)* here. A CUSUM label also names the low-pass, because the
-  low-pass changes how often CUSUM fires on noise: *CUSUM (k 0.75, h 28, low-pass 5 kHz)* or
-  *CUSUM (k 0.75, h 28, no low-pass)*. **`n_event_free` is the number to quote for Schmitt.** It
+  ran with, and the direction it looked in: *Schmitt (k_in 5, k_out 2, events down)* here. A CUSUM
+  label also names the low-pass, because the low-pass changes how often CUSUM fires on noise:
+  *CUSUM (k 0.75, h 28, low-pass 5 kHz, events down)* or
+  *CUSUM (k 0.75, h 28, no low-pass, events down)*. **`n_event_free` is the number to quote for Schmitt.** It
   is the same detector run on your own trace with its events excised and no surrogate anywhere —
   a real, conservative **lower bound** on your false positives.
   The **Sweep** dialog stops labelling the surrogate curve "false +" when it is not a null, too (on
@@ -1738,8 +1795,8 @@ The three studies:
   **Under CUSUM the readout leads with the opposite-direction count, and that is the number to
   read.** The three counts are your recording's:
 
-  > CUSUM (k 0.75, h 28, low-pass 5 kHz): *N* opposite-direction detection(s) against *M* on the
-  > recording. *F* on its event-free noise, a weak lower bound for CUSUM.
+  > CUSUM (k 0.75, h 28, low-pass 5 kHz, events down): *N* opposite-direction detection(s) against
+  > *M* on the recording. *F* on its event-free noise, a weak lower bound for CUSUM.
 
   *M* is what the control's own CUSUM run detected on the recording and *N* is that run's
   opposite-direction count (above), with its caveats. *F* is `n_event_free`. For CUSUM it is a
@@ -1752,8 +1809,11 @@ The three studies:
   > rescaled** — including anything already written into a draft. There is no factor that converts
   > it, because the number it came from had no meaning.
 - **Recovery map…** — a detection-efficiency map used to correct dwell fits for missed short events.
-  It injects events and counts how many the **Schmitt** detector recovers, so the map describes
-  Schmitt only. **use measured efficiency** under Fits is available only once a map exists and
+  It injects events, in the direction the recording's own events run, and counts how many the
+  **Schmitt** detector recovers, so the map describes Schmitt only. It needs **High-pass** off, and says
+  *"Recovery map needs High-pass off: the events it plants are fractions of the open-pore current, which
+  High-pass removes. Turn High-pass off and run it again."*
+  **use measured efficiency** under Fits is available only once a map exists and
   while a Schmitt table is on screen, and a fit of any other table never uses the map. Under
   another table (CUSUM, ML, Manual or Reconciled) the box is greyed and its tooltip says *"This
   recording's recovery map was measured with Schmitt, so it is not used for this table."* The box
@@ -1816,7 +1876,8 @@ When it finishes the window shows, from the top:
    exactly as it is, **Min dwell** included. Few events make a wide bound; read the bound, not only
    the rate. The two rows can be counted on different amounts of the recording: a count stops once
    it is past what decides it.
-4. **Planted events found** — rows are depths, in sigma and in the channel's own units, columns are
+4. **Planted events found** — rows are depths, in sigma and in the channel's own units (with
+   **Normalize** on, on its scale), columns are
    dwell times in ms, and each cell is the share found *with the settings now in the form → with
    the suggested settings*, in percent. A planted event counts as found when a row that Detect
    would accept overlaps it, so with **Max dwell** set the dwells beyond it read as not found.
@@ -1848,8 +1909,7 @@ then looser than your limit), spikes on the other side are counted (stricter). W
 *auto (measure)* the selected detector measures the direction once, at the settings in the form, on
 the noise it is about to count on (about four minutes of the recording: pieces are added until four
 minutes are reached), and every later run holds
-it. The three Schmitt studies take their direction another way, so on a recording whose slow drift
-is as large as its events they can disagree with it. The count needs about four events' worth of
+it. The count needs about four events' worth of
 noise at your limit: about four minutes for 1 per minute, and about eight at most. It is taken in
 whole pieces of at most a minute spread over the recording, so it can run up to one piece over. A
 shorter recording is counted on what it has, and nothing is added to
@@ -1943,7 +2003,8 @@ window does not open; at **Measure** it is in the status bar and in the window:
 Two of these are asked at **Measure** only: a **Batch detect** already running (the button still
 opens the window) and **Shortest event to keep**. One more reason shows only while it measures, and a
 box and the window say so: every sample lies within 2 ms of one of the recording's deepest events, so
-no noise is left to count false events on.
+no noise is left to count false events on. Where **Detect** would stop and ask for the **Override** (§6),
+the measurement stops with the same question.
 
 The same recording, form and inputs give the same answer.
 
@@ -1987,7 +2048,9 @@ the status bar then reads *"Cancelled."*, or *"Cancelling — the run is finishi
 background. Its result is discarded."* while the run is still winding down. After a CUSUM batch
 the summary also says how many recordings raised the opposite-direction advisory (above), when
 any did: *"2 recording(s) raised the opposite-direction advisory."* It does not name them; open
-each recording and read its Summary.
+each recording and read its Summary. Recordings that could not be detected, for example because their
+direction has to be set (§6), are named in a box, each with its reason. A table they already had is
+unchanged.
 
 **Then the voltage series.** **Voltage dependence** pools one detector's tables for the whole
 series: the detector stored on the most recordings that can become a point. When two detectors
@@ -2042,7 +2105,7 @@ Each detected event is characterized into a row of the event table. Key columns:
 | `dwell_s` | Duration = `(end − start) / fs`. |
 | `depth_pA` | Original blockade depth = the **median** signed in-event deviation from the samplewise baseline. Includes the full detected interval, including transitions; this definition is unchanged. |
 | `amplitude_pA` | Optional, explicitly selected amplitude; its method, interval, units and audit record are saved separately. See §9. No one estimator is appropriate for every event shape. |
-| `frac_depth` | `depth / |baseline|`, i.e. ΔI/I₀. **Values above 1 are a real message, not a scaling error** — see below. |
+| `frac_depth` | `depth / |baseline|`, i.e. ΔI/I₀ (with **Normalize** on, the baseline is counted from where zero current lands, §5). **Values above 1 are a real message, not a scaling error** — see below. |
 | `ecd_pA_s` | Equivalent charge deficit (integral of the deviation). |
 | `max_dev_pA` | Peak deviation (honest for spikes; *not* used as the depth). |
 | `snr` | `depth / noise RMS`. The Summary shows its median over the accepted events, and the noise RMS itself. |
@@ -2282,8 +2345,8 @@ accept / reject decisions.
 
 **Which way a Manual table's events run** is measured on the whole recording when its first events are
 filed; the **Polarity** setting of the Detection form is not used. Two checks are made. Where they
-disagree, the events you marked decide, from the current on both sides of them. The table keeps its
-direction until it is emptied or rebuilt.
+disagree, or where a Detect run would stop and ask, the events you marked decide, from the current on
+both sides of them. The table keeps its direction until it is emptied or rebuilt.
 
 **Old measurements.** Earlier versions saved measurements to a separate list. If a project holds
 any, the Manual tab shows them as **Old measurements (N)**: you can still go to one, remove one and
@@ -2323,7 +2386,8 @@ filter to **All**, so the Event box shows a true position, and the progress line
   conditioning and low-pass filtering where recorded. The event region is shaded; the baseline
   and equivalent amplitude level use that same domain. The readout distinguishes original median
   depth from an optional selected amplitude, alongside dwell, ΔI/I₀, SNR, rise/fall, level count,
-  and filter-limited flag. Normalized traces are labelled dimensionless, not pA.
+  and filter-limited flag. A table detected with **Normalize** on names its scale (*noise σ*, …),
+  not pA.
 - **Details.** **Details ▾ / ▸**, under the waveform, shows or hides the readout of this event's
   numbers. Hidden, the waveform takes the room; in a narrow column its title keeps depth and dI/I0
   whole and drops the event number, then the dwell, before them (hover the title for all of it).
@@ -2503,7 +2567,8 @@ were stored.
 - **Events ▸ Compare baseline estimators…** measures, on *this* recording, what a re-measure
   would change: old vs new `depth_pA` per event against the y = x line, the ratio distribution, and
   how many events have a stamped baseline that moves by more than 10 (in the channel's own unit, so
-  10 pA on a recording in pA). On a recording without the
+  10 pA on a recording in pA; by more than the noise on a table detected with **Normalize** on). On a
+  recording without the
   pathology this shows ~1.0× everywhere. Opening it changes nothing.
 - **Re-measure depths** (on that line, or from inside that report) rewrites the amplitude columns
   against the configured estimator. It does **not** re-detect: every event span keeps its
@@ -2833,7 +2898,8 @@ the exported table and sidecar in the StudentModel notebook or another external 
 3. Choose **Events ▸ Reconcile detector results…** and tick the source detection(s). The command
    is available with either two source detector tables, or one table containing both automatic and
    hand-added candidates. Multiple sources must agree on calibration, baseline measurement
-   contract, units, sample rate, event polarity, and (when agreement is required) analysed range;
+   contract, units and **Normalize** scale, sample rate, event polarity, and (when agreement is
+   required) analysed range;
    Preview names a mismatch instead of combining unlike measurements.
 4. Set **Minimum temporal overlap**. Two candidates may join when their shared time is at least
    this percentage of the **shorter** candidate. The 50% default tolerates modest boundary
@@ -3043,9 +3109,10 @@ Three behaviors help organize the comparison; none establishes scientific compar
 >
 > Histogram density/probability normalization only changes the count scale. Fractional depth
 > `depth_pA / |baseline_pA|` can cancel a common multiplicative gain applied consistently to depth
-> and reference, but it does not rescue an incorrect open-pore reference, inconsistent offsets,
-> different signal domains or detection/curation bias. Do not treat the app's suggested alternative
-> axis as a calibration guarantee. In the historical apo example, re-detecting the −700 mV
+> and reference, and it is the same with **Normalize** on or off (§5), except for events the model
+> input clips. It does not rescue an incorrect open-pore reference, inconsistent offsets, a
+> high-passed table of an earlier version or detection/curation bias. Do not treat the app's
+> suggested alternative axis as a calibration guarantee. In the historical apo example, re-detecting the −700 mV
 > recording using the −600 mV recording's baseline windows moved median fractional depth by
 > 11.3%; that sensitivity is a reason to inspect each recording, not to share its settings blindly.
 
@@ -4883,9 +4950,12 @@ GUI benchmark; retain the exact input files and unverified instrument-scale qual
 - **The open pore is *chosen*, not certified** (§5a). The estimator calls the level the recording
   spends most of its time at the open pore. That is its whole rule, and no check in the Baseline
   health block reads the physics that would confirm it — so a pore that is *blocked* most of the
-  time is measured upside down. On a synthetic pore blocked 81 % of the time (open 100 pA, blocked
-  60 pA): a baseline of 60.04 pA, a median ΔI/I₀ of 0.665 against a true 0.400, and the events
-  reported as "enhancement"; 90 % and 95 % blocked read the same way. A recording that visits two
+  time can be measured upside down. Where it opens for more than about a tenth of the recording, for
+  about 50 ms or longer at a time, or for more than about a quarter of it in any stretches, the run
+  stops and asks (§6). Below that it does not: on a synthetic pore blocked 81 % of the time that opens
+  for 20 ms or less (open 100 pA, blocked 60 pA) the baseline is 60.04 pA, the median ΔI/I₀ 0.665
+  against a true 0.400, and the events are reported as "enhancement"; 90 % and 95 % blocked read the
+  same way. A recording that visits two
   conductance levels raises a standing advisory naming both levels, how much of the recording each
   holds, and the implications for ΔI/I₀. These are interpretations, not a certification of the
   open pore. A deliberate new reference/detector run can change noise, polarity, boundaries,

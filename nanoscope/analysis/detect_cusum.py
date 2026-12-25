@@ -96,15 +96,18 @@ from .characterize import characterize
 from .detect import (
     MARGINAL_MERGE_OCCUPANCY,
     MIN_MERGE_OCCUPANCY,
+    _analysed,
     _as_baseline,
     _check_finite,
     _exclusion_samples,
+    _kept_samples,
     _validate_detection_timing,
     _unmeasurable_noise_message,
     _on_one_value,
     detect_polarity,
     follow_measured_direction,
     forced_polarity_warning,
+    recording_direction_warning,
     gap_window_samples,
     group_starts_by_gap,
     split_low_occupancy_groups,
@@ -906,6 +909,7 @@ def detect_events_cusum(
     pore_id: str = "",
     recording: str = "",
     units: str = "pA",
+    zero_level: float = 0.0,
     cancel: CancelFlag | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Find translocation events with a sequential CUSUM test and characterise them.
@@ -981,10 +985,14 @@ def detect_events_cusum(
         merge_gap_s: Merge events separated by less than this gap, through the SHARED
             gap rule and its occupancy brake. ``None`` disables merging.
         exclude_regions: ``[(t0,t1),...]`` seconds to ignore; the time is subtracted
-            from ``analyzed_duration_s`` and overlapping events are removed.
+            from ``analyzed_duration_s``, overlapping events are removed, and nothing in
+            there has a say in the direction of an Auto run.
         pore_id: Physical pore identifier stamped into every row.
         recording: Source recording name stamped into every row.
         units: Signal units label.
+        zero_level: Where zero current lies on `signal`: 0, except on a trace that
+            Normalize has moved. dI/I0 is measured from there, and on Auto it tells a
+            blockade from an event that raises the current. Stamped when it is not 0.
         cancel: Zero-arg predicate; ``None`` uses the ambient token, which is what
             makes a GUI-worker detection stoppable. Raises `cancel.OperationCancelled`.
 
@@ -1092,6 +1100,16 @@ def detect_events_cusum(
     polarity_requested = polarity
     est_polarity = None if polarity is None else int(polarity)
 
+    # -- excluded regions ----------------------------------------------------
+    ex = _exclusion_samples(exclude_regions, n, fs)
+    excluded_samples = sum(i1 - i0 for i0, i1 in ex)
+    analyzed_duration_s = (n - excluded_samples) / fs
+    if analyzed_duration_s <= 0:
+        raise ValueError(
+            "exclude_regions removes the entire recording; nothing left to analyse."
+        )
+    kept = _kept_samples(ex, n)
+
     # -- baseline: the SHARED estimator, never a local median ----------------
     check_cancelled(cancel)
     baseline_provided = baseline is not None
@@ -1109,7 +1127,7 @@ def detect_events_cusum(
         if polarity is None:
             result, vote = follow_measured_direction(
                 result, cur, work, fs, k=_POLARITY_K, config=baseline_config,
-                param_source=baseline_param_source, cancel=cancel)
+                param_source=baseline_param_source, cancel=cancel, zero=zero_level, kept=kept)
         base = _as_baseline(result.baseline, n)
         baseline_method = result.config.method
         baseline_prov = result.provenance()
@@ -1124,17 +1142,17 @@ def detect_events_cusum(
 
     resid = cur - base
     noise = float(noise_rms(resid))
+    supplied = baseline_provided or bool(baseline_prov.get("baseline_reference_applied"))
     if not np.isfinite(noise) or noise <= 0:
         raise ValueError(_unmeasurable_noise_message(
-            noise, "noise RMS", supplied_baseline=(
-                baseline_provided or bool(baseline_prov.get("baseline_reference_applied"))
-            ) and bool(np.any(cur != cur[0])),
+            noise, "noise RMS", supplied_baseline=supplied and bool(np.any(cur != cur[0])),
             stepped=filter_cutoff_hz is None and _on_one_value(cur) is not None,
         ))
 
     # -- polarity ------------------------------------------------------------
     check_cancelled(cancel)
-    measured_polarity, evidence = vote or detect_polarity(cur, base, k=_POLARITY_K)
+    measured_polarity, evidence = vote or detect_polarity(
+        _analysed(cur, kept), _analysed(base, kept), k=_POLARITY_K, zero=zero_level)
     if polarity is None:
         polarity = measured_polarity
         polarity_source = "measured"
@@ -1143,15 +1161,20 @@ def detect_events_cusum(
         polarity_source = "provided"
 
     polarity_warning = None
-    if evidence["verdict"] == "undetermined":
+    if polarity_source == "provided":
+        # The user's own instruction is not second-guessed, except against a direction the
+        # recording says decisively (the same sentence `detect_events` writes).
+        polarity_warning = forced_polarity_warning(
+            evidence, polarity, None if supplied else _analysed(work, kept), fs, zero_level)
+    if polarity_warning is None and evidence["verdict"] == "undetermined":
         polarity_warning = (
             "polarity is undetermined (no coherent excursions above threshold); "
             f"proceeding with polarity={polarity:+d}."
         )
     elif polarity_source == "provided":
-        # The user's own instruction is not second-guessed, except against a direction the
-        # data votes for decisively (the same sentence `detect_events` writes).
-        polarity_warning = forced_polarity_warning(evidence, polarity)
+        pass
+    elif evidence.get("decided_by") == "recording":
+        polarity_warning = recording_direction_warning(evidence)
     elif polarity_source == "measured" and evidence.get("decided_by") == "coherent_samples":
         polarity_warning = (
             f"polarity run vote was ambiguous ({evidence['n_down_runs']} down / "
@@ -1184,13 +1207,6 @@ def detect_events_cusum(
     # Excluded regions are detected THROUGH, then overlapping events dropped -- the
     # Schmitt path's reasoning applies unchanged: zeroing them would truncate a
     # straddling event into a spurious short one ending exactly at the edge.
-    ex = _exclusion_samples(exclude_regions, n, fs)
-    excluded_samples = sum(i1 - i0 for i0, i1 in ex)
-    analyzed_duration_s = (n - excluded_samples) / fs
-    if analyzed_duration_s <= 0:
-        raise ValueError(
-            "exclude_regions removes the entire recording; nothing left to analyse."
-        )
 
     # -- the sequential core -------------------------------------------------
     check_cancelled(cancel)
@@ -1338,6 +1354,7 @@ def detect_events_cusum(
         "polarity_measured": measured_polarity,
         "polarity_evidence": evidence,
         "polarity_warning": polarity_warning,
+        **({"zero_level": float(zero_level)} if zero_level else {}),
         "baseline_method": baseline_method,
         "baseline_provided": baseline_provided,
         "baseline_median_pA": float(np.median(base)),
@@ -1443,6 +1460,7 @@ def detect_events_cusum(
         pore_id=pore_id,
         recording=recording,
         units=units,
+        zero_level=zero_level,
         cancel=cancel,
     )
 

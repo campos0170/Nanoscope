@@ -245,7 +245,8 @@ MEASUREMENT_SCHEMA: dict[str, tuple[str, str, str]] = {
     "level":            ("float64", "signal", "the in-selection current level, by amplitude_method"),
     "baseline":         ("float64", "signal", "local open-pore reference I0, median just outside the selection"),
     "amplitude":        ("float64", "signal", "polarity*(baseline-level); a positive excursion magnitude"),
-    "frac_amplitude":   ("float64", "-",      "amplitude / |baseline|, i.e. dI/I0"),
+    "frac_amplitude":   ("float64", "-",      "amplitude / |baseline|, i.e. dI/I0; on a Normalized "
+                                              "trace with a zero_level the baseline is counted from it"),
     "mean":             ("float64", "signal", "mean of the in-selection current"),
     "median":           ("float64", "signal", "median of the in-selection current"),
     "std":              ("float64", "signal", "population standard deviation (ddof=0)"),
@@ -661,6 +662,7 @@ def measure_selection(
     noise_rms: float | None = None,
     units: str = "",
     max_samples: int | None = None,
+    zero_level: float = 0.0,
 ) -> dict:
     """Measure one hand-selected span [start, stop) and return the full stat set.
 
@@ -691,6 +693,9 @@ def measure_selection(
             for exactly which statistics that estimates, which it blanks, and why the
             geometry and (with a time base) the baseline stay exact either way.
             :data:`LIVE_PREVIEW_MAX_SAMPLES` is the measured default for a GUI.
+        zero_level: Where zero current lies on `current`: 0, except on a trace that
+            Preprocess's Normalize rescaled. ``frac_amplitude`` divides by the distance of
+            the baseline from it.
 
     Returns:
         A dict keyed by the per-selection MEASUREMENT_SCHEMA columns (everything
@@ -801,7 +806,7 @@ def measure_selection(
     # --- amplitude -------------------------------------------------------------
     level_v = _level(x, amplitude_method)
     amplitude_v = pol * (baseline_v - level_v)
-    abs_base = abs(baseline_v)
+    abs_base = abs(baseline_v - zero_level)
     frac_amp = amplitude_v / abs_base if abs_base > 0 else float("nan")
 
     # --- descriptive statistics ------------------------------------------------

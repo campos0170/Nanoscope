@@ -14,11 +14,12 @@ events run UP was right only because ``+1`` is that exit's answer; on two random
 (seeds 35 and 52 below) the same function answered -1 for events that run up, and they were
 reported in the same way.
 
-THE RULE NOW. Auto reads the direction off the DETRENDED trace (``trace - baseline``), the frame
-``derive_polarity`` assumes. An explicit Direction is the user's and is never second-guessed: a
-wrong one is reported in its own frame, as it always was. The estimator itself still receives
-the polarity it always did (for the default block median it is not read at all), so a detrend
-replayed from a saved project is the same trace.
+THE RULE NOW. Auto reads the direction off the recording's own excursions
+(``measured_polarity``, 2026-12-24) and, where those do not settle it, off the DETRENDED trace
+(``trace - baseline``), the frame ``derive_polarity`` assumes. An explicit Direction is the
+user's and is never second-guessed: a wrong one is reported in its own frame, as it always was.
+A one-sided estimator is handed the same direction; a table made before that is replayed with the
+one it had (``test_direction_of_long_events``).
 
 Synthetic traces only: a known open-pore level (either sign), drift, noise and square events.
 """

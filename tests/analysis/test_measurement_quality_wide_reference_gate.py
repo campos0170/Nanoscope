@@ -39,7 +39,8 @@ def _isolated_long_events_trace(fs=FS_A, total_s=6.0, n_ev=3, dwell_s=0.5, seed=
 
 def _high_duty_trace(fs=10_000.0, total_s=1.0, n_ev=30, dwell_s=0.02, seed=0):
     """30 x 20 ms blockades at 60% duty, 10 kHz -- the estimator locks onto the
-    blocked level and both polarity votes invert consistently."""
+    blocked level and both polarity votes invert consistently. On Auto the run asks for the
+    direction; given the wrong one, it does as it did when it took it by itself."""
     rng = np.random.default_rng(seed)
     n = int(total_s * fs)
     x = np.full(n, I0) + rng.normal(0.0, SIGMA, n)
@@ -59,17 +60,20 @@ def _clean_low_duty_trace(n=1_000_000, fs=FS_A, seed=11):
 
 
 @pytest.mark.parametrize(
-    "trace_fn,fs,label",
+    "trace_fn,fs,polarity,label",
     [
-        (_isolated_long_events_trace, FS_A, "case A: isolated long events"),
-        (_high_duty_trace, 10_000.0, "case B: high duty"),
+        (_isolated_long_events_trace, FS_A, None, "case A: isolated long events"),
+        (_high_duty_trace, 10_000.0, -1, "case B: high duty"),
     ],
 )
 def test_canonical_baseline_failures_flag_intrusion_suspected_not_a_reassuring_zero(
-    trace_fn, fs, label,
+    trace_fn, fs, polarity, label,
 ):
     x = trace_fn()
-    df, prov = detect_events(x, fs, min_dwell_s=5e-4)
+    if polarity is not None:
+        with pytest.raises(detect_module.DirectionUnclearError):
+            detect_events(x, fs, min_dwell_s=5e-4)
+    df, prov = detect_events(x, fs, min_dwell_s=5e-4, polarity=polarity)
     mq = prov["measurement_quality"]
     assert len(df) > 0, f"{label}: detector produced no rows to assess"
 

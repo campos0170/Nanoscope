@@ -254,6 +254,73 @@ tags identify tested development baselines and do not promise a stable file or A
 
 ### Fixed
 
+- **The direction of the events (2026-12-24).**
+
+  - With **Polarity** on **auto (measure)**, a recording could be read upside down where its blockades last
+    about 50 ms or longer, where the pore is blocked for a large part of the time, and where it drifts or
+    gates: the open-pore stretches between the blockades were listed as events by **Detect** with either
+    detector, and a **Manual** table and the baseline drawn on the trace could take the same wrong
+    direction. Brief and long excursions from the level the current is on most of the time are now read
+    apart. On 298 synthetic recordings with long blockades, drift, level steps or flicker the direction was
+    wrong in 79; it is now wrong in 2 and asked for in 2. On 156 more, blocked for much of the time or
+    gating, it was wrong in 42; it is now wrong in 24 and asked for in 36. Two things can still turn it:
+    many brief spikes the other way between blockades longer than about 50 ms, and a wandering level or slow
+    edges where blockades of one length fill about 40 % of the time. Tables already made keep their values
+    until the next detection.
+  - With **Savitzky-Golay** smoothing on, brief deep events could be read upside down too, by the small
+    excursion the other way that the filter leaves on either side of each. On 300 synthetic recordings with
+    events of 0.1 to 2 ms, at the 1 ms window the stage starts with, the direction was wrong in 91; it is now
+    wrong in 1 and asked for in 1.
+  - **Where a recording reads as well one way as the other, the run stops and asks for the Override**, with
+    what it saw: *"for 21 % of the time the current is further from zero than the level it is on most of the
+    time. Set Override, under Polarity, to events down if the events are blockades, or to events up if they
+    raise the current. If the pore is blocked most of the time, also choose Known open-pore current under
+    Event reference and enter that current in pA: without it most events are missed."* Such a pore always
+    needed that current, because the automatic baseline settles on the level the pore is on most of the
+    time; with it given, auto also reads the direction. Some recordings that ran before now ask once, also
+    some that were read correctly: those where events or steps of the open level raise the current for more
+    than about a quarter of the time, or for more than about a tenth of it where they last longer than about
+    50 ms. An **ML** run goes on and warns; a new **Manual** table takes the direction from the event marked.
+    **Batch detect** names in a box the recordings it could not detect, each with its reason; it was one line
+    in the status bar, cut off.
+  - **Sweep threshold**, **Recovery map** and the Schmitt **Null control** look in the direction a **Detect**
+    run with the same form measures, stop with the same question, and say which way they looked. They used
+    a quick vote of their own, which was wrong on most drifting and gating recordings (112 of 136 synthetic
+    ones) and where blockades fill about half of the time or more. **Suggest settings** stops with the
+    question too.
+  - The **Recovery map** plants its events in the direction the recording's own events run; it always
+    planted blockades. With **High-pass** or **Normalize** on it read about 0 % (with *min–max* for all but
+    deep events): with Normalize it now measures, and with High-pass it says that it needs it off.
+  - **Estimate window settings** reads the direction the same way, so for blockades of up to about 300 ms on
+    average it proposes windows longer than the blockades, where it took the openings between them for the
+    events.
+  - **Baseline drift** on auto took the side the events are on from the quick vote. On synthetic drifting
+    recordings the **event-masked median** then lost blockades of about 100 ms, and the stage's *Detrend
+    health* could be read the wrong way round. It now uses the direction above. A table made earlier is
+    still rebuilt as it was made.
+  - A wrong **Override** is now called out in the Summary on long blockades too, where it lists short pieces
+    of the open current beside them; it was on brief events only. A right one is no longer called wrong
+    where the recording's own excursions agree with it or leave the direction open.
+
+- **Tables detected with Normalize on (2026-12-24).**
+
+  - Depths, baselines, noise and charges are multiples of Normalize's scale, and were labelled pA. The event
+    table, the Summary, the Event inspector and gallery, the **Measure** tab, the studies, **Suggest
+    settings**, the figures with their exports and the messages of a run now name the scale: *σ* (z-score),
+    *noise σ* (robust z), *fraction of span* (min–max) or *model input*. Column names such as `depth_pA`,
+    and every table detected without Normalize, are unchanged.
+  - **dI/I0** is measured from where zero current lands on that scale, so it is the ratio on the recording
+    itself. It was divided by the baseline's distance from the middle of that scale. For an event the model
+    input clips it is a lower bound. A table made by an earlier version keeps its wrong dI/I0 until you
+    detect again, and says so where recordings are compared.
+  - Where such a table meets the trace, which stays in pA: the **Event gallery** draws each tile on its own
+    scale (every tile was a flat line), the charge in **Event waveforms** is the table's own (it was
+    taken between the two scales), and fitted sub-state levels are left off the trace.
+  - **Compare baseline estimators** counts the baselines of such a table that move by more than the noise.
+    Its limit of 10 pA was applied to the scaled numbers, so hardly any baseline counted as moved.
+  - Tables on different scales are no longer merged by **Reconcile detector results**. The warning on a
+    shared current axis now says whether dI/I0 can be used instead.
+
 - **A bug sweep of the whole application (2026-12-23).** Each correction below has a regression test
   that fails on the code before it (`tests/**/test_s11*`). The ones that can change a number come
   first; the rest are grouped by where you meet them.

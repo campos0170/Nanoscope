@@ -37,7 +37,8 @@ SCHEMA: dict[str, tuple[str, str, str]] = {
     "dwell_s":     ("float64", "s",    "duration (end_idx-start_idx)/fs"),
     "baseline_pA": ("float64", "pA",   "local open-pore current I0 at the event"),
     "depth_pA":    ("float64", "pA",   "excursion magnitude, positive (see module docstring)"),
-    "frac_depth":  ("float64", "-",    "depth_pA / |baseline_pA|, i.e. dI/I0"),
+    "frac_depth":  ("float64", "-",    "depth_pA / |baseline_pA|, i.e. dI/I0; on a Normalized "
+                                       "trace with a zero_level the baseline is counted from it"),
     "ecd_pA_s":    ("float64", "pA*s", "integrated charge deficit, sum(dev)*dt"),
     "max_dev_pA":  ("float64", "pA",   "peak excursion within the event"),
     "mean_dev_pA": ("float64", "pA",   "mean excursion within the event"),
@@ -1759,8 +1760,11 @@ def clipped_boundary_warning(n_clipped: int, n_events: int) -> str:
 FRAC_DEPTH_ENHANCEMENT = 1.0
 
 
-def frac_depth_note(value: Any) -> str:
+def frac_depth_note(value: Any, provenance: Mapping[str, Any] | None = None) -> str:
     """The warning that must travel with a ``dI/I0`` above 1, or ``""``.
+
+    ``provenance`` is that of the detection it was measured in, where the caller has it: a table an
+    earlier version made with Normalize on is above 1 for a reason of its own.
 
     ``frac_depth`` is ``depth_pA / |baseline_pA|`` and the whole app reads it as a
     blockade fraction -- a number between 0 and 1. On the owner's apoferritin
@@ -1785,6 +1789,12 @@ def frac_depth_note(value: Any) -> str:
         return ""
     if not np.isfinite(v) or v <= FRAC_DEPTH_ENHANCEMENT:
         return ""
+    from ..core.quantity_display import lacks_the_zero
+
+    if lacks_the_zero(provenance):
+        return (f"dI/I0 = {v:.4g} is not the ratio on the recording: this table was detected with "
+                "Normalize on by an earlier version, which divided by the baseline's distance "
+                "from the middle of that scale. Detect again to measure it.")
     # BY and TO, one open pore apart: the event's current is (1 + dI/I0) times the open
     # pore for an event that moves AWAY from zero (the owner's enhancement recordings), so
     # the current GREW by v open pores to 1 + v of them. The sentence used to print v as the

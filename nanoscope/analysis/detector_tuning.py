@@ -464,7 +464,8 @@ class _Study:
         self.progress.tick()
         rec = SynthRecording(data=data, sample_rate_hz=self.fs,
                              polarity=self.polarity if polarity is _HELD else polarity,
-                             name=self.rec.name, units=self.rec.units)
+                             name=self.rec.name, units=self.rec.units,
+                             zero_level=self.rec.zero_level)
         return self.detect(rec, baseline=baseline, **self.kwargs_for(full))
 
     def low_passed(self, raw: SynthRecording) -> np.ndarray:
@@ -794,7 +795,8 @@ class _Study:
         noise = _draw_noise(self.quiet_noise(full, int(1.5 * n_total)), n_total, self.rng)
         trace = level + noise + self.polarity * events
         raw = SynthRecording(data=trace.astype(np.float32), sample_rate_hz=self.fs,
-                             polarity=self.polarity, name=self.rec.name, units=self.rec.units)
+                             polarity=self.polarity, name=self.rec.name, units=self.rec.units,
+                             zero_level=self.rec.zero_level)
         data, baseline = self.prepare(raw)
         return _Planted(data, baseline, starts.astype(np.int64), lengths, cells[:, 0], cells[:, 1],
                         dwells, depths_sigma, depths)

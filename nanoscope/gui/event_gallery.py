@@ -84,7 +84,7 @@ from ..analysis.events import (
 )
 from ..analysis.labels import LabelVocabulary, label_column
 from ..analysis.reconcile import clear_curation_conflicts
-from ..core.quantity_display import result_units
+from ..core.quantity_display import lacks_the_zero, normalized_unit, result_units
 from ..core.session import Session
 from ..plot.style import LEVEL_INK
 from .categorical import NOISE_HEX, category_colour
@@ -1607,6 +1607,9 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         #: :meth:`set_events` and dropped by :meth:`clear`; a re-read of the same frame
         #: (:meth:`refresh`) keeps it, as it is the same detection.
         self._polarity: int | None = None
+        #: Did Normalize rescale the trace this detection was measured on? Its depths and
+        #: levels are then on another scale than the calibrated trace.
+        self._rescaled = self._wrong_ratio = False
         #: The tiles the LAST selection could not be kept whole through a frame edit, by
         #: event_id — because a curation write (this window's or another surface's) moved
         #: them out of the filter's subset, onto another page, or off a re-cut representative
@@ -2254,9 +2257,10 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
                    keep_place: bool = False, quiet: bool = False) -> None:
         """Install the CURRENT detection's shared frame (a reference, never a copy).
 
-        ``provenance`` is that detection's. Only its recorded ``polarity`` is read, to turn the
+        ``provenance`` is that detection's. Its recorded ``polarity`` is read, to turn the
         shared depth scale over for events that go up (:meth:`_tile_scale`); a re-feed without
-        it, like a table that recorded none, draws the window events down have always had.
+        it, like a table that recorded none, draws the window events down have always had. So is
+        whether Normalize was on (:meth:`_on_trace_scale`).
 
         ``keep_place`` is MainWindow saying this re-feed edits the table on screen (an undo or
         redo, a hand-made add, a Delete). When the new frame holds the very same events, or
@@ -2313,10 +2317,12 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         self._doc_id = doc_id
         self._channel = channel
         self._module_id = module_id
-        # Only the direction is read from the provenance: the shared scale turns its window
+        # The direction is read from the provenance: the shared scale turns its window
         # over for events that go UP (see :meth:`_tile_scale`). A different frame is a
         # different detection, so no provenance means no recorded direction.
         self._polarity = _recorded_polarity(provenance)
+        self._rescaled = bool(normalized_unit(provenance))
+        self._wrong_ratio = lacks_the_zero(provenance)
         self._df = events_df if (events_df is not None and len(events_df)) else None
         # A FRAME ARRIVED. Even an empty one: a detection ran here, and the status line has
         # to be able to say so rather than deny the run (see :attr:`_ran_empty`).
@@ -2397,6 +2403,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
     def clear(self) -> None:
         self._doc_id = self._channel = self._df = self._module_id = None
         self._polarity = None
+        self._rescaled = self._wrong_ratio = False
         # The detection went away; there is no run left to report the emptiness OF.
         self._ran_empty = False
         self._envelopes.set_target(None, None)
@@ -2743,7 +2750,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         """
         if (self._levels is None or self._df is None
                 or not (0 <= df_row < len(self._df))
-                or wave_h < _LEVEL_MIN_TILE_H):
+                or wave_h < _LEVEL_MIN_TILE_H or not self._on_trace_scale()):
             return []
         r = self._df.iloc[df_row]
         rows = self._levels[self._levels["event_id"] == int(r["event_id"])]
@@ -3049,6 +3056,11 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         hi_n = np.clip((top - hi) / full, 0.0, 1.0).astype(np.float32)
         return lo_n, hi_n, ev
 
+    def _on_trace_scale(self) -> bool:
+        """Are the table's currents on the scale of the trace the tiles draw? Those of a
+        detection made with Normalize on are not, unless the tiles draw the trace as detected."""
+        return not self._rescaled or self._envelopes.has_override()
+
     def _tile_scale(self, r: pd.Series, lo: np.ndarray, hi: np.ndarray) -> tuple[float, float]:
         """``(top, full)`` in DATA UNITS for one tile: the current at the tile's top edge,
         and the current span the tile's height covers.
@@ -3067,10 +3079,11 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         through the top rim: measured on 73 events, 53 of 73 tiles were clipped for events up
         against none for events down, a 60 pA and a 300 pA event drew alike, and every level
         bar above the window was dropped. A table that recorded no polarity keeps the first
-        window. The own-scale branch below reads the data alone and has no direction.
+        window. The own-scale branch below reads the data alone and has no direction; it also
+        draws a table whose depths are not on the trace's scale.
         """
         up = self._polarity == 1
-        if self._shared_scale:
+        if self._shared_scale and self._on_trace_scale():
             top = float(r["baseline_pA"])
             if not np.isfinite(top):
                 # No usable open pore on this row: the extreme the events start FROM, which
@@ -4361,6 +4374,9 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         count = int(np.count_nonzero(np.isfinite(values) & (values > FRAC_DEPTH_ENHANCEMENT)))
         if not count:
             return ""
+        if self._wrong_ratio:
+            return (f"⚠ {count} event(s) on this page have dI/I0 > 1: not the ratio on the recording. "
+                    "The table was detected with Normalize on by an earlier version; detect again.")
         return (f"⚠ {count} event(s) on this page have dI/I0 > 1: not a blockade fraction. "
                 "Check polarity, the baseline reference and amplifier calibration before interpretation.")
 
@@ -4597,6 +4613,7 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         self.next_btn.setEnabled(page < n_pages - 1)
         self.last_btn.setEnabled(page < n_pages - 1)
 
+        self.shared_scale_box.setEnabled(self._on_trace_scale())
         n = self._model.rowCount()
         has = n > 0
         for w in (self.accept_selected_btn, self.reject_selected_btn,
@@ -4659,6 +4676,8 @@ class EventGalleryWindow(QtWidgets.QMainWindow):
         # self-describing, and "these are raw events" is precisely the thing the owner's own
         # notebook label got wrong.
         bits.append(f"drawn from: {self._trace_name.lower()}")
+        if not self._on_trace_scale():
+            bits.append(f"each tile on its own scale: the depths are in {self._units}")
         # THE REFUSAL, REBUILT WITH THE LINE. Placed before the two how-to hints so it is not
         # the last thing on a long line, and read from state so every rebuild -- this
         # gesture's, the surface refresher's, a resize's -- puts it back. See refusal_note.

@@ -34,5 +34,9 @@ class HandRowPreview(NamedTuple):
     #: Mean of the table's baseline track over the span: what the stored row's ``baseline_pA``
     #: would be, so the unstored statistics answer against the same reference.
     baseline: float = float("nan")
+    #: Where zero current lies on ``signal``, and the scale its numbers are on when Normalize
+    #: rescaled it ("" for the channel's own unit).
+    zero_level: float = 0.0
+    units: str = ""
     row: Any = None
     hand_counts: str = ""

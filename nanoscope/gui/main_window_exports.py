@@ -18,6 +18,7 @@ from PySide6 import QtCore, QtWidgets
 
 from ..analysis.reconcile import CONSENSUS_CURATION_CONFLICT_COL, CONSENSUS_MODULE_ID
 from ..core.identity import source_of
+from ..core.quantity_display import normalized_unit, shared_unit
 from .main_window_seams import ask_export_path
 
 
@@ -528,7 +529,7 @@ class _ExportsMixin:
             median = float(np.nanmedian(df["frac_depth"].to_numpy()))
         except (KeyError, TypeError, ValueError):
             return prov
-        note = StatsPanel.frac_depth_note(median)
+        note = StatsPanel.frac_depth_note(median, prov)
         if note:
             prov["frac_depth_note"] = note
             prov["frac_depth_median"] = median
@@ -1092,20 +1093,26 @@ class _ExportsMixin:
         }
         return True
 
+    def _density_unit(self) -> str:
+        """The unit of the depths a density figure draws: pA, as the column spells it, or the
+        scale of tables detected with Normalize on."""
+        return shared_unit(normalized_unit(res.payload.provenance)
+                           for res in self._density_results()) or "pA"
+
     def _choose_density_amplitude(self, ycol=None):
         """The same explicit amplitude choice for retained editing and direct export."""
-        ylabel = "Amplitude (pA)"
+        unit = self._density_unit()
         if ycol is None:
             box = QtWidgets.QMessageBox(self)
             box.setIcon(QtWidgets.QMessageBox.Question)
             box.setWindowTitle("Amplitude measure")
             box.setText("Which amplitude should the density use?")
             box.setInformativeText(
-                "depth (pA) is the absolute blockade.\n\n"
+                f"depth ({unit}) is the absolute blockade.\n\n"
                 "Fractional blockade ΔI/I₀ divides by each event's own open-pore current, "
                 "so it is independent of the current gain — the comparable choice when the "
                 "gain is uncalibrated or differs between recordings.")
-            b_pa = box.addButton("depth (pA)", QtWidgets.QMessageBox.AcceptRole)
+            b_pa = box.addButton(f"depth ({unit})", QtWidgets.QMessageBox.AcceptRole)
             b_fr = box.addButton("fractional ΔI/I₀", QtWidgets.QMessageBox.AcceptRole)
             box.addButton(QtWidgets.QMessageBox.Cancel)
             box.setDefaultButton(b_pa)
@@ -1120,7 +1127,7 @@ class _ExportsMixin:
         else:
             ylabel = next((lab for col, lab in self._DENSITY_Y.values() if col == ycol),
                           "Amplitude (pA)")
-        return ycol, ylabel
+        return ycol, ylabel.replace("(pA)", f"({unit})")
 
     def _density_source_token(self):
         from ..core.analysis_workspace import result_recipe
@@ -1205,7 +1212,7 @@ class _ExportsMixin:
                 "x_source_column": "dwell_s", "x_display_column": display_columns["display_x"], "x_scale": 1000.,
                 "quantity_display": data.attrs["quantity_display"],
                 "column_units": {"dwell_s": "s", display_columns["display_x"]: "ms",
-                                 ycol: "1" if ycol == "frac_depth" else "pA"},
+                                 ycol: "1" if ycol == "frac_depth" else self._density_unit()},
                 "y_column": ycol, "log_x": True, "generation": settings,
                 "analysis_recomputed_by_style": False,
             }

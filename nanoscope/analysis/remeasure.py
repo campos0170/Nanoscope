@@ -66,6 +66,7 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
+from ..core.quantity_display import lacks_the_zero, normalized_unit
 from .cancel import CancelPoller, check_cancelled
 from .characterize import recharacterize_span, rise_fall_over_set
 from .events import (
@@ -196,6 +197,9 @@ class EstimatorComparison:
     new_description: str = ""
     #: Soft advisories from the NEW baseline's health block, verbatim.
     warnings: tuple[str, ...] = ()
+    #: The shift that counts as moved: 10 pA, or on a table detected with Normalize on, whose
+    #: currents are not pA, its own noise.
+    moved_threshold: float = MOVED_BASELINE_THRESHOLD_PA
 
     # -- aggregates ---------------------------------------------------------
     @property
@@ -230,13 +234,13 @@ class EstimatorComparison:
 
     @property
     def n_baseline_moved(self) -> int:
-        """Events whose stamped baseline moved more than
-        `MOVED_BASELINE_THRESHOLD_PA`. A non-finite shift counts as moved: a row
-        whose reference became unmeasurable did not stay put."""
+        """Events whose stamped baseline moved more than ``moved_threshold``. A
+        non-finite shift counts as moved: a row whose reference became unmeasurable
+        did not stay put."""
         shift = self.baseline_shift_pA
         if shift.size == 0:
             return 0
-        return int((~(shift <= MOVED_BASELINE_THRESHOLD_PA)).sum())
+        return int((~(shift <= self.moved_threshold)).sum())
 
     @property
     def frac_baseline_moved(self) -> float:
@@ -303,7 +307,7 @@ class EstimatorComparison:
             f"p90 {self.ratio_p90:.3g}x over {self.n_ratio} comparable rows). "
             f"{self.n_baseline_moved} of {self.n_events} events ({pct:.1f}%) have a "
             f"stamped baseline that moves more than "
-            f"{MOVED_BASELINE_THRESHOLD_PA:g}{shown}."
+            f"{self.moved_threshold:.3g}{shown}."
         )
         if not self.changed:
             head += (
@@ -334,7 +338,7 @@ class EstimatorComparison:
             "n_baseline_moved": self.n_baseline_moved,
             "frac_baseline_moved": self.frac_baseline_moved,
             "n_frac_depth_gt1": self.n_frac_depth_gt1,
-            "moved_threshold_pA": MOVED_BASELINE_THRESHOLD_PA,
+            "moved_threshold_pA": self.moved_threshold,
             "old_fingerprint": self.old_fingerprint,
             "new_fingerprint": self.new_fingerprint,
             "old_description": self.old_description,
@@ -837,7 +841,7 @@ def remeasure_events(
     # constructs a config. That guard is the whole reason a fifth call site cannot
     # quietly acquire its own default, which is how this defect was built.
     from .baseline import (
-        DEFAULT_BASELINE, characterisation_baseline, measured_polarity,
+        DEFAULT_BASELINE, characterisation_baseline, measured_polarity, quoted_scale,
     )
 
     # FROZEN before the first row is read -- see `frozen_for_dispatch` for why the
@@ -885,10 +889,11 @@ def remeasure_events(
     # one inf at sample 1.9 M moved row 0's baseline from -27.16 to -31.13 pA).
     # Rows whose OWN pad contains the defect are still poisoned, by
     # `recharacterize_span`'s flank rule, which is where that judgement belongs.
-    res = characterisation_baseline(
-        sig, fs, config=cfg, polarity=pol, param_source=param_source,
-        health=True, on_nonfinite="interpolate",
-    )
+    with quoted_scale(normalized_unit(old_prov), float(old_prov.get("zero_level") or 0.0)):
+        res = characterisation_baseline(
+            sig, fs, config=cfg, polarity=pol, param_source=param_source,
+            health=True, on_nonfinite="interpolate",
+        )
     base = res.baseline
     new_prov_block = res.provenance()
     # THE NEW ESTIMATOR'S OWN ADVISORIES, stamped where `detect.py` stamps the
@@ -1187,6 +1192,10 @@ def _compare(
         ratio, np.nan,
     )
     shift = np.abs(new_base - old_base)
+    noise = float(old_prov.get("noise_rms_pA") or 0.0)
+    new_fraction = after["frac_depth"].to_numpy(dtype=np.float64)
+    if lacks_the_zero(old_prov):         # not the ratio on the recording: say nothing of it
+        new_fraction = np.full(len(after), np.nan)
 
     return EstimatorComparison(
         n_events=len(after),
@@ -1194,12 +1203,13 @@ def _compare(
         old_depth_pA=old_depth, new_depth_pA=new_depth,
         old_baseline_pA=old_base, new_baseline_pA=new_base,
         depth_ratio=ratio, baseline_shift_pA=shift,
-        new_frac_depth=after["frac_depth"].to_numpy(dtype=np.float64),
+        new_frac_depth=new_fraction,
         old_fingerprint=_str_or_none(old_prov.get("baseline_fingerprint")),
         new_fingerprint=_str_or_none(new_block.get("baseline_fingerprint")),
         old_description=describe_stored_baseline(old_prov),
         new_description=cfg.describe(),
         warnings=tuple(res.warnings),
+        moved_threshold=noise if normalized_unit(old_prov) else MOVED_BASELINE_THRESHOLD_PA,
     )
 
 

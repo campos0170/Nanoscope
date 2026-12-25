@@ -29,6 +29,7 @@ import numpy as np
 import pandas as pd
 from scipy import signal
 
+from ..core.quantity_display import normalized_unit
 from . import filters
 from . import psd as psd_mod
 from .baseline import ConstantBaselineWarning, collect_baseline_warnings
@@ -221,9 +222,9 @@ class UnitsAfterChain:
 
 
 _NORMALIZE_UNITS = {
-    "zscore": ("σ, whole-trace z-score", "σ"),
-    "robust": ("noise σ, 1.4826·MAD", "noise σ"),
-    "minmax": ("fraction of the span, min–max", "fraction of span"),
+    "zscore": "σ, whole-trace z-score",
+    "robust": "noise σ, 1.4826·MAD",
+    "minmax": "fraction of the span, min–max",
 }
 
 
@@ -236,9 +237,9 @@ def units_after_chain(params: Mapping[str, Any] | None, units: str) -> UnitsAfte
         mode = str(p.get("normalize_mode") or "zscore")
         if mode == filters.MODEL_INPUT_MODE:
             unit = f"model input, clipped at ±{_f(p, 'normalize_clip_sigma', 30.0):g}σ"
-            short = "model input"
         else:
-            unit, short = _NORMALIZE_UNITS.get(mode, (mode, mode))
+            unit = _NORMALIZE_UNITS.get(mode, mode)
+        short = normalized_unit(p)
         return UnitsAfterChain(f"processed ({unit})", True, removes_dc, f"processed ({short})",
                                short)
     if removes_dc:

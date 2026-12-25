@@ -20,6 +20,7 @@ from typing import Any, Mapping
 import numpy as np
 import pandas as pd
 
+from ..core.quantity_display import normalized_unit
 from .conditioning import (
     BASIS_RAW,
     SIGNAL_BASIS_COLUMN,
@@ -84,8 +85,10 @@ def event_statistics_frame(
     detector table, the raw channel for a Manual one). Each row keeps the baseline the TABLE
     gave it (``baseline_pA``), the table's noise (``noise_rms_pA``) and polarity, so the
     amplitude, fractional amplitude and SNR here are the event table's numbers, not a second
-    set read off a local flank.
+    set read off a local flank. ``units`` is the channel's; a Normalized table's statistics are
+    on its own scale, and say so.
     """
+    units = normalized_unit(provenance) or units
     basis = signal_basis_text(provenance)
     # Two conventions meet here. An event table's polarity makes dev = polarity * (x - baseline)
     # positive INSIDE an event (a blockade on a positive pore is -1); the measurement table's
@@ -109,7 +112,7 @@ def event_statistics_frame(
             stats = measure_selection(
                 signal, fs, start, end, amplitude_method=amplitude_method, polarity=polarity,
                 baseline=baseline if np.isfinite(baseline) else None, noise_rms=noise,
-                units=units)
+                units=units, zero_level=float(provenance.get("zero_level") or 0.0))
         except ValueError as exc:
             skipped.append(StatisticsSkipped(event_id, str(exc)))
             continue

@@ -799,6 +799,14 @@ def normalize(
     would return an array of inf/NaN that looks like a filter result rather than the
     "there is nothing here to normalise" that it is.
     """
+    return normalize_with_zero(data, mode=mode, center=center)[0]
+
+
+def normalize_with_zero(
+    data: np.ndarray, *, mode: str = "zscore", center: bool = True
+) -> tuple[np.ndarray, float]:
+    """:func:`normalize`, and where a value of 0 in ``data`` lands on the scale it returns.
+    A current keeps its ratios there when they are taken from that point."""
     x = np.asarray(data, dtype=np.float64)
     if x.size == 0:
         raise ValueError("cannot normalize an empty trace")
@@ -835,9 +843,11 @@ def normalize(
         y = (x - loc) / scale
         if center:
             y = y - 0.5
+        zero = -loc / scale - (0.5 if center else 0.0)
     else:
         y = (x - loc) / scale if center else x / scale
-    return np.ascontiguousarray(y, dtype=np.float32)
+        zero = -loc / scale if center else 0.0
+    return np.ascontiguousarray(y, dtype=np.float32), zero
 
 
 def robust_normalize(
@@ -906,6 +916,14 @@ def robust_normalize(
     propagate the NaN over every sample -- the notebooks never pass one, and this is
     the module's standing rule), or a non-positive/non-finite ``clip_sigma``.
     """
+    return robust_normalize_with_zero(data, clip_sigma=clip_sigma)[0]
+
+
+def robust_normalize_with_zero(
+    data: np.ndarray, *, clip_sigma: float = MODEL_INPUT_CLIP_SIGMA
+) -> tuple[np.ndarray, float]:
+    """:func:`robust_normalize`, and where a value of 0 in ``data`` lands on its scale. That point
+    is not clipped: it usually lies outside the bounds."""
     x = np.asarray(data, dtype=np.float32)
     if x.size == 0:
         raise ValueError("cannot normalize an empty trace")
@@ -934,7 +952,7 @@ def robust_normalize(
     z = (x - med) / mad
     # CLIP THEN DIVIDE. See the docstring: this is the order the model was trained on.
     y = np.clip(z, -clip_sigma, clip_sigma) / clip_sigma
-    return np.ascontiguousarray(y, dtype=np.float32)
+    return np.ascontiguousarray(y, dtype=np.float32), -med / mad / clip_sigma
 
 
 def median_filter(data: np.ndarray, fs: float, *, window_s: float) -> np.ndarray:

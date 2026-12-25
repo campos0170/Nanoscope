@@ -101,6 +101,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
 
 import numpy as np
 
+from ..core.quantity_display import normalized_unit
 from ..core.sources import (
     DETECTION_MODULE_IDS,
     GAIN_UNSTATED,
@@ -112,6 +113,7 @@ from ..core.sources import (
     column_depends_on_gain,
     DEFAULT_SIGNAL_DOMAIN,
     column_depends_on_signal_domain,
+    keeps_ratio,
     merge_state,
     pool_comparability,
     signal_domain_of,
@@ -330,7 +332,9 @@ def depends_on_signal_domain(metric: str) -> bool:
     noise): ``frac_depth`` 0.10012 raw becomes 87.3 under zscore and 105.0 under
     robust, a 872x and a 1048x error. So ``median_frac_depth`` answers TRUE here
     while answering False for the gain, and gating this half on the gain -- which is
-    what the first draft of the rule did -- would have left the WORST case quiet.
+    what the first draft of the rule did -- would have left the WORST case quiet. A run
+    that measured dI/I0 from where Normalize put zero current is let through point by point
+    (:func:`~nanoscope.core.sources.keeps_ratio`).
 
     Args:
         metric: One of :data:`METRICS`.
@@ -404,6 +408,9 @@ class VDepPoint(NamedTuple):
         doc_id: Stable source-document identity. Display names may collide when two
             folders contain the same basename; ``""`` is the explicit unavailable
             value for older callers and restored legacy analyses.
+        rescaled_unit: The short unit of a depth measured on a Normalized trace (``"σ"``),
+            for the axis; ``""`` for one in the recording's own unit.
+        ratio_kept: :func:`~nanoscope.core.sources.keeps_ratio` of the detection's provenance.
     """
 
     v_volts: float
@@ -434,6 +441,8 @@ class VDepPoint(NamedTuple):
     #: APPENDED LAST for stable source identity without shifting any positional
     #: caller. Empty means unavailable; it is never reconstructed from ``recording``.
     doc_id: str = ""
+    rescaled_unit: str = ""
+    ratio_kept: bool = False
 
 
 class VDepExclusion(NamedTuple):
@@ -718,6 +727,8 @@ def _gather(
             analyzed_duration_s=_analyzed_duration(prov),
             voltage_source=pt.voltage_source,
             doc_id=doc_id,
+            rescaled_unit=normalized_unit(prov),
+            ratio_kept=keeps_ratio(prov),
         ))
     return out, dropped
 
@@ -966,7 +977,10 @@ def vdep_comparability(points, *, metric: str, excluded=()) -> VDepSeries:
                     baseline_fingerprint=p.baseline_fingerprint,
                     merge_state=p.merge_state,
                     calibration_fingerprint=p.calibration_fingerprint,
-                    signal_domain=p.signal_domain)
+                    signal_domain=(DEFAULT_SIGNAL_DOMAIN
+                                   if metric == "median_frac_depth" and p.ratio_kept
+                                   else p.signal_domain),
+                    ratio_kept=p.ratio_kept)
          for p in pts],
         quantity=_METRIC_NAME.get(metric, metric),
         depends_on_baseline=reads_baseline,
@@ -974,7 +988,8 @@ def vdep_comparability(points, *, metric: str, excluded=()) -> VDepSeries:
         # The FOURTH half. Not implied by the gain: a gain is a pure scale that a
         # ratio divides out, while Normalize is affine and moves the dI/I0
         # denominator itself, so ``median_frac_depth`` is gain-free and
-        # domain-DEPENDENT. See :func:`depends_on_signal_domain`.
+        # domain-DEPENDENT, unless its run kept the ratio (``ratio_kept``, above).
+        # See :func:`depends_on_signal_domain`.
         depends_on_signal_domain=reads_domain,
         gain_alternatives=_GAIN_ALTERNATIVES,
     )

@@ -114,9 +114,17 @@ def _signal(seed: int, *, n_events: int = 12, i0_pA: float | None = None) -> np.
     return np.ascontiguousarray(rec.data, dtype=np.float32)
 
 
-def _add(win: MainWindow, tmp_path, name: str, seed: int, *, volts: float | None = None,
-         **kw) -> str:
-    signal = _signal(seed, **kw)
+def _unsettled() -> np.ndarray:
+    """Events that raise the current for 30 % of the time: Detect asks for the Override."""
+    x = 1000.0 + np.random.default_rng(3).normal(0.0, 8.0, int(1.2 * FS))
+    for start in range(500, x.size - 500, int(0.01 * FS)):
+        x[start:start + int(0.003 * FS)] += 300.0
+    return x.astype(np.float32)
+
+
+def _add(win: MainWindow, tmp_path, name: str, seed: int = 0, *, volts: float | None = None,
+         signal: np.ndarray | None = None, **kw) -> str:
+    signal = _signal(seed, **kw) if signal is None else signal
     info = ChannelInfo(index=0, name="current", raw_units="pA", kind=ChannelKind.CURRENT)
     meta = RecordingMeta(
         path=tmp_path / name, format_name="synthetic", n_samples=int(signal.size),
@@ -628,6 +636,36 @@ def test_the_summary_counts_the_recordings_whose_cusum_run_raised_the_advisory(
     _batch(win, qtbot)
     n = sum(len(win._session.results.get(d, 0, S).payload.df) for d in ids)
     assert win.statusBar().currentMessage() == f"Batch detect: 3 recording(s), {n} event(s)."
+
+
+@pytest.mark.parametrize("module_id", [S, C])
+def test_the_recordings_it_could_not_detect_are_named_with_the_reason(
+        win, tmp_path, qtbot, monkeypatch, module_id):
+    _add(win, tmp_path, "good.dat", 1)
+    unclear = [_add(win, tmp_path, f"unclear{i}.dat", signal=_unsettled()) for i in range(4)]
+    _look(win, unclear[0])
+    _combo(win, module_id)
+    override = win._analysis_panel.detection_panel.polarity_override
+    override.setCurrentText("events up (+1)")
+    kept = _land(win, unclear[0], module_id)
+    assert len(kept.payload.df) > 50
+    before = kept.payload.df.copy()
+    override.setCurrentText("auto (measure)")
+
+    boxes = _answer(monkeypatch, "Re-run all")
+    _batch(win, qtbot)
+
+    text, reasons = boxes[-1]
+    assert text == "4 of 5 recording(s) not detected. A table they already had is unchanged."
+    for i in range(3):
+        assert (f"unclear{i}.dat: The direction of the events cannot be measured on this "
+                "recording: ") in reasons
+    assert reasons.endswith("and 1 more, under Show Details.") and "Error" not in reasons
+    line = win.statusBar().currentMessage()
+    assert "1 recording(s)" in line
+    assert line.endswith("4 not detected: unclear0.dat, unclear1.dat, unclear2.dat and 1 more.")
+    now = win._session.results.get(unclear[0], 0, module_id)
+    assert now is kept and now.payload.df.equals(before)
 
 
 def test_the_advisory_count_follows_the_decision_not_the_sentence(win, tmp_path):
